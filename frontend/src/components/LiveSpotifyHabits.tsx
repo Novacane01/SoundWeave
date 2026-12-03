@@ -1,0 +1,592 @@
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  AlertCircle,
+  ArrowUpRight,
+  Clock,
+  Compass,
+  ExternalLink,
+  Flame,
+  Heart,
+  RefreshCw,
+  Snowflake,
+  Sparkles,
+} from "lucide-react";
+import {
+  Bar,
+  BarChart,
+  CartesianGrid,
+  Legend,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from "recharts";
+import { api } from "../api";
+import { colorForGenre } from "../colors";
+import type { SpotifyLiveHabitsResponse } from "../types";
+import type { SelectedEntity } from "./EntityDrawer";
+import { InfoTip } from "./Tooltip";
+
+interface LiveSpotifyHabitsProps {
+  datasetId: number;
+  cacheEpoch: number;
+  onInspect: (entity: SelectedEntity) => void;
+}
+
+const DAY_LABELS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+
+function formatSec(sec: number | null | undefined): string {
+  if (!sec || sec <= 0) return "—";
+  const m = Math.floor(sec / 60);
+  const s = Math.round(sec % 60);
+  return `${m}:${s < 10 ? "0" : ""}${s}`;
+}
+
+export const LiveSpotifyHabits: React.FC<LiveSpotifyHabitsProps> = ({
+  datasetId,
+  cacheEpoch,
+  onInspect,
+}) => {
+  const [data, setData] = useState<SpotifyLiveHabitsResponse | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [syncing, setSyncing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [turnoverView, setTurnoverView] = useState<"export" | "12m">("export");
+  const [hoveredCell, setHoveredCell] = useState<{
+    day: number;
+    hour: number;
+    plays: number;
+    hours: number;
+  } | null>(null);
+
+  const fetchHabits = useCallback(
+    async (forceRefresh = false) => {
+      if (forceRefresh) {
+        setSyncing(true);
+      } else {
+        setLoading(true);
+      }
+      setError(null);
+      try {
+        const res = await api.getSpotifyLiveHabits(datasetId, forceRefresh);
+        setData(res);
+      } catch (err: unknown) {
+        setError(err instanceof Error ? err.message : "Could not load live Spotify habits.");
+      } finally {
+        setLoading(false);
+        setSyncing(false);
+      }
+    },
+    [datasetId]
+  );
+
+  useEffect(() => {
+    fetchHabits(false);
+  }, [fetchHabits, cacheEpoch]);
+
+  const heatmapLookup = useMemo(() => {
+    const map = new Map<string, { plays: number; hours: number }>();
+    let maxVal = 1;
+    for (const c of data?.heatmap || []) {
+      map.set(`${c.day}-${c.hour}`, { plays: c.plays, hours: c.hours });
+      if (c.plays > maxVal) maxVal = c.plays;
+    }
+    return { map, maxVal };
+  }, [data?.heatmap]);
+
+  if (loading && !data) {
+    return <div className="loading-state">Analyzing live Spotify listening habits &amp; momentum...</div>;
+  }
+
+  if (error && !data) {
+    return (
+      <div className="card" style={{ borderColor: "rgba(251,113,133,0.35)" }}>
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
+          <span style={{ display: "flex", alignItems: "center", gap: 8, color: "#fda4af", fontSize: 13 }}>
+            <AlertCircle size={15} /> {error}
+          </span>
+          <button className="btn" onClick={() => fetchHabits(true)}>
+            <RefreshCw size={13} /> Retry
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (!data || !data.connected) return null;
+
+  const archivedCount = data.recent_plays_archived || 0;
+  const sessions = data.sessions || { total_sessions: 0, avg_minutes: 0, longest_minutes: 0, histogram: [] };
+  const turnover = data.window_turnover || [];
+  const rising = data.rising_obsessions || [];
+  const cooling = data.cooling_staples || [];
+  const trackLength = data.track_length;
+  const savedLib = data.saved_library;
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 18 }}>
+      {/* Live Habits Header Strip */}
+      <div
+        className="card"
+        style={{
+          padding: "12px 16px",
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          flexWrap: "wrap",
+          gap: 12,
+          borderColor: "rgba(30,215,96,0.28)",
+          background: "linear-gradient(90deg, rgba(30,215,96,0.07), rgba(18,24,33,0.88) 45%)",
+        }}
+      >
+        <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", fontSize: 12.5 }}>
+          <span className="pill pill-emerald">Live Spotify Habits</span>
+          <span style={{ color: "var(--text-secondary)" }}>
+            <strong className="mono">{archivedCount.toLocaleString()}</strong> timestamped plays archived ·{" "}
+            <strong className="mono">{savedLib?.total_fetched || 0}</strong> recent saved tracks
+            <span style={{ color: "var(--text-muted)" }}>
+              {" "}
+              (Spotify Web API omits skip/shuffle/device logs)
+            </span>
+          </span>
+        </div>
+        <button
+          className="btn"
+          onClick={() => fetchHabits(true)}
+          disabled={syncing}
+          style={{ padding: "5px 10px", fontSize: 12 }}
+        >
+          <RefreshCw size={13} className={syncing ? "spin-icon" : undefined} />
+          {syncing ? "Syncing..." : "Sync Live Data"}
+        </button>
+      </div>
+
+      {/* Circadian Listening Heatmap (from archived live recent plays) */}
+      <div className="card">
+        <div className="card-header">
+          <div>
+            <h3 className="card-title">
+              <Flame size={16} color="#1ed760" /> Live Circadian Rhythm (UTC Hour × Day of Week)
+            </h3>
+            <p className="card-sub">
+              {hoveredCell
+                ? `${DAY_LABELS[hoveredCell.day]} at ${String(hoveredCell.hour).padStart(2, "0")}:00 — ${hoveredCell.plays} plays (${hoveredCell.hours} hrs)`
+                : `Computed from ${archivedCount.toLocaleString()} locally archived Spotify plays (grows each time you sync)`}
+            </p>
+          </div>
+          <div style={{ display: "flex", alignItems: "center", gap: 12, fontSize: 12, color: "var(--text-secondary)" }}>
+            <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+              Sessions: <strong className="mono">{sessions.total_sessions}</strong>
+              <InfoTip content="Consecutive archived Spotify plays separated by 30 minutes or less." />
+            </span>
+            <span>
+              Avg: <strong className="mono">{sessions.avg_minutes}m</strong>
+            </span>
+            <span>
+              Longest: <strong className="mono">{Math.round(sessions.longest_minutes)}m</strong>
+            </span>
+          </div>
+        </div>
+
+        <div style={{ overflowX: "auto" }}>
+          <div style={{ minWidth: 640 }}>
+            <div style={{ display: "grid", gridTemplateColumns: "46px repeat(24, 1fr)", gap: 3, marginBottom: 4 }}>
+              <div />
+              {Array.from({ length: 24 }, (_, h) => (
+                <div key={h} className="mono" style={{ fontSize: 10, textAlign: "center", color: "var(--text-muted)" }}>
+                  {h % 2 === 0 ? String(h).padStart(2, "0") : ""}
+                </div>
+              ))}
+            </div>
+            {DAY_LABELS.map((dayLabel, dIdx) => (
+              <div
+                key={dayLabel}
+                style={{ display: "grid", gridTemplateColumns: "46px repeat(24, 1fr)", gap: 3, marginBottom: 3 }}
+              >
+                <div style={{ fontSize: 11.5, color: "var(--text-secondary)", display: "flex", alignItems: "center" }}>
+                  {dayLabel}
+                </div>
+                {Array.from({ length: 24 }, (_, h) => {
+                  const cell = heatmapLookup.map.get(`${dIdx}-${h}`) || { plays: 0, hours: 0 };
+                  const intensity = cell.plays / heatmapLookup.maxVal;
+                  const bg =
+                    cell.plays === 0
+                      ? "rgba(255,255,255,0.035)"
+                      : `rgba(30, 215, 96, ${(0.18 + intensity * 0.82).toFixed(2)})`;
+                  return (
+                    <div
+                      key={h}
+                      onMouseEnter={() => setHoveredCell({ day: dIdx, hour: h, plays: cell.plays, hours: cell.hours })}
+                      onMouseLeave={() => setHoveredCell(null)}
+                      style={{
+                        height: 24,
+                        borderRadius: 4,
+                        background: bg,
+                        border:
+                          hoveredCell?.day === dIdx && hoveredCell?.hour === h
+                            ? "1px solid #fff"
+                            : "1px solid rgba(255,255,255,0.03)",
+                        cursor: "crosshair",
+                      }}
+                    />
+                  );
+                })}
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {/* Discovery / Turnover + Track Length Habits */}
+      <div className="grid-2">
+        <div className="card">
+          <div className="card-header">
+            <div>
+              <h3 className="card-title">
+                <Compass size={16} color="#38bdf8" /> Artist Discovery &amp; Taste Turnover
+              </h3>
+              <p className="card-sub">
+                {turnoverView === "export"
+                  ? "Top 50 artists in each window: brand new since your static export vs. returning"
+                  : "Top 50 artists in 6m & 4w: new entries vs. core Last-12-Months staples"}
+              </p>
+            </div>
+            <div className="seg-control">
+              <button
+                className={`seg-btn ${turnoverView === "export" ? "active" : ""}`}
+                onClick={() => setTurnoverView("export")}
+              >
+                vs Export
+              </button>
+              <button
+                className={`seg-btn ${turnoverView === "12m" ? "active" : ""}`}
+                onClick={() => setTurnoverView("12m")}
+              >
+                vs 12m Core
+              </button>
+            </div>
+          </div>
+          <div style={{ height: 240, width: "100%" }}>
+            <ResponsiveContainer>
+              <BarChart data={turnover}>
+                <CartesianGrid stroke="rgba(255,255,255,0.05)" vertical={false} />
+                <XAxis dataKey="window" tick={{ fill: "#94a3b8", fontSize: 11 }} />
+                <YAxis allowDecimals={false} tick={{ fill: "#64748b", fontSize: 11 }} width={36} />
+                <Tooltip
+                  contentStyle={{
+                    background: "#0f1520",
+                    border: "1px solid rgba(255,255,255,0.14)",
+                    borderRadius: 10,
+                    fontSize: 12,
+                  }}
+                />
+                <Legend wrapperStyle={{ fontSize: 11.5 }} />
+                {turnoverView === "export" ? (
+                  <>
+                    <Bar dataKey="new_since_export" name="New Since Export" stackId="a" fill="#1ed760" />
+                    <Bar
+                      dataKey="returning_from_export"
+                      name="In Static Export"
+                      stackId="a"
+                      fill="#38bdf8"
+                      radius={[4, 4, 0, 0]}
+                    />
+                  </>
+                ) : (
+                  <>
+                    <Bar dataKey="new_vs_12m" name="New vs 12m" stackId="a" fill="#a855f7" />
+                    <Bar
+                      dataKey="core_12m"
+                      name="12m Core Staples"
+                      stackId="a"
+                      fill="#38bdf8"
+                      radius={[4, 4, 0, 0]}
+                    />
+                  </>
+                )}
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        </div>
+
+        <div className="card">
+          <div className="card-header">
+            <div>
+              <h3 className="card-title">
+                <Clock size={15} color="#a855f7" /> Track Length Habits (Last 12 Months)
+              </h3>
+              <p className="card-sub">
+                Avg <span className="mono">{formatSec(trackLength?.avg_seconds)}</span> · Median{" "}
+                <span className="mono">{formatSec(trackLength?.median_seconds)}</span> ·{" "}
+                <span className="mono">{trackLength?.explicit_pct ?? 0}%</span> explicit across Top 50 tracks
+              </p>
+            </div>
+          </div>
+          <div style={{ height: 240, width: "100%" }}>
+            <ResponsiveContainer>
+              <BarChart data={trackLength?.distribution || []}>
+                <CartesianGrid stroke="rgba(255,255,255,0.05)" vertical={false} />
+                <XAxis dataKey="bucket" tick={{ fill: "#94a3b8", fontSize: 11 }} />
+                <YAxis allowDecimals={false} tick={{ fill: "#64748b", fontSize: 11 }} width={36} />
+                <Tooltip
+                  contentStyle={{
+                    background: "#0f1520",
+                    border: "1px solid rgba(255,255,255,0.14)",
+                    borderRadius: 10,
+                    fontSize: 12,
+                  }}
+                  formatter={(v: number) => [`${v} tracks`, "Top 50 (12m)"]}
+                />
+                <Bar dataKey="tracks" fill="#a855f7" radius={[5, 5, 0, 0]} />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        </div>
+      </div>
+
+      {/* Rising Obsessions & Cooling-Off Staples */}
+      <div className="grid-2">
+        <div className="card">
+          <div className="card-header">
+            <div>
+              <h3 className="card-title">
+                <Sparkles size={15} color="#1ed760" /> Rising Obsessions (4 Weeks vs 12 Months)
+              </h3>
+              <p className="card-sub">Biggest rank climbers &amp; new entries surging in your recent listening</p>
+            </div>
+          </div>
+          {rising.length > 0 ? (
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>Artist</th>
+                  <th>Genre</th>
+                  <th style={{ textAlign: "right" }}>4w Rank</th>
+                  <th style={{ textAlign: "right" }}>Momentum</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rising.map((a) => (
+                  <tr
+                    key={a.name}
+                    className={a.in_static_dataset && a.entity_key ? "clickable" : undefined}
+                    onClick={() => {
+                      if (a.in_static_dataset && a.entity_key) {
+                        onInspect({ type: "artist", key: a.entity_key });
+                      }
+                    }}
+                  >
+                    <td>
+                      <div style={{ display: "flex", alignItems: "center", gap: 9 }}>
+                        {a.image_url ? (
+                          <img src={a.image_url} alt={a.name} className="thumb" style={{ borderRadius: "50%" }} />
+                        ) : (
+                          <div className="thumb-placeholder" style={{ borderRadius: "50%" }}>
+                            {a.name.slice(0, 1).toUpperCase()}
+                          </div>
+                        )}
+                        <span style={{ fontWeight: 500 }}>{a.name}</span>
+                      </div>
+                    </td>
+                    <td>
+                      <span
+                        className="pill"
+                        style={{
+                          fontSize: 10.5,
+                          color: a.primary_genre !== "Unclassified" ? colorForGenre(a.primary_genre) : "var(--text-muted)",
+                        }}
+                      >
+                        {a.primary_genre}
+                      </span>
+                    </td>
+                    <td className="mono" style={{ textAlign: "right" }}>#{a.rank_4w}</td>
+                    <td style={{ textAlign: "right" }}>
+                      {a.status === "NEW" ? (
+                        <span className="pill pill-emerald mono" style={{ fontSize: 10.5 }}>NEW</span>
+                      ) : (
+                        <span
+                          className="mono"
+                          style={{ display: "inline-flex", alignItems: "center", gap: 2, color: "#1ed760", fontWeight: 600 }}
+                        >
+                          <ArrowUpRight size={13} />
+                          {a.status}
+                        </span>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          ) : (
+            <div className="loading-state" style={{ minHeight: 120 }}>
+              Your 4-week and 12-month top artists are tightly aligned right now.
+            </div>
+          )}
+        </div>
+
+        <div className="card">
+          <div className="card-header">
+            <div>
+              <h3 className="card-title">
+                <Snowflake size={15} color="#38bdf8" /> Cooling-Off Staples
+              </h3>
+              <p className="card-sub">Top Last-12-Months artists absent from your Last 4 Weeks top 50</p>
+            </div>
+          </div>
+          {cooling.length > 0 ? (
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>Artist</th>
+                  <th>Genre</th>
+                  <th style={{ textAlign: "right" }}>12m Rank</th>
+                  <th style={{ textAlign: "right" }}>In Export</th>
+                </tr>
+              </thead>
+              <tbody>
+                {cooling.map((a) => (
+                  <tr
+                    key={a.name}
+                    className={a.in_static_dataset && a.entity_key ? "clickable" : undefined}
+                    onClick={() => {
+                      if (a.in_static_dataset && a.entity_key) {
+                        onInspect({ type: "artist", key: a.entity_key });
+                      }
+                    }}
+                  >
+                    <td>
+                      <div style={{ display: "flex", alignItems: "center", gap: 9 }}>
+                        {a.image_url ? (
+                          <img src={a.image_url} alt={a.name} className="thumb" style={{ borderRadius: "50%" }} />
+                        ) : (
+                          <div className="thumb-placeholder" style={{ borderRadius: "50%" }}>
+                            {a.name.slice(0, 1).toUpperCase()}
+                          </div>
+                        )}
+                        <span style={{ fontWeight: 500 }}>{a.name}</span>
+                      </div>
+                    </td>
+                    <td>
+                      <span
+                        className="pill"
+                        style={{
+                          fontSize: 10.5,
+                          color: a.primary_genre !== "Unclassified" ? colorForGenre(a.primary_genre) : "var(--text-muted)",
+                        }}
+                      >
+                        {a.primary_genre}
+                      </span>
+                    </td>
+                    <td className="mono" style={{ textAlign: "right", color: "var(--accent-amber)" }}>
+                      #{a.rank_12m}
+                    </td>
+                    <td className="mono" style={{ textAlign: "right", color: "var(--text-secondary)", fontSize: 12 }}>
+                      {a.in_static_dataset ? `${a.static_plays.toLocaleString()} plays` : "New in 12m"}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          ) : (
+            <div className="loading-state" style={{ minHeight: 120 }}>
+              Every top 12-month artist is still active in your 4-week rotation!
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Session Histogram + Saved Library Activity */}
+      <div className="grid-2">
+        <div className="card">
+          <div className="card-header">
+            <div>
+              <h3 className="card-title">Recent Session Durations</h3>
+              <p className="card-sub">Continuous listening sessions across your archived Spotify plays</p>
+            </div>
+          </div>
+          <div style={{ height: 210, width: "100%" }}>
+            <ResponsiveContainer>
+              <BarChart data={sessions.histogram}>
+                <CartesianGrid stroke="rgba(255,255,255,0.05)" vertical={false} />
+                <XAxis dataKey="bucket" tick={{ fill: "#94a3b8", fontSize: 11 }} />
+                <YAxis allowDecimals={false} tick={{ fill: "#64748b", fontSize: 11 }} width={36} />
+                <Tooltip
+                  contentStyle={{
+                    background: "#0f1520",
+                    border: "1px solid rgba(255,255,255,0.14)",
+                    borderRadius: 10,
+                    fontSize: 12,
+                  }}
+                />
+                <Bar dataKey="sessions" fill="#38bdf8" radius={[5, 5, 0, 0]} />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        </div>
+
+        <div className="card">
+          <div className="card-header">
+            <div>
+              <h3 className="card-title">
+                <Heart size={15} color="#fb7185" /> Recently Saved Tracks
+              </h3>
+              <p className="card-sub">Latest additions to your Spotify Liked Songs library</p>
+            </div>
+          </div>
+          {savedLib && savedLib.recent_tracks.length > 0 ? (
+            <div style={{ maxHeight: 230, overflowY: "auto" }}>
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>Track</th>
+                    <th style={{ textAlign: "right" }}>Saved On</th>
+                    <th style={{ width: 28 }} />
+                  </tr>
+                </thead>
+                <tbody>
+                  {savedLib.recent_tracks.map((t, idx) => (
+                    <tr key={`${t.added_at}-${idx}`}>
+                      <td>
+                        <div style={{ display: "flex", alignItems: "center", gap: 9 }}>
+                          {t.image_url ? (
+                            <img src={t.image_url} alt={t.track_name} className="thumb" />
+                          ) : (
+                            <div className="thumb-placeholder">{t.track_name.slice(0, 1).toUpperCase()}</div>
+                          )}
+                          <div style={{ minWidth: 0 }}>
+                            <div style={{ fontWeight: 500, fontSize: 12.5 }}>{t.track_name}</div>
+                            <div style={{ fontSize: 11, color: "var(--text-muted)" }}>{t.artist_name}</div>
+                          </div>
+                        </div>
+                      </td>
+                      <td className="mono" style={{ textAlign: "right", fontSize: 11.5, color: "var(--text-secondary)" }}>
+                        {t.added_at ? t.added_at.slice(0, 10) : "—"}
+                      </td>
+                      <td style={{ textAlign: "right" }}>
+                        {t.spotify_url && (
+                          <a
+                            href={t.spotify_url}
+                            target="_blank"
+                            rel="noreferrer"
+                            style={{ color: "var(--text-muted)" }}
+                            title="Open in Spotify"
+                          >
+                            <ExternalLink size={12} />
+                          </a>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <div className="loading-state" style={{ minHeight: 160 }}>
+              No saved tracks returned (reconnect Spotify if you want to grant library read access).
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};

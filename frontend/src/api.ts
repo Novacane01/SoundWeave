@@ -1,0 +1,430 @@
+import type {
+  CacheStatus,
+  Dataset,
+  EnrichmentStatus,
+  EntityDetail,
+  GenreTimelineResponse,
+  GlobalFilters,
+  GraphResponse,
+  HabitsResponse,
+  OverviewData,
+  PublicSettings,
+  RankingsResponse,
+  SpotifyAuthStartResponse,
+  SpotifyConnectionStatus,
+  SpotifyLiveGenreTimelineResponse,
+  SpotifyLiveGraphResponse,
+  SpotifyLiveHabitsResponse,
+  SpotifyLiveOverview,
+  SpotifyTimeRange,
+  TaxonomyResponse,
+} from "./types";
+
+const MAX_CLIENT_CACHE_ENTRIES = 100;
+const clientCache = new Map<string, unknown>();
+const inFlightRequests = new Map<string, Promise<unknown>>();
+const versionListeners = new Set<(nextVersion: number) => void>();
+let currentDataVersion = 1;
+
+export function getClientDataVersion(): number {
+  return currentDataVersion;
+}
+
+export function subscribeDataVersionChange(listener: (nextVersion: number) => void): () => void {
+  versionListeners.add(listener);
+  return () => {
+    versionListeners.delete(listener);
+  };
+}
+
+export function syncClientDataVersion(nextVersion?: number | null): boolean {
+  if (typeof nextVersion !== "number" || !Number.isFinite(nextVersion)) {
+    return false;
+  }
+  if (nextVersion !== currentDataVersion) {
+    currentDataVersion = nextVersion;
+    clientCache.clear();
+    inFlightRequests.clear();
+    for (const listener of versionListeners) {
+      listener(nextVersion);
+    }
+    return true;
+  }
+  return false;
+}
+
+export function clearClientAnalyticsCache(): void {
+  clientCache.clear();
+  inFlightRequests.clear();
+}
+
+function lruGet<T>(key: string): T | undefined {
+  if (!clientCache.has(key)) return undefined;
+  const val = clientCache.get(key) as T;
+  // Touch entry to maintain LRU recency order
+  clientCache.delete(key);
+  clientCache.set(key, val);
+  return val;
+}
+
+function lruSet(key: string, value: unknown): void {
+  if (clientCache.has(key)) {
+    clientCache.delete(key);
+  }
+  clientCache.set(key, value);
+  while (clientCache.size > MAX_CLIENT_CACHE_ENTRIES) {
+    const oldestKey = clientCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      clientCache.delete(oldestKey);
+    } else {
+      break;
+    }
+  }
+}
+
+function buildQuery(filters: GlobalFilters, extra: Record<string, string | number | boolean | undefined> = {}): string {
+  const params = new URLSearchParams();
+  params.set("dataset_id", String(filters.datasetId));
+  if (filters.startDate) params.set("start_date", filters.startDate);
+  if (filters.endDate) params.set("end_date", filters.endDate);
+  params.set("min_seconds", String(filters.minSeconds));
+  params.set("include_skipped", String(filters.includeSkipped));
+  params.set("shuffle_mode", filters.shuffleMode);
+  params.set("media_types", [...filters.mediaTypes].sort().join(",") || "music");
+  if (filters.broadGenre) params.set("broad_genre", filters.broadGenre);
+
+  for (const [k, v] of Object.entries(extra)) {
+    if (v !== undefined && v !== "") {
+      params.set(k, String(v));
+    }
+  }
+  return params.toString();
+}
+
+async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(url, init);
+  if (!res.ok) {
+    let detail = `HTTP ${res.status}`;
+    try {
+      const err = await res.json();
+      detail = err.detail || detail;
+    } catch {
+      // ignore
+    }
+    throw new Error(detail);
+  }
+  return res.json();
+}
+
+async function cachedFetchJson<T>(url: string, bypassCache = false): Promise<T> {
+  const cacheKey = `${currentDataVersion}::${url}`;
+
+  if (!bypassCache) {
+    const cached = lruGet<T>(cacheKey);
+    if (cached !== undefined) {
+      return cached;
+    }
+    const existing = inFlightRequests.get(cacheKey);
+    if (existing) {
+      return existing as Promise<T>;
+    }
+  }
+
+  const fetchUrl = bypassCache ? `${url}${url.includes("?") ? "&" : "?"}refresh=true` : url;
+  const reqPromise = (async () => {
+    const res = await fetch(fetchUrl);
+    if (!res.ok) {
+      let detail = `HTTP ${res.status}`;
+      try {
+        const err = await res.json();
+        detail = err.detail || detail;
+      } catch {
+        // ignore
+      }
+      throw new Error(detail);
+    }
+    const headerVerRaw = res.headers.get("X-Data-Version");
+    const headerVer = headerVerRaw ? Number(headerVerRaw) : NaN;
+    const data = (await res.json()) as T;
+
+    if (Number.isFinite(headerVer) && headerVer !== currentDataVersion) {
+      syncClientDataVersion(headerVer);
+    }
+    const finalKey = `${currentDataVersion}::${url}`;
+    lruSet(finalKey, data);
+    return data;
+  })();
+
+  if (!bypassCache) {
+    inFlightRequests.set(cacheKey, reqPromise);
+  }
+  try {
+    return await reqPromise;
+  } finally {
+    inFlightRequests.delete(cacheKey);
+  }
+}
+
+export const api = {
+  getDatasets: async () => {
+    const res = await fetchJson<{ datasets: Dataset[]; data_version?: number }>("/api/datasets");
+    syncClientDataVersion(res.data_version);
+    return res;
+  },
+
+  uploadDataset: async (name: string, files: File[]): Promise<{ dataset: Dataset; data_version?: number }> => {
+    const fd = new FormData();
+    fd.append("name", name);
+    for (const file of files) {
+      fd.append("files", file);
+    }
+    const res = await fetchJson<{ dataset: Dataset; data_version?: number }>("/api/datasets/upload", {
+      method: "POST",
+      body: fd,
+    });
+    if (!syncClientDataVersion(res.data_version)) {
+      clearClientAnalyticsCache();
+    }
+    return res;
+  },
+
+  deleteDataset: async (id: number) => {
+    const res = await fetchJson<{ deleted: number; data_version?: number }>(`/api/datasets/${id}`, {
+      method: "DELETE",
+    });
+    if (!syncClientDataVersion(res.data_version)) {
+      clearClientAnalyticsCache();
+    }
+    return res;
+  },
+
+  getCacheStatus: () => fetchJson<CacheStatus>("/api/cache/status"),
+
+  refreshCache: async () => {
+    const res = await fetchJson<CacheStatus>("/api/cache/refresh", { method: "POST" });
+    if (!syncClientDataVersion(res.data_version)) {
+      clearClientAnalyticsCache();
+    }
+    return res;
+  },
+
+  getOverview: (filters: GlobalFilters, bypassCache = false) =>
+    cachedFetchJson<OverviewData>(`/api/analytics/overview?${buildQuery(filters)}`, bypassCache),
+
+  getRankings: (
+    filters: GlobalFilters,
+    opts: { entity: "tracks" | "artists" | "albums"; metric: string; spanPenalty: number; minPlays: number; limit?: number },
+    bypassCache = false
+  ) =>
+    cachedFetchJson<RankingsResponse>(
+      `/api/analytics/rankings?${buildQuery(filters, {
+        entity: opts.entity,
+        metric: opts.metric,
+        span_penalty: opts.spanPenalty,
+        min_plays: opts.minPlays,
+        limit: opts.limit ?? 40,
+      })}`,
+      bypassCache
+    ),
+
+  getGenreTimeline: (
+    filters: GlobalFilters,
+    opts: {
+      granularity: "month" | "quarter" | "year";
+      level: "broad" | "subgenre";
+      parentGenre?: string;
+      topN: number;
+      valueMode: "hours" | "plays" | "share";
+      includeUnclassified: boolean;
+    },
+    bypassCache = false
+  ) =>
+    cachedFetchJson<GenreTimelineResponse>(
+      `/api/analytics/genre-timeline?${buildQuery(filters, {
+        granularity: opts.granularity,
+        level: opts.level,
+        parent_genre: opts.parentGenre,
+        top_n: opts.topN,
+        value_mode: opts.valueMode,
+        include_unclassified: opts.includeUnclassified,
+      })}`,
+      bypassCache
+    ),
+
+  getHabits: (filters: GlobalFilters, bypassCache = false) =>
+    cachedFetchJson<HabitsResponse>(`/api/analytics/habits?${buildQuery(filters)}`, bypassCache),
+
+  getGraph: (
+    filters: GlobalFilters,
+    opts: {
+      nodeType: "artist" | "track" | "genre";
+      edgeMode: "session" | "era" | "genre";
+      topN: number;
+      minPlays: number;
+      minEdgeWeight: number;
+      sessionGapMinutes: number;
+      maxEdgesPerNode?: number;
+      overrideStartDate?: string;
+      overrideEndDate?: string;
+    },
+    bypassCache = false
+  ) => {
+    const f2: GlobalFilters = {
+      ...filters,
+      startDate: opts.overrideStartDate ?? filters.startDate,
+      endDate: opts.overrideEndDate ?? filters.endDate,
+    };
+    return cachedFetchJson<GraphResponse>(
+      `/api/analytics/graph?${buildQuery(f2, {
+        node_type: opts.nodeType,
+        edge_mode: opts.edgeMode,
+        top_n: opts.topN,
+        min_plays: opts.minPlays,
+        min_edge_weight: opts.minEdgeWeight,
+        session_gap_minutes: opts.sessionGapMinutes,
+        max_edges_per_node: opts.maxEdgesPerNode ?? 6,
+      })}`,
+      bypassCache
+    );
+  },
+
+  getEntityDetail: (
+    filters: GlobalFilters,
+    entityType: "artist" | "track" | "album" | "genre",
+    key: string,
+    bypassCache = false
+  ) =>
+    cachedFetchJson<EntityDetail>(
+      `/api/analytics/entity?${buildQuery(filters, { entity_type: entityType, key })}`,
+      bypassCache
+    ),
+
+  getSettings: () => fetchJson<{ settings: PublicSettings }>("/api/settings"),
+
+  saveSettings: (body: {
+    spotify_client_id?: string;
+    spotify_client_secret?: string;
+    lastfm_api_key?: string;
+  }) =>
+    fetchJson<{ settings: PublicSettings }>("/api/settings", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+
+  getEnrichmentStatus: async () => {
+    const res = await fetchJson<EnrichmentStatus>("/api/enrichment/status");
+    syncClientDataVersion(res.data_version);
+    return res;
+  },
+
+  startEnrichment: (body: {
+    dataset_id: number;
+    providers: string[];
+    max_artists: number;
+    max_tracks: number;
+  }) =>
+    fetchJson<EnrichmentStatus>("/api/enrichment/start", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+
+  stopEnrichment: () => fetchJson<EnrichmentStatus>("/api/enrichment/stop", { method: "POST" }),
+
+  getTaxonomy: (datasetId?: number) =>
+    fetchJson<TaxonomyResponse>(datasetId ? `/api/genres/taxonomy?dataset_id=${datasetId}` : "/api/genres/taxonomy"),
+
+  saveTaxonomy: async (overrides: TaxonomyResponse["overrides"]) => {
+    const res = await fetchJson<{
+      overrides: TaxonomyResponse["overrides"];
+      broad_genres: string[];
+      data_version?: number;
+    }>("/api/genres/taxonomy", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(overrides),
+    });
+    if (!syncClientDataVersion(res.data_version)) {
+      clearClientAnalyticsCache();
+    }
+    return res;
+  },
+
+  getSpotifyStatus: (verify = false) =>
+    fetchJson<SpotifyConnectionStatus>(`/api/spotify/status?verify=${verify ? "true" : "false"}`),
+
+  startSpotifyAuth: (frontendOrigin: string) =>
+    fetchJson<SpotifyAuthStartResponse>("/api/spotify/auth/start", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ frontend_origin: frontendOrigin }),
+    }),
+
+  refreshSpotifyAuth: () =>
+    fetchJson<SpotifyConnectionStatus>("/api/spotify/auth/refresh", {
+      method: "POST",
+    }),
+
+  disconnectSpotify: () =>
+    fetchJson<SpotifyConnectionStatus>("/api/spotify/disconnect", {
+      method: "POST",
+    }),
+
+  getSpotifyLiveOverview: (
+    timeRange: SpotifyTimeRange,
+    datasetId?: number,
+    refresh = false
+  ) => {
+    const params = new URLSearchParams();
+    params.set("time_range", timeRange);
+    if (datasetId !== undefined) params.set("dataset_id", String(datasetId));
+    if (refresh) params.set("refresh", "true");
+    return fetchJson<SpotifyLiveOverview>(`/api/spotify/live/overview?${params.toString()}`);
+  },
+
+  getSpotifyLiveGenres: (opts: {
+    level: "broad" | "subgenre";
+    parentGenre?: string;
+    topN: number;
+    valueMode: "share" | "score";
+    includeUnclassified: boolean;
+    refresh?: boolean;
+  }) => {
+    const params = new URLSearchParams();
+    params.set("level", opts.level);
+    if (opts.parentGenre) params.set("parent_genre", opts.parentGenre);
+    params.set("top_n", String(opts.topN));
+    params.set("value_mode", opts.valueMode);
+    params.set("include_unclassified", String(opts.includeUnclassified));
+    if (opts.refresh) params.set("refresh", "true");
+    return fetchJson<SpotifyLiveGenreTimelineResponse>(`/api/spotify/live/genres?${params.toString()}`);
+  },
+
+  getSpotifyLiveGraph: (opts: {
+    nodeType: "artist" | "track" | "genre";
+    edgeMode: "session" | "era" | "genre";
+    topN: number;
+    minEdgeWeight: number;
+    sessionGapMinutes: number;
+    maxEdgesPerNode?: number;
+    refresh?: boolean;
+  }) => {
+    const params = new URLSearchParams();
+    params.set("node_type", opts.nodeType);
+    params.set("edge_mode", opts.edgeMode);
+    params.set("top_n", String(opts.topN));
+    params.set("min_edge_weight", String(opts.minEdgeWeight));
+    params.set("session_gap_minutes", String(opts.sessionGapMinutes));
+    params.set("max_edges_per_node", String(opts.maxEdgesPerNode ?? 6));
+    if (opts.refresh) params.set("refresh", "true");
+    return fetchJson<SpotifyLiveGraphResponse>(`/api/spotify/live/graph?${params.toString()}`);
+  },
+
+  getSpotifyLiveHabits: (datasetId?: number, refresh = false) => {
+    const params = new URLSearchParams();
+    if (datasetId !== undefined) params.set("dataset_id", String(datasetId));
+    if (refresh) params.set("refresh", "true");
+    return fetchJson<SpotifyLiveHabitsResponse>(`/api/spotify/live/habits?${params.toString()}`);
+  },
+};

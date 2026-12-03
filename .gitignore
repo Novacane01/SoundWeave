@@ -1,0 +1,13 @@
+node_modules/
+frontend/dist/
+*.tsbuildinfo
+backend/.venv/
+__pycache__/
+data/
+Spotify Extended Streaming History/
+.env
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+.idea/

@@ -1,0 +1,1199 @@
+import json
+import math
+from collections import Counter, defaultdict
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
+from typing import Any, Dict, List, Optional, Tuple
+
+from .db import db_session
+from .popularity import compute_uniqueness_profile
+
+
+@dataclass
+class FilterParams:
+    dataset_id: int
+    start_date: Optional[str] = None
+    end_date: Optional[str] = None
+    min_seconds: int = 30
+    include_skipped: bool = False
+    shuffle_mode: str = "all"  # all | shuffle_only | intentional_only
+    media_types: List[str] = field(default_factory=lambda: ["music"])
+    broad_genre: Optional[str] = None
+
+
+def build_where_clause(
+    f: FilterParams,
+    alias: str = "s",
+    include_skip_filter: bool = True,
+    include_min_ms: bool = True,
+    include_genre_filter: bool = True,
+) -> Tuple[str, List[Any], bool]:
+    """Build SQL WHERE clause, params, and whether artist_metadata JOIN (am) is required."""
+    clauses = [f"{alias}.dataset_id = ?"]
+    params: List[Any] = [f.dataset_id]
+    needs_am_join = False
+
+    if f.media_types:
+        placeholders = ",".join("?" for _ in f.media_types)
+        clauses.append(f"{alias}.media_type IN ({placeholders})")
+        params.extend(f.media_types)
+
+    if include_min_ms and f.min_seconds > 0:
+        clauses.append(f"{alias}.ms_played >= ?")
+        params.append(f.min_seconds * 1000)
+
+    if include_skip_filter and not f.include_skipped:
+        clauses.append(f"{alias}.skipped = 0")
+
+    if f.shuffle_mode == "shuffle_only":
+        clauses.append(f"{alias}.shuffle = 1")
+    elif f.shuffle_mode == "intentional_only":
+        clauses.append(f"{alias}.shuffle = 0")
+
+    if f.start_date:
+        clauses.append(f"{alias}.ts >= ?")
+        params.append(f"{f.start_date}T00:00:00Z")
+    if f.end_date:
+        clauses.append(f"{alias}.ts <= ?")
+        params.append(f"{f.end_date}T23:59:59Z")
+
+    if include_genre_filter and f.broad_genre:
+        needs_am_join = True
+        if f.broad_genre == "Unclassified":
+            clauses.append("(am.primary_broad_genre IS NULL OR am.primary_broad_genre = '')")
+        else:
+            clauses.append("(am.primary_broad_genre = ? OR am.broad_genres_json LIKE ?)")
+            params.append(f.broad_genre)
+            params.append(f'%"{f.broad_genre}"%')
+
+    return " AND ".join(clauses), params, needs_am_join
+
+
+def _compute_streaks(dates: List[str]) -> Dict[str, Any]:
+    if not dates:
+        return {"longest_days": 0, "longest_start": None, "longest_end": None, "active_days": 0}
+    parsed = sorted({datetime.strptime(d, "%Y-%m-%d").date() for d in dates})
+    longest = 1
+    longest_start = parsed[0]
+    longest_end = parsed[0]
+    cur = 1
+    cur_start = parsed[0]
+    for i in range(1, len(parsed)):
+        if (parsed[i] - parsed[i - 1]).days == 1:
+            cur += 1
+        else:
+            if cur > longest:
+                longest = cur
+                longest_start = cur_start
+                longest_end = parsed[i - 1]
+            cur = 1
+            cur_start = parsed[i]
+    if cur > longest:
+        longest = cur
+        longest_start = cur_start
+        longest_end = parsed[-1]
+    return {
+        "longest_days": longest,
+        "longest_start": longest_start.isoformat(),
+        "longest_end": longest_end.isoformat(),
+        "active_days": len(parsed),
+    }
+
+
+def get_overview(f: FilterParams) -> Dict[str, Any]:
+    where_sql, params, needs_join = build_where_clause(f)
+    join_sql = "LEFT JOIN artist_metadata am ON s.artist_key = am.artist_key"
+
+    with db_session() as conn:
+        # Core KPIs + artist enrichment coverage in a single pass
+        kpi = conn.execute(
+            f"""
+            SELECT
+                COUNT(*) AS total_streams,
+                COALESCE(SUM(s.ms_played), 0) AS total_ms,
+                COUNT(DISTINCT s.track_key) AS unique_tracks,
+                COUNT(DISTINCT s.artist_key) AS unique_artists,
+                COUNT(DISTINCT s.album_key) AS unique_albums,
+                AVG(s.shuffle) AS shuffle_rate,
+                MIN(s.ts) AS min_ts,
+                MAX(s.ts) AS max_ts,
+                SUM(CASE WHEN am.primary_broad_genre IS NOT NULL AND am.primary_broad_genre != '' THEN 1 ELSE 0 END) AS genre_tagged_streams,
+                COUNT(DISTINCT CASE WHEN am.primary_broad_genre IS NOT NULL AND am.primary_broad_genre != '' THEN s.artist_key END) AS enriched_artists
+            FROM streams s
+            {join_sql}
+            WHERE {where_sql}
+            """,
+            params,
+        ).fetchone()
+
+        # True skip rate across all attempts (ignoring skipped filter & min_seconds so skip rate is meaningful)
+        skip_where, skip_params, skip_needs_join = build_where_clause(f, include_skip_filter=False, include_min_ms=False)
+        skip_row = conn.execute(
+            f"""
+            SELECT COUNT(*) AS attempts, SUM(s.skipped) AS skips
+            FROM streams s
+            {join_sql if skip_needs_join else ""}
+            WHERE {skip_where}
+            """,
+            skip_params,
+        ).fetchone()
+
+        # Active days for streaks & daily average
+        day_rows = conn.execute(
+            f"""
+            SELECT DISTINCT substr(s.ts, 1, 10) AS day
+            FROM streams s
+            {join_sql if needs_join else ""}
+            WHERE {where_sql}
+            """,
+            params,
+        ).fetchall()
+        streaks = _compute_streaks([r["day"] for r in day_rows])
+
+        # Monthly volume timeline + unique artists/tracks per month
+        monthly_rows = conn.execute(
+            f"""
+            SELECT
+                s.year_month,
+                COUNT(*) AS plays,
+                SUM(s.ms_played) / 3600000.0 AS hours,
+                COUNT(DISTINCT s.artist_key) AS unique_artists,
+                COUNT(DISTINCT s.track_key) AS unique_tracks
+            FROM streams s
+            {join_sql if needs_join else ""}
+            WHERE {where_sql}
+            GROUP BY s.year_month
+            ORDER BY s.year_month
+            """,
+            params,
+        ).fetchall()
+
+        # Broad genre breakdown (aggregate per artist first so artist_metadata joins once per artist)
+        genre_rows = conn.execute(
+            f"""
+            WITH artist_agg AS (
+                SELECT
+                    s.artist_key,
+                    COUNT(*) AS plays,
+                    SUM(s.ms_played) / 3600000.0 AS hours
+                FROM streams s
+                {join_sql if needs_join else ""}
+                WHERE {where_sql}
+                GROUP BY s.artist_key
+            )
+            SELECT
+                COALESCE(NULLIF(am.primary_broad_genre, ''), 'Unclassified') AS genre,
+                SUM(a.plays) AS plays,
+                SUM(a.hours) AS hours,
+                COUNT(a.artist_key) AS artists
+            FROM artist_agg a
+            LEFT JOIN artist_metadata am ON a.artist_key = am.artist_key
+            GROUP BY genre
+            ORDER BY hours DESC
+            """,
+            params,
+        ).fetchall()
+
+        # Release decade distribution (from enriched track metadata)
+        decade_rows = conn.execute(
+            f"""
+            SELECT
+                (tm.release_year / 10) * 10 AS decade,
+                COUNT(*) AS plays,
+                SUM(s.ms_played) / 3600000.0 AS hours
+            FROM streams s
+            JOIN track_metadata tm ON s.track_id = tm.track_id
+            {join_sql if needs_join else ""}
+            WHERE {where_sql} AND tm.release_year IS NOT NULL AND tm.release_year >= 1920
+            GROUP BY decade
+            ORDER BY decade
+            """,
+            params,
+        ).fetchall()
+
+        # Artist popularity & uniqueness aggregation across active slice
+        artist_pop_rows = conn.execute(
+            f"""
+            WITH artist_agg AS (
+                SELECT
+                    s.artist_key,
+                    MAX(s.artist_name) AS artist_name,
+                    COUNT(*) AS plays,
+                    SUM(s.ms_played) / 3600000.0 AS hours
+                FROM streams s
+                {join_sql if needs_join else ""}
+                WHERE {where_sql} AND s.artist_key IS NOT NULL
+                GROUP BY s.artist_key
+            )
+            SELECT
+                a.artist_key,
+                COALESCE(am.artist_name, a.artist_name) AS name,
+                a.plays,
+                a.hours,
+                am.popularity,
+                COALESCE(NULLIF(am.primary_broad_genre, ''), 'Unclassified') AS primary_genre,
+                am.image_url
+            FROM artist_agg a
+            LEFT JOIN artist_metadata am ON a.artist_key = am.artist_key
+            ORDER BY a.hours DESC
+            """,
+            params,
+        ).fetchall()
+
+    weighted_artists = [
+        {
+            "artist_key": r["artist_key"],
+            "name": r["name"],
+            "weight": float(r["hours"] or r["plays"] or 0),
+            "popularity": r["popularity"],
+            "primary_genre": r["primary_genre"],
+            "image_url": r["image_url"],
+            "plays": int(r["plays"] or 0),
+            "rank": None,
+        }
+        for r in artist_pop_rows
+    ]
+    classified_genre_hours = [
+        float(r["hours"] or 0)
+        for r in genre_rows
+        if r["genre"] != "Unclassified" and (r["hours"] or 0) > 0
+    ]
+    uniqueness_profile = compute_uniqueness_profile(weighted_artists, classified_genre_hours)
+
+    total_streams = kpi["total_streams"] or 0
+    total_hours = round((kpi["total_ms"] or 0) / 3600000.0, 2)
+    active_days = streaks["active_days"]
+    avg_daily_minutes = round(((kpi["total_ms"] or 0) / 60000.0) / active_days, 1) if active_days > 0 else 0.0
+    attempts = skip_row["attempts"] or 0
+    skip_rate = round((skip_row["skips"] or 0) / attempts, 4) if attempts > 0 else 0.0
+    genre_coverage_streams = round((kpi["genre_tagged_streams"] or 0) / total_streams, 4) if total_streams > 0 else 0.0
+    total_artists_in_slice = kpi["unique_artists"] or 0
+    enriched_artists = kpi["enriched_artists"] or 0
+    genre_coverage_artists = (
+        round(enriched_artists / total_artists_in_slice, 4)
+        if total_artists_in_slice
+        else 0.0
+    )
+
+    return {
+        "kpis": {
+            "total_streams": total_streams,
+            "total_hours": total_hours,
+            "unique_tracks": kpi["unique_tracks"] or 0,
+            "unique_artists": total_artists_in_slice,
+            "unique_albums": kpi["unique_albums"] or 0,
+            "skip_rate": skip_rate,
+            "shuffle_rate": round(float(kpi["shuffle_rate"] or 0.0), 4),
+            "avg_daily_minutes": avg_daily_minutes,
+            "active_days": active_days,
+            "longest_streak_days": streaks["longest_days"],
+            "longest_streak_start": streaks["longest_start"],
+            "longest_streak_end": streaks["longest_end"],
+            "min_ts": kpi["min_ts"],
+            "max_ts": kpi["max_ts"],
+            "genre_coverage_streams": genre_coverage_streams,
+            "genre_coverage_artists": genre_coverage_artists,
+            "enriched_artists": enriched_artists,
+            "total_artists_in_slice": total_artists_in_slice,
+            "uniqueness_score": uniqueness_profile["uniqueness_score"],
+            "uniqueness_label": uniqueness_profile["uniqueness_label"],
+            "obscurity_score": uniqueness_profile["obscurity_score"],
+            "genre_diversity_score": uniqueness_profile["genre_diversity_score"],
+            "avg_popularity": uniqueness_profile["avg_popularity"],
+            "popularity_coverage_ratio": uniqueness_profile["coverage_ratio"],
+        },
+        "uniqueness": uniqueness_profile,
+        "monthly_volume": [
+            {
+                "year_month": r["year_month"],
+                "plays": r["plays"],
+                "hours": round(r["hours"], 2),
+                "unique_artists": r["unique_artists"],
+                "unique_tracks": r["unique_tracks"],
+            }
+            for r in monthly_rows
+        ],
+        "broad_genres": [
+            {
+                "genre": r["genre"],
+                "plays": r["plays"],
+                "hours": round(r["hours"], 2),
+                "artists": r["artists"],
+            }
+            for r in genre_rows
+        ],
+        "decades": [
+            {
+                "decade": f"{r['decade']}s",
+                "plays": r["plays"],
+                "hours": round(r["hours"], 2),
+            }
+            for r in decade_rows
+        ],
+    }
+
+
+def get_rankings(
+    f: FilterParams,
+    entity: str = "tracks",
+    metric: str = "plays",
+    span_penalty: float = 0.5,
+    min_plays: int = 3,
+    limit: int = 40,
+) -> Dict[str, Any]:
+    where_sql, params, needs_join = build_where_clause(f)
+    join_sql = "LEFT JOIN artist_metadata am ON s.artist_key = am.artist_key"
+
+    # Also compute skip stats per entity on the unfiltered-skip slice
+    skip_where, skip_params, skip_needs_join = build_where_clause(f, include_skip_filter=False, include_min_ms=False)
+
+    with db_session() as conn:
+        if entity == "artists":
+            rows = conn.execute(
+                f"""
+                WITH agg AS (
+                    SELECT
+                        s.artist_key AS key,
+                        MAX(s.artist_name) AS name,
+                        '' AS subtitle,
+                        COUNT(*) AS plays,
+                        SUM(s.ms_played) / 3600000.0 AS hours,
+                        COUNT(DISTINCT s.track_key) AS unique_tracks,
+                        COUNT(DISTINCT s.album_key) AS unique_albums,
+                        MIN(s.ts_epoch) AS min_epoch,
+                        MAX(s.ts_epoch) AS max_epoch,
+                        MIN(s.ts) AS first_played,
+                        MAX(s.ts) AS last_played,
+                        AVG(s.shuffle) AS shuffle_rate
+                    FROM streams s
+                    {join_sql if needs_join else ""}
+                    WHERE {where_sql} AND s.artist_key IS NOT NULL
+                    GROUP BY s.artist_key
+                    HAVING plays >= ?
+                )
+                SELECT
+                    agg.*,
+                    am.primary_broad_genre AS primary_genre,
+                    am.raw_genres_json AS raw_genres_json,
+                    am.image_url AS image_url
+                FROM agg
+                LEFT JOIN artist_metadata am ON agg.key = am.artist_key
+                """,
+                params + [min_plays],
+            ).fetchall()
+            skip_rows = conn.execute(
+                f"""
+                SELECT s.artist_key AS key, COUNT(*) AS attempts, SUM(s.skipped) AS skips
+                FROM streams s {join_sql if skip_needs_join else ""}
+                WHERE {skip_where} AND s.artist_key IS NOT NULL
+                GROUP BY s.artist_key
+                """,
+                skip_params,
+            ).fetchall()
+
+        elif entity == "albums":
+            rows = conn.execute(
+                f"""
+                WITH agg AS (
+                    SELECT
+                        s.album_key AS key,
+                        MAX(s.album_name) AS name,
+                        MAX(s.artist_name) AS subtitle,
+                        MAX(s.artist_key) AS artist_key,
+                        COUNT(*) AS plays,
+                        SUM(s.ms_played) / 3600000.0 AS hours,
+                        COUNT(DISTINCT s.track_key) AS unique_tracks,
+                        MIN(s.ts_epoch) AS min_epoch,
+                        MAX(s.ts_epoch) AS max_epoch,
+                        MIN(s.ts) AS first_played,
+                        MAX(s.ts) AS last_played,
+                        AVG(s.shuffle) AS shuffle_rate,
+                        MAX(tm.album_image_url) AS image_url
+                    FROM streams s
+                    {join_sql if needs_join else ""}
+                    LEFT JOIN track_metadata tm ON s.track_id = tm.track_id
+                    WHERE {where_sql} AND s.album_key IS NOT NULL
+                    GROUP BY s.album_key
+                    HAVING plays >= ?
+                )
+                SELECT
+                    agg.*,
+                    am.primary_broad_genre AS primary_genre,
+                    am.raw_genres_json AS raw_genres_json
+                FROM agg
+                LEFT JOIN artist_metadata am ON agg.artist_key = am.artist_key
+                """,
+                params + [min_plays],
+            ).fetchall()
+            skip_rows = conn.execute(
+                f"""
+                SELECT s.album_key AS key, COUNT(*) AS attempts, SUM(s.skipped) AS skips
+                FROM streams s {join_sql if skip_needs_join else ""}
+                WHERE {skip_where} AND s.album_key IS NOT NULL
+                GROUP BY s.album_key
+                """,
+                skip_params,
+            ).fetchall()
+
+        else:  # tracks
+            rows = conn.execute(
+                f"""
+                WITH agg AS (
+                    SELECT
+                        s.track_key AS key,
+                        MAX(s.track_name) AS name,
+                        MAX(s.artist_name) AS subtitle,
+                        MAX(s.album_name) AS album_name,
+                        MAX(s.artist_key) AS artist_key,
+                        COUNT(*) AS plays,
+                        SUM(s.ms_played) / 3600000.0 AS hours,
+                        1 AS unique_tracks,
+                        MIN(s.ts_epoch) AS min_epoch,
+                        MAX(s.ts_epoch) AS max_epoch,
+                        MIN(s.ts) AS first_played,
+                        MAX(s.ts) AS last_played,
+                        AVG(s.shuffle) AS shuffle_rate,
+                        MAX(tm.album_image_url) AS track_image_url,
+                        MAX(tm.release_year) AS release_year
+                    FROM streams s
+                    {join_sql if needs_join else ""}
+                    LEFT JOIN track_metadata tm ON s.track_id = tm.track_id
+                    WHERE {where_sql} AND s.track_key IS NOT NULL
+                    GROUP BY s.track_key
+                    HAVING plays >= ?
+                )
+                SELECT
+                    agg.*,
+                    am.primary_broad_genre AS primary_genre,
+                    am.raw_genres_json AS raw_genres_json,
+                    COALESCE(agg.track_image_url, am.image_url) AS image_url
+                FROM agg
+                LEFT JOIN artist_metadata am ON agg.artist_key = am.artist_key
+                """,
+                params + [min_plays],
+            ).fetchall()
+            skip_rows = conn.execute(
+                f"""
+                SELECT s.track_key AS key, COUNT(*) AS attempts, SUM(s.skipped) AS skips
+                FROM streams s {join_sql if skip_needs_join else ""}
+                WHERE {skip_where} AND s.track_key IS NOT NULL
+                GROUP BY s.track_key
+                """,
+                skip_params,
+            ).fetchall()
+
+    skip_map = {r["key"]: (r["skips"] / r["attempts"]) if r["attempts"] else 0.0 for r in skip_rows}
+
+    items: List[Dict[str, Any]] = []
+    for r in rows:
+        plays = r["plays"]
+        hours = float(r["hours"] or 0.0)
+        span_days = max(14.0, (r["max_epoch"] - r["min_epoch"]) / 86400.0)
+        # Span/library-age weighted intensity score (directly inspired by spot.ipynb):
+        # Penalizes items spread thinly over many years, rewarding intense / recent favorites.
+        span_months = max(1.0, span_days / 30.0)
+        intensity_score = plays / (span_months ** max(0.0, min(1.2, span_penalty)))
+        unique_tracks = r["unique_tracks"] or 1
+        plays_per_track = plays / unique_tracks
+        # Album depth: rewards both depth across tracks and total plays (prevents 1-track singles dominating)
+        album_depth_score = plays * math.log2(1 + unique_tracks) / (unique_tracks ** 0.35)
+
+        if metric == "hours":
+            score = hours
+        elif metric == "intensity":
+            score = intensity_score
+        elif metric == "album_depth":
+            score = album_depth_score
+        elif metric == "plays_per_track":
+            score = plays_per_track
+        else:
+            score = float(plays)
+
+        raw_genres = json.loads(r["raw_genres_json"] or "[]") if r["raw_genres_json"] else []
+        items.append({
+            "key": r["key"],
+            "name": r["name"],
+            "subtitle": r["subtitle"],
+            "album_name": r["album_name"] if "album_name" in r.keys() else None,
+            "artist_key": r["artist_key"] if "artist_key" in r.keys() else (r["key"] if entity == "artists" else None),
+            "plays": plays,
+            "hours": round(hours, 2),
+            "score": round(score, 2),
+            "intensity_score": round(intensity_score, 2),
+            "album_depth_score": round(album_depth_score, 2),
+            "plays_per_track": round(plays_per_track, 2),
+            "unique_tracks": unique_tracks,
+            "span_days": round(span_days),
+            "first_played": r["first_played"][:10] if r["first_played"] else None,
+            "last_played": r["last_played"][:10] if r["last_played"] else None,
+            "skip_rate": round(skip_map.get(r["key"], 0.0), 3),
+            "shuffle_rate": round(float(r["shuffle_rate"] or 0.0), 3),
+            "primary_genre": r["primary_genre"] or "Unclassified",
+            "raw_genres": raw_genres[:5],
+            "image_url": r["image_url"],
+            "release_year": r["release_year"] if "release_year" in r.keys() else None,
+        })
+
+    items.sort(key=lambda x: (-x["score"], -x["plays"]))
+    return {
+        "entity": entity,
+        "metric": metric,
+        "span_penalty": span_penalty,
+        "total_candidates": len(items),
+        "items": items[:limit],
+    }
+
+
+def _bucket_period(year_month: str, granularity: str) -> str:
+    year = year_month[:4]
+    month = int(year_month[5:7])
+    if granularity == "year":
+        return year
+    if granularity == "quarter":
+        q = (month - 1) // 3 + 1
+        return f"{year}-Q{q}"
+    return year_month
+
+
+def get_genre_timeline(
+    f: FilterParams,
+    granularity: str = "quarter",
+    level: str = "broad",
+    parent_genre: Optional[str] = None,
+    top_n: int = 10,
+    value_mode: str = "hours",
+    include_unclassified: bool = False,
+) -> Dict[str, Any]:
+    # When inspecting genre timeline, don't filter out other genres via f.broad_genre unless parent_genre is passed
+    where_sql, params, _ = build_where_clause(f, include_genre_filter=False)
+
+    with db_session() as conn:
+        cur = conn.cursor()
+        cur.row_factory = None
+        rows = cur.execute(
+            f"""
+            WITH agg AS (
+                SELECT
+                    s.year_month,
+                    s.artist_key,
+                    COUNT(*) AS plays,
+                    SUM(s.ms_played) / 3600000.0 AS hours
+                FROM streams s
+                WHERE {where_sql}
+                GROUP BY s.year_month, s.artist_key
+            )
+            SELECT
+                agg.year_month,
+                agg.artist_key,
+                agg.plays,
+                agg.hours,
+                am.primary_broad_genre,
+                am.broad_genres_json,
+                am.raw_genres_json
+            FROM agg
+            LEFT JOIN artist_metadata am ON agg.artist_key = am.artist_key
+            """,
+            params,
+        ).fetchall()
+
+    bucket_genre_val: Dict[str, Dict[str, float]] = defaultdict(lambda: defaultdict(float))
+    genre_totals: Counter = Counter()
+    total_streams = 0
+    classified_streams = 0
+    all_buckets = set()
+    parsed_artist_meta: Dict[Optional[str], Tuple[Optional[str], List[str], List[str]]] = {}
+
+    for ym, artist_key, plays, hours, primary, broads_json, raws_json in rows:
+        bucket = _bucket_period(ym, granularity)
+        all_buckets.add(bucket)
+        val = float(hours) if value_mode in ("hours", "share") else float(plays)
+        total_streams += plays
+
+        cached_meta = parsed_artist_meta.get(artist_key)
+        if cached_meta is None:
+            broads = json.loads(broads_json) if broads_json else []
+            raws = json.loads(raws_json) if raws_json else []
+            cached_meta = (primary, broads, raws)
+            parsed_artist_meta[artist_key] = cached_meta
+        else:
+            primary, broads, raws = cached_meta
+
+        if primary:
+            classified_streams += plays
+
+        if level == "subgenre":
+            if parent_genre and parent_genre not in broads and primary != parent_genre:
+                continue
+            if not raws:
+                if include_unclassified:
+                    bucket_genre_val[bucket]["Unclassified"] += val
+                    genre_totals["Unclassified"] += val
+                continue
+            # Split artist weight across top 2 raw subgenres to avoid double-counting listening hours
+            top_raws = raws[:2]
+            share = val / len(top_raws)
+            for tag in top_raws:
+                bucket_genre_val[bucket][tag] += share
+                genre_totals[tag] += share
+        else:
+            if not primary:
+                if include_unclassified:
+                    bucket_genre_val[bucket]["Unclassified"] += val
+                    genre_totals["Unclassified"] += val
+                continue
+            bucket_genre_val[bucket][primary] += val
+            genre_totals[primary] += val
+
+    sorted_buckets = sorted(all_buckets)
+    top_genres = [g for g, _ in genre_totals.most_common(top_n)]
+    has_other = len(genre_totals) > len(top_genres)
+    series_keys = list(top_genres) + (["Other"] if has_other else [])
+
+    timeline = []
+    for b in sorted_buckets:
+        bmap = bucket_genre_val[b]
+        row_obj: Dict[str, Any] = {"period": b}
+        raw_sum = 0.0
+        vals: Dict[str, float] = {}
+        for g in top_genres:
+            v = bmap.get(g, 0.0)
+            vals[g] = v
+            raw_sum += v
+        if has_other:
+            other_v = sum(v for g, v in bmap.items() if g not in top_genres)
+            vals["Other"] = other_v
+            raw_sum += other_v
+
+        for g in series_keys:
+            if value_mode == "share":
+                row_obj[g] = round((vals.get(g, 0.0) / raw_sum) * 100.0, 2) if raw_sum > 0 else 0.0
+            else:
+                row_obj[g] = round(vals.get(g, 0.0), 2)
+        row_obj["_total"] = round(raw_sum, 2)
+        timeline.append(row_obj)
+
+    total_genre_val = sum(genre_totals.values())
+    summary = [
+        {
+            "genre": g,
+            "value": round(genre_totals[g], 2),
+            "share": round((genre_totals[g] / total_genre_val) * 100.0, 2) if total_genre_val else 0.0,
+        }
+        for g in top_genres
+    ]
+
+    return {
+        "granularity": granularity,
+        "level": level,
+        "parent_genre": parent_genre,
+        "value_mode": value_mode,
+        "series": series_keys,
+        "timeline": timeline,
+        "summary": summary,
+        "coverage": {
+            "classified_streams": classified_streams,
+            "total_streams": total_streams,
+            "ratio": round(classified_streams / total_streams, 4) if total_streams else 0.0,
+        },
+    }
+
+
+def get_habits(f: FilterParams) -> Dict[str, Any]:
+    where_sql, params, needs_join = build_where_clause(f)
+    join_sql = "LEFT JOIN artist_metadata am ON s.artist_key = am.artist_key"
+    skip_where, skip_params, skip_needs_join = build_where_clause(f, include_skip_filter=False, include_min_ms=False)
+
+    with db_session() as conn:
+        # 1. Hour x Day-of-Week Heatmap
+        hm_rows = conn.execute(
+            f"""
+            SELECT s.day_of_week, s.hour, COUNT(*) AS plays, SUM(s.ms_played) / 3600000.0 AS hours
+            FROM streams s
+            {join_sql if needs_join else ""}
+            WHERE {where_sql}
+            GROUP BY s.day_of_week, s.hour
+            """,
+            params,
+        ).fetchall()
+
+        # 2. Top Binge Days
+        binge_rows = conn.execute(
+            f"""
+            SELECT
+                substr(s.ts, 1, 10) AS day,
+                COUNT(*) AS plays,
+                SUM(s.ms_played) / 3600000.0 AS hours,
+                COUNT(DISTINCT s.artist_key) AS unique_artists
+            FROM streams s
+            {join_sql if needs_join else ""}
+            WHERE {where_sql}
+            GROUP BY day
+            ORDER BY hours DESC
+            LIMIT 12
+            """,
+            params,
+        ).fetchall()
+
+        # 3. Session lengths (split by 30-min gap) — use raw tuple cursor for speed
+        ts_cur = conn.cursor()
+        ts_cur.row_factory = None
+        ts_rows = ts_cur.execute(
+            f"""
+            SELECT s.ts_epoch, s.ms_played
+            FROM streams s
+            {join_sql if needs_join else ""}
+            WHERE {where_sql}
+            ORDER BY s.ts_epoch
+            """,
+            params,
+        ).fetchall()
+
+        # 4. Skip-rate leaderboards (single pass for both most_skipped and zero_skip_gems)
+        skip_track_rows = conn.execute(
+            f"""
+            SELECT
+                s.track_key AS key,
+                MAX(s.track_name) AS track_name,
+                MAX(s.artist_name) AS artist_name,
+                COUNT(*) AS attempts,
+                SUM(s.skipped) AS skips,
+                CAST(SUM(s.skipped) AS REAL) / COUNT(*) AS skip_rate
+            FROM streams s
+            {join_sql if skip_needs_join else ""}
+            WHERE {skip_where} AND s.track_key IS NOT NULL
+            GROUP BY s.track_key
+            HAVING attempts >= 12
+            """,
+            skip_params,
+        ).fetchall()
+
+        # 5. Shuffle vs Intentional & unique artists by Year (single pass)
+        shuffle_by_year = conn.execute(
+            f"""
+            SELECT
+                s.year,
+                COUNT(*) AS total,
+                SUM(s.shuffle) AS shuffle_plays,
+                SUM(CASE WHEN s.shuffle = 0 THEN 1 ELSE 0 END) AS intentional_plays,
+                COUNT(DISTINCT s.artist_key) AS total_artists
+            FROM streams s
+            {join_sql if needs_join else ""}
+            WHERE {where_sql}
+            GROUP BY s.year
+            ORDER BY s.year
+            """,
+            params,
+        ).fetchall()
+
+        # 6. Reason start / reason end breakdown
+        reason_start = conn.execute(
+            f"""
+            SELECT COALESCE(NULLIF(s.reason_start, ''), 'unknown') AS reason, COUNT(*) AS plays
+            FROM streams s {join_sql if skip_needs_join else ""}
+            WHERE {skip_where}
+            GROUP BY reason ORDER BY plays DESC LIMIT 8
+            """,
+            skip_params,
+        ).fetchall()
+
+        reason_end = conn.execute(
+            f"""
+            SELECT COALESCE(NULLIF(s.reason_end, ''), 'unknown') AS reason, COUNT(*) AS plays
+            FROM streams s {join_sql if skip_needs_join else ""}
+            WHERE {skip_where}
+            GROUP BY reason ORDER BY plays DESC LIMIT 8
+            """,
+            skip_params,
+        ).fetchall()
+
+        # 7. Discovery rate per year (first year each artist appeared in the slice)
+        first_artist_rows = conn.execute(
+            f"""
+            SELECT s.artist_key, MIN(s.year) AS first_year
+            FROM streams s
+            {join_sql if needs_join else ""}
+            WHERE {where_sql} AND s.artist_key IS NOT NULL
+            GROUP BY s.artist_key
+            """,
+            params,
+        ).fetchall()
+
+        # 8. Forgotten favorites (tracks played heavily historically, not played in last 365 days of dataset)
+        max_epoch_row = conn.execute(
+            "SELECT MAX(ts_epoch) AS m FROM streams WHERE dataset_id = ?", (f.dataset_id,)
+        ).fetchone()
+        max_epoch = max_epoch_row["m"] or 0
+        cutoff_epoch = max_epoch - (365 * 86400)
+
+        forgotten_rows = conn.execute(
+            f"""
+            SELECT
+                s.track_key AS key,
+                MAX(s.track_name) AS track_name,
+                MAX(s.artist_name) AS artist_name,
+                COUNT(*) AS plays,
+                SUM(s.ms_played) / 3600000.0 AS hours,
+                MIN(s.ts) AS first_played,
+                MAX(s.ts) AS last_played,
+                MAX(s.ts_epoch) AS last_epoch
+            FROM streams s
+            {join_sql if needs_join else ""}
+            WHERE {where_sql} AND s.track_key IS NOT NULL
+            GROUP BY s.track_key
+            HAVING plays >= 15 AND last_epoch < ?
+            ORDER BY plays DESC
+            LIMIT 20
+            """,
+            params + [cutoff_epoch],
+        ).fetchall()
+
+        # 9. Platforms & Countries
+        platform_rows = conn.execute(
+            f"""
+            SELECT s.platform, COUNT(*) AS plays, SUM(s.ms_played) / 3600000.0 AS hours
+            FROM streams s {join_sql if needs_join else ""}
+            WHERE {where_sql}
+            GROUP BY s.platform
+            ORDER BY hours DESC
+            LIMIT 10
+            """,
+            params,
+        ).fetchall()
+
+        country_rows = conn.execute(
+            f"""
+            SELECT COALESCE(NULLIF(s.conn_country, ''), 'Unknown') AS country,
+                   COUNT(*) AS plays,
+                   SUM(s.ms_played) / 3600000.0 AS hours,
+                   MIN(substr(s.ts, 1, 10)) AS first_seen,
+                   MAX(substr(s.ts, 1, 10)) AS last_seen
+            FROM streams s {join_sql if needs_join else ""}
+            WHERE {where_sql}
+            GROUP BY country
+            ORDER BY hours DESC
+            LIMIT 15
+            """,
+            params,
+        ).fetchall()
+
+    most_skipped = sorted(
+        skip_track_rows,
+        key=lambda r: (-r["skip_rate"], -r["attempts"]),
+    )[:15]
+    zero_skip_gems = sorted(
+        (r for r in skip_track_rows if r["attempts"] >= 15 and r["skip_rate"] <= 0.08),
+        key=lambda r: (-r["attempts"], r["skip_rate"]),
+    )[:15]
+
+    # Compute session distribution
+    session_durations_min: List[float] = []
+    if ts_rows:
+        prev_epoch, cur_ms = ts_rows[0]
+        for ep, ms in ts_rows[1:]:
+            if ep - prev_epoch <= 1800:
+                cur_ms += ms
+            else:
+                session_durations_min.append(cur_ms / 60000.0)
+                cur_ms = ms
+            prev_epoch = ep
+        session_durations_min.append(cur_ms / 60000.0)
+
+    buckets = [
+        ("< 10m", 0, 10),
+        ("10–30m", 10, 30),
+        ("30–60m", 30, 60),
+        ("1–2h", 60, 120),
+        ("2–4h", 120, 240),
+        ("4h+", 240, 100000),
+    ]
+    session_hist = []
+    for label, lo, hi in buckets:
+        cnt = sum(1 for d in session_durations_min if lo <= d < hi)
+        session_hist.append({"bucket": label, "sessions": cnt})
+
+    new_by_year = Counter(r["first_year"] for r in first_artist_rows)
+    discovery = [
+        {
+            "year": r["year"],
+            "total_artists": r["total_artists"],
+            "new_artists": new_by_year.get(r["year"], 0),
+            "returning_artists": max(0, r["total_artists"] - new_by_year.get(r["year"], 0)),
+            "discovery_rate": round(new_by_year.get(r["year"], 0) / r["total_artists"], 3) if r["total_artists"] else 0.0,
+        }
+        for r in shuffle_by_year
+        if r["total_artists"] > 0
+    ]
+
+    return {
+        "heatmap": [
+            {
+                "day": r["day_of_week"],
+                "hour": r["hour"],
+                "plays": r["plays"],
+                "hours": round(r["hours"], 2),
+            }
+            for r in hm_rows
+        ],
+        "binge_days": [
+            {
+                "day": r["day"],
+                "plays": r["plays"],
+                "hours": round(r["hours"], 2),
+                "unique_artists": r["unique_artists"],
+            }
+            for r in binge_rows
+        ],
+        "sessions": {
+            "total_sessions": len(session_durations_min),
+            "avg_minutes": round(sum(session_durations_min) / len(session_durations_min), 1) if session_durations_min else 0.0,
+            "longest_minutes": round(max(session_durations_min), 1) if session_durations_min else 0.0,
+            "histogram": session_hist,
+        },
+        "skip_analysis": {
+            "most_skipped": [
+                {
+                    "key": r["key"],
+                    "track_name": r["track_name"],
+                    "artist_name": r["artist_name"],
+                    "attempts": r["attempts"],
+                    "skips": r["skips"],
+                    "skip_rate": round(r["skip_rate"], 3),
+                }
+                for r in most_skipped
+            ],
+            "zero_skip_gems": [
+                {
+                    "key": r["key"],
+                    "track_name": r["track_name"],
+                    "artist_name": r["artist_name"],
+                    "attempts": r["attempts"],
+                    "skips": r["skips"],
+                    "skip_rate": round(r["skip_rate"], 3),
+                }
+                for r in zero_skip_gems
+            ],
+            "reason_start": [{"reason": r["reason"], "plays": r["plays"]} for r in reason_start],
+            "reason_end": [{"reason": r["reason"], "plays": r["plays"]} for r in reason_end],
+        },
+        "shuffle_by_year": [
+            {
+                "year": r["year"],
+                "shuffle_plays": r["shuffle_plays"],
+                "intentional_plays": r["intentional_plays"],
+                "shuffle_pct": round((r["shuffle_plays"] / r["total"]) * 100.0, 1) if r["total"] else 0.0,
+            }
+            for r in shuffle_by_year
+        ],
+        "discovery": discovery,
+        "forgotten_favorites": [
+            {
+                "key": r["key"],
+                "track_name": r["track_name"],
+                "artist_name": r["artist_name"],
+                "plays": r["plays"],
+                "hours": round(r["hours"], 2),
+                "first_played": r["first_played"][:10],
+                "last_played": r["last_played"][:10],
+            }
+            for r in forgotten_rows
+        ],
+        "platforms": [
+            {"platform": r["platform"], "plays": r["plays"], "hours": round(r["hours"], 2)}
+            for r in platform_rows
+        ],
+        "countries": [
+            {
+                "country": r["country"],
+                "plays": r["plays"],
+                "hours": round(r["hours"], 2),
+                "first_seen": r["first_seen"],
+                "last_seen": r["last_seen"],
+            }
+            for r in country_rows
+        ],
+    }
+
+
+def get_entity_detail(f: FilterParams, entity_type: str, key: str) -> Dict[str, Any]:
+    where_sql, params, _ = build_where_clause(f, include_genre_filter=False)
+    skip_where, skip_params, _ = build_where_clause(f, include_skip_filter=False, include_min_ms=False, include_genre_filter=False)
+    join_sql = "LEFT JOIN artist_metadata am ON s.artist_key = am.artist_key"
+
+    if entity_type == "artist":
+        cond = "s.artist_key = ?"
+        cond_params = [key]
+    elif entity_type == "album":
+        cond = "s.album_key = ?"
+        cond_params = [key]
+    elif entity_type == "genre":
+        cond = "(am.primary_broad_genre = ? OR am.broad_genres_json LIKE ? OR am.raw_genres_json LIKE ?)"
+        cond_params = [key, f'%"{key}"%', f'%"{key.lower()}"%']
+    else:
+        entity_type = "track"
+        cond = "s.track_key = ?"
+        cond_params = [key]
+
+    with db_session() as conn:
+        summary = conn.execute(
+            f"""
+            SELECT
+                COUNT(*) AS plays,
+                COALESCE(SUM(s.ms_played), 0) / 3600000.0 AS hours,
+                MIN(s.ts) AS first_played,
+                MAX(s.ts) AS last_played,
+                AVG(s.shuffle) AS shuffle_rate,
+                MAX(s.track_name) AS track_name,
+                MAX(s.artist_name) AS artist_name,
+                MAX(s.album_name) AS album_name,
+                MAX(s.artist_key) AS artist_key,
+                MAX(am.primary_broad_genre) AS primary_genre,
+                MAX(am.broad_genres_json) AS broad_genres_json,
+                MAX(am.raw_genres_json) AS raw_genres_json,
+                COALESCE(MAX(tm.album_image_url), MAX(am.image_url)) AS image_url,
+                MAX(tm.release_year) AS release_year
+            FROM streams s
+            {join_sql}
+            LEFT JOIN track_metadata tm ON s.track_id = tm.track_id
+            WHERE {where_sql} AND {cond}
+            """,
+            params + cond_params,
+        ).fetchone()
+
+        skip_row = conn.execute(
+            f"""
+            SELECT COUNT(*) AS attempts, SUM(s.skipped) AS skips
+            FROM streams s {join_sql}
+            WHERE {skip_where} AND {cond}
+            """,
+            skip_params + cond_params,
+        ).fetchone()
+
+        timeline = conn.execute(
+            f"""
+            SELECT s.year_month, COUNT(*) AS plays, SUM(s.ms_played) / 3600000.0 AS hours
+            FROM streams s {join_sql}
+            WHERE {where_sql} AND {cond}
+            GROUP BY s.year_month
+            ORDER BY s.year_month
+            """,
+            params + cond_params,
+        ).fetchall()
+
+        if entity_type == "genre":
+            top_children = conn.execute(
+                f"""
+                SELECT s.artist_key AS key, MAX(s.artist_name) AS name, COUNT(*) AS plays, SUM(s.ms_played)/3600000.0 AS hours
+                FROM streams s {join_sql}
+                WHERE {where_sql} AND {cond} AND s.artist_key IS NOT NULL
+                GROUP BY s.artist_key ORDER BY plays DESC LIMIT 12
+                """,
+                params + cond_params,
+            ).fetchall()
+            children_type = "artist"
+        elif entity_type in ("artist", "album"):
+            top_children = conn.execute(
+                f"""
+                SELECT s.track_key AS key, MAX(s.track_name) AS name, COUNT(*) AS plays, SUM(s.ms_played)/3600000.0 AS hours
+                FROM streams s {join_sql}
+                WHERE {where_sql} AND {cond} AND s.track_key IS NOT NULL
+                GROUP BY s.track_key ORDER BY plays DESC LIMIT 12
+                """,
+                params + cond_params,
+            ).fetchall()
+            children_type = "track"
+        else:
+            top_children = []
+            children_type = "track"
+
+        # Strongest session co-listening companions (within +/- 20 minutes)
+        neighbors: List[Dict[str, Any]] = []
+        if entity_type in ("artist", "track") and (summary["plays"] or 0) > 0:
+            col_key = "artist_key" if entity_type == "artist" else "track_key"
+            col_name = "artist_name" if entity_type == "artist" else "track_name"
+            seq_cur = conn.cursor()
+            seq_cur.row_factory = None
+            all_seq = seq_cur.execute(
+                f"""
+                SELECT s.ts_epoch, s.{col_key}
+                FROM streams s
+                WHERE s.dataset_id = ? AND s.media_type = 'music' AND s.ms_played >= ?
+                ORDER BY s.ts_epoch
+                """,
+                [f.dataset_id, f.min_seconds * 1000],
+            ).fetchall()
+            co_counts: Counter = Counter()
+            n_len = len(all_seq)
+            for idx, (t0, cur_k) in enumerate(all_seq):
+                if cur_k != key:
+                    continue
+                for step in (-3, -2, -1, 1, 2, 3):
+                    j = idx + step
+                    if 0 <= j < n_len:
+                        t_other, ok = all_seq[j]
+                        if ok and ok != key and abs(t_other - t0) <= 1200:
+                            co_counts[ok] += 2 if abs(step) == 1 else 1
+            top_neighbors = co_counts.most_common(10)
+            if top_neighbors:
+                nb_keys = [ok for ok, _ in top_neighbors]
+                placeholders = ",".join("?" for _ in nb_keys)
+                meta_rows = conn.execute(
+                    f"""
+                    SELECT s.{col_key} AS k, MAX(s.{col_name}) AS n, MAX(s.artist_name) AS sub
+                    FROM streams s
+                    WHERE s.dataset_id = ? AND s.{col_key} IN ({placeholders})
+                    GROUP BY s.{col_key}
+                    """,
+                    [f.dataset_id] + nb_keys,
+                ).fetchall()
+                meta_names = {r["k"]: (r["n"] or r["k"], r["sub"] or "") for r in meta_rows}
+                for ok, score in top_neighbors:
+                    nm, sub = meta_names.get(ok, (ok, ""))
+                    neighbors.append({"key": ok, "name": nm, "subtitle": sub, "weight": score})
+
+    title = key
+    subtitle = ""
+    if entity_type == "artist":
+        title = summary["artist_name"] or key
+        subtitle = summary["primary_genre"] or "Unclassified"
+    elif entity_type == "album":
+        title = summary["album_name"] or key
+        subtitle = summary["artist_name"] or ""
+    elif entity_type == "track":
+        title = summary["track_name"] or key
+        subtitle = f"{summary['artist_name'] or ''} · {summary['album_name'] or ''}".strip(" ·")
+    elif entity_type == "genre":
+        title = key
+        subtitle = "Genre"
+
+    peak = max(timeline, key=lambda r: r["plays"]) if timeline else None
+    attempts = skip_row["attempts"] or 0
+
+    return {
+        "entity_type": entity_type,
+        "key": key,
+        "title": title,
+        "subtitle": subtitle,
+        "image_url": summary["image_url"] if entity_type != "genre" else None,
+        "release_year": summary["release_year"] if entity_type == "track" else None,
+        "primary_genre": summary["primary_genre"] or "Unclassified" if entity_type != "genre" else key,
+        "broad_genres": json.loads(summary["broad_genres_json"] or "[]") if summary["broad_genres_json"] and entity_type != "genre" else [],
+        "raw_genres": json.loads(summary["raw_genres_json"] or "[]") if summary["raw_genres_json"] and entity_type != "genre" else [],
+        "plays": summary["plays"] or 0,
+        "hours": round(float(summary["hours"] or 0.0), 2),
+        "first_played": summary["first_played"][:10] if summary["first_played"] else None,
+        "last_played": summary["last_played"][:10] if summary["last_played"] else None,
+        "peak_month": peak["year_month"] if peak else None,
+        "peak_month_plays": peak["plays"] if peak else 0,
+        "skip_rate": round((skip_row["skips"] or 0) / attempts, 3) if attempts else 0.0,
+        "shuffle_rate": round(float(summary["shuffle_rate"] or 0.0), 3),
+        "timeline": [
+            {"year_month": r["year_month"], "plays": r["plays"], "hours": round(r["hours"], 2)}
+            for r in timeline
+        ],
+        "children_type": children_type,
+        "top_children": [
+            {"key": r["key"], "name": r["name"], "plays": r["plays"], "hours": round(r["hours"], 2)}
+            for r in top_children
+        ],
+        "neighbors": neighbors,
+    }

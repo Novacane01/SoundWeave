@@ -1,0 +1,621 @@
+import json
+from contextlib import asynccontextmanager
+from typing import Any, Dict, List, Optional
+from urllib.parse import urlencode
+
+from fastapi import FastAPI, File, Form, HTTPException, Query, Response, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import RedirectResponse
+from pydantic import BaseModel
+
+from .analytics import (
+    FilterParams,
+    get_entity_detail,
+    get_genre_timeline,
+    get_habits,
+    get_overview,
+    get_rankings,
+)
+from .cache import analytics_cache
+from .db import db_session, init_db
+from .enrichment import enrichment_manager, get_public_settings, save_settings
+from .graph import build_relationship_graph
+from .ingest import ensure_default_dataset, ingest_from_uploads
+from .spotify_auth import (
+    SpotifyAuthError,
+    create_authorization_url,
+    disconnect_account,
+    get_connection_status,
+    handle_oauth_callback,
+    refresh_access_token,
+)
+from .spotify_live import (
+    get_live_genre_timeline,
+    get_live_graph,
+    get_live_habits,
+    get_live_overview,
+)
+from .taxonomy import BROAD_GENRES, load_overrides, save_overrides
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    init_db()
+    ensure_default_dataset()
+    yield
+
+
+app = FastAPI(
+    title="Spotify Stats Studio API",
+    version="1.0.0",
+    lifespan=lifespan,
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+    expose_headers=["X-Cache", "X-Data-Version"],
+)
+
+
+def _parse_filters(
+    dataset_id: int,
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None,
+    min_seconds: int = 30,
+    include_skipped: bool = False,
+    shuffle_mode: str = "all",
+    media_types: str = "music",
+    broad_genre: Optional[str] = None,
+) -> FilterParams:
+    mtypes = [m.strip() for m in media_types.split(",") if m.strip()] or ["music"]
+    return FilterParams(
+        dataset_id=dataset_id,
+        start_date=start_date or None,
+        end_date=end_date or None,
+        min_seconds=max(0, min_seconds),
+        include_skipped=include_skipped,
+        shuffle_mode=shuffle_mode,
+        media_types=mtypes,
+        broad_genre=broad_genre or None,
+    )
+
+
+@app.get("/api/health")
+def health() -> Dict[str, Any]:
+    return {"status": "ok", "data_version": analytics_cache.get_data_version()}
+
+
+@app.get("/api/cache/status")
+def api_cache_status() -> Dict[str, Any]:
+    return analytics_cache.stats()
+
+
+@app.post("/api/cache/refresh")
+def api_cache_refresh() -> Dict[str, Any]:
+    analytics_cache.bump_data_version(clear_disk=True)
+    return analytics_cache.stats()
+
+
+# ── Datasets ──────────────────────────────────────────────────────────────────
+
+@app.get("/api/datasets")
+def list_datasets() -> Dict[str, Any]:
+    with db_session() as conn:
+        rows = conn.execute(
+            """
+            SELECT id, name, source_type, created_at, total_rows, music_rows, min_ts, max_ts
+            FROM datasets
+            ORDER BY id ASC
+            """
+        ).fetchall()
+    return {
+        "datasets": [dict(r) for r in rows],
+        "data_version": analytics_cache.get_data_version(),
+    }
+
+
+@app.post("/api/datasets/upload")
+async def upload_dataset(
+    name: str = Form("Uploaded Spotify History"),
+    files: List[UploadFile] = File(...),
+) -> Dict[str, Any]:
+    if not files:
+        raise HTTPException(status_code=400, detail="Please upload at least one .json or .zip file.")
+    payloads = []
+    for f in files:
+        content = await f.read()
+        payloads.append((f.filename or "upload.json", content))
+    try:
+        ds = ingest_from_uploads(name, payloads)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    new_ver = analytics_cache.bump_data_version(clear_disk=True)
+    return {"dataset": ds, "data_version": new_ver}
+
+
+@app.delete("/api/datasets/{dataset_id}")
+def delete_dataset(dataset_id: int) -> Dict[str, Any]:
+    with db_session() as conn:
+        cur = conn.execute("DELETE FROM datasets WHERE id = ?", (dataset_id,))
+        if cur.rowcount == 0:
+            raise HTTPException(status_code=404, detail="Dataset not found")
+    new_ver = analytics_cache.bump_data_version(clear_disk=True)
+    return {"deleted": dataset_id, "data_version": new_ver}
+
+
+# ── Analytics & Visualizations ────────────────────────────────────────────────
+
+def _filter_cache_dict(f: FilterParams) -> Dict[str, Any]:
+    return {
+        "dataset_id": f.dataset_id,
+        "start_date": f.start_date,
+        "end_date": f.end_date,
+        "min_seconds": f.min_seconds,
+        "include_skipped": f.include_skipped,
+        "shuffle_mode": f.shuffle_mode,
+        "media_types": sorted(f.media_types),
+        "broad_genre": f.broad_genre,
+    }
+
+
+def _serve_cached(
+    response: Response,
+    endpoint: str,
+    dataset_id: int,
+    params: Dict[str, Any],
+    compute_fn,
+    refresh: bool = False,
+) -> Dict[str, Any]:
+    payload, hit, ver = analytics_cache.get_or_compute(
+        endpoint=endpoint,
+        dataset_id=dataset_id,
+        params=params,
+        compute_fn=compute_fn,
+        refresh=refresh,
+    )
+    response.headers["X-Cache"] = "HIT" if hit else "MISS"
+    response.headers["X-Data-Version"] = str(ver)
+    return payload
+
+
+@app.get("/api/analytics/overview")
+def api_overview(
+    response: Response,
+    dataset_id: int = Query(...),
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None,
+    min_seconds: int = 30,
+    include_skipped: bool = False,
+    shuffle_mode: str = "all",
+    media_types: str = "music",
+    broad_genre: Optional[str] = None,
+    refresh: bool = False,
+) -> Dict[str, Any]:
+    f = _parse_filters(dataset_id, start_date, end_date, min_seconds, include_skipped, shuffle_mode, media_types, broad_genre)
+    return _serve_cached(
+        response,
+        endpoint="overview",
+        dataset_id=dataset_id,
+        params=_filter_cache_dict(f),
+        compute_fn=lambda: get_overview(f),
+        refresh=refresh,
+    )
+
+
+@app.get("/api/analytics/rankings")
+def api_rankings(
+    response: Response,
+    dataset_id: int = Query(...),
+    entity: str = Query("tracks"),
+    metric: str = Query("plays"),
+    span_penalty: float = Query(0.5, ge=0.0, le=1.2),
+    min_plays: int = Query(3, ge=1),
+    limit: int = Query(40, ge=5, le=200),
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None,
+    min_seconds: int = 30,
+    include_skipped: bool = False,
+    shuffle_mode: str = "all",
+    media_types: str = "music",
+    broad_genre: Optional[str] = None,
+    refresh: bool = False,
+) -> Dict[str, Any]:
+    f = _parse_filters(dataset_id, start_date, end_date, min_seconds, include_skipped, shuffle_mode, media_types, broad_genre)
+    params = {
+        **_filter_cache_dict(f),
+        "entity": entity,
+        "metric": metric,
+        "span_penalty": span_penalty,
+        "min_plays": min_plays,
+        "limit": limit,
+    }
+    return _serve_cached(
+        response,
+        endpoint="rankings",
+        dataset_id=dataset_id,
+        params=params,
+        compute_fn=lambda: get_rankings(f, entity=entity, metric=metric, span_penalty=span_penalty, min_plays=min_plays, limit=limit),
+        refresh=refresh,
+    )
+
+
+@app.get("/api/analytics/genre-timeline")
+def api_genre_timeline(
+    response: Response,
+    dataset_id: int = Query(...),
+    granularity: str = Query("quarter"),
+    level: str = Query("broad"),
+    parent_genre: Optional[str] = None,
+    top_n: int = Query(10, ge=3, le=20),
+    value_mode: str = Query("hours"),
+    include_unclassified: bool = False,
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None,
+    min_seconds: int = 30,
+    include_skipped: bool = False,
+    shuffle_mode: str = "all",
+    media_types: str = "music",
+    refresh: bool = False,
+) -> Dict[str, Any]:
+    f = _parse_filters(dataset_id, start_date, end_date, min_seconds, include_skipped, shuffle_mode, media_types)
+    params = {
+        **_filter_cache_dict(f),
+        "granularity": granularity,
+        "level": level,
+        "parent_genre": parent_genre or None,
+        "top_n": top_n,
+        "value_mode": value_mode,
+        "include_unclassified": include_unclassified,
+    }
+    return _serve_cached(
+        response,
+        endpoint="genre-timeline",
+        dataset_id=dataset_id,
+        params=params,
+        compute_fn=lambda: get_genre_timeline(
+            f,
+            granularity=granularity,
+            level=level,
+            parent_genre=parent_genre or None,
+            top_n=top_n,
+            value_mode=value_mode,
+            include_unclassified=include_unclassified,
+        ),
+        refresh=refresh,
+    )
+
+
+@app.get("/api/analytics/habits")
+def api_habits(
+    response: Response,
+    dataset_id: int = Query(...),
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None,
+    min_seconds: int = 30,
+    include_skipped: bool = False,
+    shuffle_mode: str = "all",
+    media_types: str = "music",
+    broad_genre: Optional[str] = None,
+    refresh: bool = False,
+) -> Dict[str, Any]:
+    f = _parse_filters(dataset_id, start_date, end_date, min_seconds, include_skipped, shuffle_mode, media_types, broad_genre)
+    return _serve_cached(
+        response,
+        endpoint="habits",
+        dataset_id=dataset_id,
+        params=_filter_cache_dict(f),
+        compute_fn=lambda: get_habits(f),
+        refresh=refresh,
+    )
+
+
+@app.get("/api/analytics/graph")
+def api_graph(
+    response: Response,
+    dataset_id: int = Query(...),
+    node_type: str = Query("artist"),
+    edge_mode: str = Query("session"),
+    top_n: int = Query(75, ge=15, le=200),
+    min_plays: int = Query(5, ge=1),
+    min_edge_weight: float = Query(0.12, ge=0.01, le=0.95),
+    session_gap_minutes: int = Query(30, ge=5, le=180),
+    max_edges_per_node: int = Query(6, ge=2, le=15),
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None,
+    min_seconds: int = 30,
+    include_skipped: bool = False,
+    shuffle_mode: str = "all",
+    media_types: str = "music",
+    broad_genre: Optional[str] = None,
+    refresh: bool = False,
+) -> Dict[str, Any]:
+    f = _parse_filters(dataset_id, start_date, end_date, min_seconds, include_skipped, shuffle_mode, media_types, broad_genre)
+    params = {
+        **_filter_cache_dict(f),
+        "node_type": node_type,
+        "edge_mode": edge_mode,
+        "top_n": top_n,
+        "min_plays": min_plays,
+        "min_edge_weight": min_edge_weight,
+        "session_gap_minutes": session_gap_minutes,
+        "max_edges_per_node": max_edges_per_node,
+    }
+    return _serve_cached(
+        response,
+        endpoint="graph",
+        dataset_id=dataset_id,
+        params=params,
+        compute_fn=lambda: build_relationship_graph(
+            f,
+            node_type=node_type,
+            edge_mode=edge_mode,
+            top_n=top_n,
+            min_plays=min_plays,
+            min_edge_weight=min_edge_weight,
+            session_gap_minutes=session_gap_minutes,
+            max_edges_per_node=max_edges_per_node,
+        ),
+        refresh=refresh,
+    )
+
+
+@app.get("/api/analytics/entity")
+def api_entity_detail(
+    response: Response,
+    dataset_id: int = Query(...),
+    entity_type: str = Query("artist"),
+    key: str = Query(...),
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None,
+    min_seconds: int = 30,
+    include_skipped: bool = False,
+    shuffle_mode: str = "all",
+    media_types: str = "music",
+    refresh: bool = False,
+) -> Dict[str, Any]:
+    f = _parse_filters(dataset_id, start_date, end_date, min_seconds, include_skipped, shuffle_mode, media_types)
+    params = {
+        **_filter_cache_dict(f),
+        "entity_type": entity_type,
+        "key": key,
+    }
+    return _serve_cached(
+        response,
+        endpoint="entity",
+        dataset_id=dataset_id,
+        params=params,
+        compute_fn=lambda: get_entity_detail(f, entity_type=entity_type, key=key),
+        refresh=refresh,
+    )
+
+
+# ── Enrichment & Settings ─────────────────────────────────────────────────────
+
+class SettingsUpdate(BaseModel):
+    spotify_client_id: Optional[str] = None
+    spotify_client_secret: Optional[str] = None
+    lastfm_api_key: Optional[str] = None
+
+
+class EnrichmentStartRequest(BaseModel):
+    dataset_id: int
+    providers: List[str] = ["spotify", "lastfm", "musicbrainz", "itunes", "deezer"]
+    max_artists: int = 120
+    max_tracks: int = 300
+
+
+@app.get("/api/settings")
+def api_get_settings() -> Dict[str, Any]:
+    return {"settings": get_public_settings()}
+
+
+@app.put("/api/settings")
+def api_put_settings(body: SettingsUpdate) -> Dict[str, Any]:
+    updated = save_settings(body.model_dump())
+    return {"settings": updated}
+
+
+@app.get("/api/enrichment/status")
+def api_enrichment_status() -> Dict[str, Any]:
+    return enrichment_manager.status()
+
+
+@app.post("/api/enrichment/start")
+def api_enrichment_start(body: EnrichmentStartRequest) -> Dict[str, Any]:
+    return enrichment_manager.start(
+        dataset_id=body.dataset_id,
+        providers=body.providers,
+        max_artists=max(10, min(2000, body.max_artists)),
+        max_tracks=max(50, min(5000, body.max_tracks)),
+    )
+
+
+@app.post("/api/enrichment/stop")
+def api_enrichment_stop() -> Dict[str, Any]:
+    return enrichment_manager.stop()
+
+
+# ── Spotify Account OAuth (PKCE) ──────────────────────────────────────────────
+
+class SpotifyAuthStartBody(BaseModel):
+    frontend_origin: Optional[str] = None
+
+
+@app.get("/api/spotify/status")
+def api_spotify_status(verify: bool = False) -> Dict[str, Any]:
+    return get_connection_status(verify=verify)
+
+
+@app.post("/api/spotify/auth/start")
+def api_spotify_auth_start(body: Optional[SpotifyAuthStartBody] = None) -> Dict[str, Any]:
+    try:
+        origin = body.frontend_origin if body else None
+        return create_authorization_url(frontend_origin=origin)
+    except SpotifyAuthError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/api/spotify/callback")
+def api_spotify_callback(
+    code: Optional[str] = None,
+    state: Optional[str] = None,
+    error: Optional[str] = None,
+) -> RedirectResponse:
+    frontend_origin, ok, err_msg = handle_oauth_callback(code=code, state=state, error=error)
+    if ok:
+        target = f"{frontend_origin}/?{urlencode({'spotify_auth': 'success'})}"
+    else:
+        target = f"{frontend_origin}/?{urlencode({'spotify_auth': 'error', 'spotify_error': err_msg})}"
+    return RedirectResponse(url=target, status_code=302)
+
+
+@app.post("/api/spotify/auth/refresh")
+def api_spotify_auth_refresh() -> Dict[str, Any]:
+    try:
+        return refresh_access_token(verify_profile=True)
+    except SpotifyAuthError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/spotify/disconnect")
+def api_spotify_disconnect() -> Dict[str, Any]:
+    return disconnect_account()
+
+
+@app.get("/api/spotify/live/overview")
+def api_spotify_live_overview(
+    time_range: str = Query("long_term"),
+    dataset_id: Optional[int] = Query(None),
+    refresh: bool = Query(False),
+) -> Dict[str, Any]:
+    try:
+        return get_live_overview(
+            time_range=time_range,
+            dataset_id=dataset_id,
+            refresh=refresh,
+        )
+    except SpotifyAuthError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/api/spotify/live/genres")
+def api_spotify_live_genres(
+    level: str = Query("broad"),
+    parent_genre: Optional[str] = Query(None),
+    top_n: int = Query(10, ge=3, le=20),
+    value_mode: str = Query("share"),
+    include_unclassified: bool = Query(False),
+    refresh: bool = Query(False),
+) -> Dict[str, Any]:
+    try:
+        return get_live_genre_timeline(
+            level=level,
+            parent_genre=parent_genre or None,
+            top_n=top_n,
+            value_mode=value_mode,
+            include_unclassified=include_unclassified,
+            refresh=refresh,
+        )
+    except SpotifyAuthError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/api/spotify/live/graph")
+def api_spotify_live_graph(
+    node_type: str = Query("artist"),
+    edge_mode: str = Query("genre"),
+    top_n: int = Query(65, ge=15, le=150),
+    min_edge_weight: float = Query(0.14, ge=0.01, le=0.95),
+    session_gap_minutes: int = Query(30, ge=5, le=180),
+    max_edges_per_node: int = Query(6, ge=2, le=15),
+    refresh: bool = Query(False),
+) -> Dict[str, Any]:
+    try:
+        return get_live_graph(
+            node_type=node_type,
+            edge_mode=edge_mode,
+            top_n=top_n,
+            min_edge_weight=min_edge_weight,
+            session_gap_minutes=session_gap_minutes,
+            max_edges_per_node=max_edges_per_node,
+            refresh=refresh,
+        )
+    except SpotifyAuthError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/api/spotify/live/habits")
+def api_spotify_live_habits(
+    dataset_id: Optional[int] = Query(None),
+    refresh: bool = Query(False),
+) -> Dict[str, Any]:
+    try:
+        return get_live_habits(dataset_id=dataset_id, refresh=refresh)
+    except SpotifyAuthError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+# ── Genre Taxonomy & Editable Overrides ───────────────────────────────────────
+
+class GenreOverridesBody(BaseModel):
+    tag_to_broad: Dict[str, str] = {}
+    artist_overrides: Dict[str, List[str]] = {}
+    ignored_tags: List[str] = []
+
+
+@app.get("/api/genres/taxonomy")
+def api_get_taxonomy(dataset_id: Optional[int] = None) -> Dict[str, Any]:
+    overrides = load_overrides()
+    top_artists = []
+    with db_session() as conn:
+        if dataset_id:
+            rows = conn.execute(
+                """
+                SELECT am.artist_key, am.artist_name, am.primary_broad_genre,
+                       am.broad_genres_json, am.raw_genres_json, am.source,
+                       COUNT(s.id) AS plays
+                FROM artist_metadata am
+                JOIN streams s ON s.artist_key = am.artist_key
+                WHERE s.dataset_id = ? AND s.media_type = 'music'
+                GROUP BY am.artist_key
+                ORDER BY plays DESC
+                LIMIT 100
+                """,
+                (dataset_id,),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                """
+                SELECT artist_key, artist_name, primary_broad_genre,
+                       broad_genres_json, raw_genres_json, source, 0 AS plays
+                FROM artist_metadata
+                ORDER BY artist_name ASC
+                LIMIT 100
+                """
+            ).fetchall()
+        for r in rows:
+            top_artists.append({
+                "artist_key": r["artist_key"],
+                "artist_name": r["artist_name"],
+                "primary_broad_genre": r["primary_broad_genre"] or "Unclassified",
+                "broad_genres": json.loads(r["broad_genres_json"] or "[]"),
+                "raw_genres": json.loads(r["raw_genres_json"] or "[]"),
+                "source": r["source"],
+                "plays": r["plays"],
+            })
+    return {
+        "broad_genres": BROAD_GENRES,
+        "overrides": overrides,
+        "artists": top_artists,
+    }
+
+
+@app.put("/api/genres/taxonomy")
+def api_put_taxonomy(body: GenreOverridesBody) -> Dict[str, Any]:
+    saved = save_overrides(body.model_dump())
+    new_ver = analytics_cache.bump_data_version(clear_disk=True)
+    return {"overrides": saved, "broad_genres": BROAD_GENRES, "data_version": new_ver}
