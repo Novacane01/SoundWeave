@@ -231,7 +231,7 @@ export default function App() {
   }
 
   if (!filters || !activeDataset) {
-    return <div className="loading-state" style={{ height: "100vh" }}>Initializing Sonograph Studio...</div>;
+    return <div className="loading-state" style={{ height: "100vh" }}>Initializing SoundWeave...</div>;
   }
 
   return (

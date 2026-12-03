@@ -46,7 +46,7 @@ async def lifespan(_app: FastAPI):
 
 
 app = FastAPI(
-    title="Spotify Stats Studio API",
+    title="SoundWeave API",
     version="1.0.0",
     lifespan=lifespan,
 )

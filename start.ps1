@@ -1,4 +1,4 @@
-﻿# Launch Sonograph · Spotify History Studio (Backend + Frontend)
+﻿# Launch SoundWeave · Spotify History Studio (Backend + Frontend)
 $ErrorActionPreference = "Stop"
 
 $PythonExe = if (Test-Path "C:\Users\kirby\miniconda3\python.exe") {

@@ -53,7 +53,7 @@ export const HelpView: React.FC<HelpViewProps> = ({ onNavigateTab }) => {
               className="card-title"
               style={{ fontSize: 20, fontFamily: "var(--font-display)", gap: 9 }}
             >
-              <BookOpen size={20} color="#1ed760" /> Help Me — Sonograph Studio Guide
+              <BookOpen size={20} color="#1ed760" /> Help Me — SoundWeave Guide
             </h2>
             <p className="card-sub" style={{ fontSize: 13, marginTop: 4, maxWidth: 780 }}>
               An overview of every workspace view, interactive shortcut, slider, toggle, and the math behind how rankings,

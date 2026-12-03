@@ -53,7 +53,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <Radio size={18} strokeWidth={2.4} />
         </div>
         <div>
-          <div className="brand-title">Sonograph</div>
+          <div className="brand-title">SoundWeave</div>
           <div className="brand-sub">Spotify Analytics Studio</div>
         </div>
       </div>

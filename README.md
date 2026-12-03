@@ -1,4 +1,4 @@
-# Sonograph · Spotify History Studio
+# SoundWeave · Spotify History Studio
 
 A local-first interactive analytics and graph visualization studio for your **Spotify Extended Streaming History**, with optional **Live Spotify OAuth** integration.
 
@@ -43,7 +43,7 @@ All data is stored locally in SQLite—no cloud backend, no tracking, and works 
 ## Project Structure
 
 ```text
-spotify_stats/
+Soundweave/
 ├── backend/
 │   ├── app/
 │   │   ├── main.py          # FastAPI routes & startup ingestion
