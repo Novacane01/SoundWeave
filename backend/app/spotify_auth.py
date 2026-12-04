@@ -27,6 +27,7 @@ STATE_TTL_SECONDS = 900  # 15 minutes
 SPOTIFY_SCOPES: List[str] = [
     "user-read-private",
     "user-read-recently-played",
+    "user-read-currently-playing",
     "user-top-read",
     "user-library-read",
 ]
@@ -34,6 +35,7 @@ SPOTIFY_SCOPES: List[str] = [
 SCOPE_DESCRIPTIONS: Dict[str, str] = {
     "user-read-private": "Read your Spotify display name, profile photo, country & plan",
     "user-read-recently-played": "Read your recently played tracks and play timestamps",
+    "user-read-currently-playing": "Detect what track is currently playing on Spotify for the Home view",
     "user-top-read": "Read your top artists and tracks (4 weeks, 6 months, ~1 year)",
     "user-library-read": "Read your saved library tracks for recency & uniqueness insights",
 }

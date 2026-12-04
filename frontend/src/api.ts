@@ -7,9 +7,13 @@ import type {
   GlobalFilters,
   GraphResponse,
   HabitsResponse,
+  HomeRecentResponse,
+  ListeningSourceMode,
   OverviewData,
   PublicSettings,
   RankingsResponse,
+  RecommendationItem,
+  RecommendationsResponse,
   SpotifyAuthStartResponse,
   SpotifyConnectionStatus,
   SpotifyLiveGenreTimelineResponse,
@@ -427,4 +431,77 @@ export const api = {
     if (refresh) params.set("refresh", "true");
     return fetchJson<SpotifyLiveHabitsResponse>(`/api/spotify/live/habits?${params.toString()}`);
   },
+
+  getHomeRecent: (opts: {
+    datasetId?: number;
+    source?: ListeningSourceMode;
+    refresh?: boolean;
+  }) => {
+    const params = new URLSearchParams();
+    if (opts.datasetId !== undefined) params.set("dataset_id", String(opts.datasetId));
+    if (opts.source) params.set("source", opts.source);
+    if (opts.refresh) params.set("refresh", "true");
+    return fetchJson<HomeRecentResponse>(`/api/listening/home?${params.toString()}`);
+  },
+
+  getRecommendations: (opts: {
+    datasetId?: number;
+    source?: ListeningSourceMode;
+    allowKnownDeepCuts?: boolean;
+    wildcardGenre?: string;
+    throwbackGenre?: string;
+    seedOffset?: number;
+    refresh?: boolean;
+  }) => {
+    const params = new URLSearchParams();
+    if (opts.datasetId !== undefined) params.set("dataset_id", String(opts.datasetId));
+    if (opts.source) params.set("source", opts.source);
+    if (opts.allowKnownDeepCuts) params.set("allow_known_deep_cuts", "true");
+    if (opts.wildcardGenre) params.set("wildcard_genre", opts.wildcardGenre);
+    if (opts.throwbackGenre) params.set("throwback_genre", opts.throwbackGenre);
+    if (opts.seedOffset !== undefined) params.set("seed_offset", String(opts.seedOffset));
+    if (opts.refresh) params.set("refresh", "true");
+    return fetchJson<RecommendationsResponse>(`/api/recommendations?${params.toString()}`);
+  },
+
+  getSavedRecommendations: () =>
+    fetchJson<{ items: RecommendationItem[] }>("/api/recommendations/saved"),
+
+  saveRecommendationFeedback: (
+    item: RecommendationItem,
+    action: "saved" | "dismissed"
+  ) =>
+    fetchJson<{ item_key: string; action: string; created_at: string }>(
+      "/api/recommendations/feedback",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          item_key: item.item_key,
+          entity_type: item.entity_type,
+          action,
+          title: item.title,
+          subtitle: item.subtitle,
+          album_name: item.album_name,
+          image_url: item.image_url,
+          preview_url: item.preview_url,
+          spotify_url: item.spotify_url,
+          genre: item.genre,
+          reason: item.reason,
+          shelf: item.shelf,
+          novelty: item.novelty,
+        }),
+      }
+    ),
+
+  deleteRecommendationFeedback: (itemKey: string) =>
+    fetchJson<{ item_key: string; deleted: boolean }>(
+      `/api/recommendations/feedback/${encodeURIComponent(itemKey)}`,
+      { method: "DELETE" }
+    ),
+
+  clearDismissedRecommendations: () =>
+    fetchJson<{ cleared: number }>("/api/recommendations/dismissed", {
+      method: "DELETE",
+    }),
 };

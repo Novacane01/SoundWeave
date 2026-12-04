@@ -1,0 +1,1051 @@
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import {
+  Bookmark,
+  BookmarkCheck,
+  Compass,
+  Disc3,
+  ExternalLink,
+  History,
+  Music2,
+  Pause,
+  Play,
+  RefreshCw,
+  RotateCcw,
+  Shuffle,
+  Sparkles,
+  User,
+  Volume2,
+  X,
+} from "lucide-react";
+import { api } from "../api";
+import { colorForGenre } from "../colors";
+import type {
+  Dataset,
+  ListeningSourceMode,
+  RecommendationEntityFilter,
+  RecommendationItem,
+  RecommendationShelf,
+  RecommendationsResponse,
+  SpotifyConnectionStatus,
+} from "../types";
+import type { SelectedEntity } from "./EntityDrawer";
+import { InfoTip, Tooltip } from "./Tooltip";
+
+interface RecommendationsViewProps {
+  activeDataset: Dataset;
+  spotifyStatus: SpotifyConnectionStatus | null;
+  listeningSource: ListeningSourceMode;
+  onChangeListeningSource: (mode: ListeningSourceMode) => void;
+  isActive: boolean;
+  cacheEpoch: number;
+  onInspect: (entity: SelectedEntity) => void;
+  onGoToConnect: () => void;
+}
+
+const ENTITY_FILTERS: { id: RecommendationEntityFilter; label: string }[] = [
+  { id: "all", label: "All Mix" },
+  { id: "track", label: "Tracks" },
+  { id: "artist", label: "Artists" },
+  { id: "album", label: "Albums" },
+];
+
+export const RecommendationsView: React.FC<RecommendationsViewProps> = ({
+  activeDataset,
+  spotifyStatus,
+  listeningSource,
+  onChangeListeningSource,
+  isActive,
+  cacheEpoch,
+  onInspect,
+  onGoToConnect,
+}) => {
+  const [data, setData] = useState<RecommendationsResponse | null>(null);
+  const [loading, setLoading] = useState<boolean>(true);
+  const [refreshing, setRefreshing] = useState<boolean>(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const [entityFilter, setEntityFilter] = useState<RecommendationEntityFilter>("all");
+  const [allowDeepCuts, setAllowDeepCuts] = useState<boolean>(false);
+  const [wildcardGenre, setWildcardGenre] = useState<string>("");
+  const [throwbackGenre, setThrowbackGenre] = useState<string>("");
+  const [seedOffset, setSeedOffset] = useState<number>(0);
+  const [busyShelf, setBusyShelf] = useState<"all" | "wildcard" | "throwback">("all");
+  const [busyLabel, setBusyLabel] = useState<string>("");
+
+  const [showSavedCrate, setShowSavedCrate] = useState<boolean>(false);
+  const [savedItems, setSavedItems] = useState<RecommendationItem[]>([]);
+  const [loadingSaved, setLoadingSaved] = useState<boolean>(false);
+
+  // Shared 30s audio preview player
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const [playingItem, setPlayingItem] = useState<RecommendationItem | null>(null);
+  const [audioProgress, setAudioProgress] = useState<number>(0);
+
+  const isConnected = Boolean(spotifyStatus?.connected);
+  const selectedSource: "live" | "export" =
+    listeningSource === "export" ? "export" : isConnected ? "live" : "export";
+  const isBusy = loading || refreshing;
+
+  const stopAudio = useCallback(() => {
+    if (audioRef.current) {
+      audioRef.current.pause();
+      audioRef.current.currentTime = 0;
+    }
+    setPlayingItem(null);
+    setAudioProgress(0);
+  }, []);
+
+  // Pause preview when leaving tab or unmounting
+  useEffect(() => {
+    if (!isActive) {
+      stopAudio();
+    }
+  }, [isActive, stopAudio]);
+
+  useEffect(() => {
+    return () => {
+      if (audioRef.current) {
+        audioRef.current.pause();
+        audioRef.current = null;
+      }
+    };
+  }, []);
+
+  const togglePreview = useCallback(
+    (item: RecommendationItem) => {
+      if (!item.preview_url) return;
+      if (playingItem?.item_key === item.item_key) {
+        stopAudio();
+        return;
+      }
+      if (!audioRef.current) {
+        audioRef.current = new Audio();
+      }
+      const audio = audioRef.current;
+      audio.pause();
+      audio.src = item.preview_url;
+      audio.volume = 0.85;
+      audio.ontimeupdate = () => {
+        if (audio.duration && Number.isFinite(audio.duration)) {
+          setAudioProgress(Math.min(100, (audio.currentTime / audio.duration) * 100));
+        }
+      };
+      audio.onended = () => {
+        setPlayingItem(null);
+        setAudioProgress(0);
+      };
+      audio.onerror = () => {
+        setPlayingItem(null);
+        setAudioProgress(0);
+      };
+      setPlayingItem(item);
+      setAudioProgress(0);
+      audio.play().catch(() => {
+        setPlayingItem(null);
+      });
+    },
+    [playingItem, stopAudio]
+  );
+
+  const loadRecommendations = useCallback(
+    async (opts?: { forceRefresh?: boolean; nextOffset?: number; nextWc?: string; nextTb?: string }) => {
+      const force = opts?.forceRefresh ?? false;
+      const off = opts?.nextOffset ?? seedOffset;
+      const wc = opts?.nextWc !== undefined ? opts.nextWc : wildcardGenre;
+      const tb = opts?.nextTb !== undefined ? opts.nextTb : throwbackGenre;
+
+      if (force || data) {
+        setRefreshing(true);
+      } else {
+        setLoading(true);
+      }
+      setError(null);
+      try {
+        const res = await api.getRecommendations({
+          datasetId: activeDataset.id,
+          source: listeningSource,
+          allowKnownDeepCuts: allowDeepCuts,
+          wildcardGenre: wc || undefined,
+          throwbackGenre: tb || undefined,
+          seedOffset: off,
+          refresh: force,
+        });
+        setData(res);
+      } catch (err: unknown) {
+        setError(err instanceof Error ? err.message : "Could not generate recommendations.");
+      } finally {
+        setLoading(false);
+        setRefreshing(false);
+        setBusyShelf("all");
+        setBusyLabel("");
+      }
+    },
+    [activeDataset.id, listeningSource, allowDeepCuts, wildcardGenre, throwbackGenre, seedOffset, data]
+  );
+
+  const loadSavedCrate = useCallback(async () => {
+    setLoadingSaved(true);
+    try {
+      const res = await api.getSavedRecommendations();
+      setSavedItems(res.items);
+    } catch {
+      // ignore
+    } finally {
+      setLoadingSaved(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!isActive) return;
+    loadRecommendations({ forceRefresh: false });
+  }, [isActive, activeDataset.id, listeningSource, allowDeepCuts, wildcardGenre, throwbackGenre, seedOffset, cacheEpoch, isConnected]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (showSavedCrate) {
+      loadSavedCrate();
+    }
+  }, [showSavedCrate, loadSavedCrate]);
+
+  const handleToggleSave = async (item: RecommendationItem) => {
+    const nextSaved = !item.is_saved;
+    // Optimistic update across shelves & crate
+    setData((prev) => {
+      if (!prev) return prev;
+      const patch = (list: RecommendationItem[]) =>
+        list.map((it) => (it.item_key === item.item_key ? { ...it, is_saved: nextSaved } : it));
+      return {
+        ...prev,
+        saved_count: Math.max(0, prev.saved_count + (nextSaved ? 1 : -1)),
+        shelves: {
+          vibe: { ...prev.shelves.vibe, items: patch(prev.shelves.vibe.items) },
+          wildcard: { ...prev.shelves.wildcard, items: patch(prev.shelves.wildcard.items) },
+          throwback: { ...prev.shelves.throwback, items: patch(prev.shelves.throwback.items) },
+        },
+      };
+    });
+    if (!nextSaved) {
+      setSavedItems((prev) => prev.filter((it) => it.item_key !== item.item_key));
+    }
+
+    try {
+      if (nextSaved) {
+        await api.saveRecommendationFeedback(item, "saved");
+      } else {
+        await api.deleteRecommendationFeedback(item.item_key);
+      }
+      if (showSavedCrate) {
+        loadSavedCrate();
+      }
+    } catch {
+      // Reload on failure
+      loadRecommendations({ forceRefresh: false });
+    }
+  };
+
+  const handleDismiss = async (item: RecommendationItem) => {
+    if (playingItem?.item_key === item.item_key) {
+      stopAudio();
+    }
+    setData((prev) => {
+      if (!prev) return prev;
+      const drop = (list: RecommendationItem[]) =>
+        list.filter((it) => it.item_key !== item.item_key);
+      return {
+        ...prev,
+        dismissed_count: prev.dismissed_count + 1,
+        saved_count: item.is_saved ? Math.max(0, prev.saved_count - 1) : prev.saved_count,
+        shelves: {
+          vibe: { ...prev.shelves.vibe, items: drop(prev.shelves.vibe.items) },
+          wildcard: { ...prev.shelves.wildcard, items: drop(prev.shelves.wildcard.items) },
+          throwback: { ...prev.shelves.throwback, items: drop(prev.shelves.throwback.items) },
+        },
+      };
+    });
+    setSavedItems((prev) => prev.filter((it) => it.item_key !== item.item_key));
+    try {
+      await api.saveRecommendationFeedback(item, "dismissed");
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleClearDismissed = async () => {
+    await api.clearDismissedRecommendations();
+    loadRecommendations({ forceRefresh: false });
+  };
+
+  const cycleGenre = (
+    current: string | undefined,
+    available: string[],
+    setter: (g: string) => void
+  ) => {
+    if (!available.length) return;
+    const idx = current ? available.indexOf(current) : -1;
+    const next = available[(idx + 1) % available.length];
+    setter(next);
+  };
+
+  const handleShuffleAll = () => {
+    stopAudio();
+    setBusyShelf("all");
+    setBusyLabel("Shuffling fresh recommendations...");
+    const nextOffset = (seedOffset + 1) % 20;
+    setSeedOffset(nextOffset);
+  };
+
+  const handleSelectWildcardGenre = (g: string) => {
+    setBusyShelf("wildcard");
+    setBusyLabel(`Loading ${g} wildcard picks...`);
+    setWildcardGenre(g);
+  };
+
+  const handleSelectThrowbackGenre = (g: string) => {
+    setBusyShelf("throwback");
+    setBusyLabel(`Loading ${g} throwback picks...`);
+    setThrowbackGenre(g);
+  };
+
+  const effectiveSource = selectedSource;
+
+  const filterShelfItems = (items: RecommendationItem[]): RecommendationItem[] => {
+    if (entityFilter === "all") return items.slice(0, 8);
+    return items.filter((it) => it.entity_type === entityFilter);
+  };
+
+  const renderNoveltyBadge = (item: RecommendationItem) => {
+    if (item.novelty === "vault") {
+      return (
+        <span
+          className="pill"
+          style={{
+            background: "rgba(245, 158, 11, 0.22)",
+            borderColor: "rgba(245, 158, 11, 0.55)",
+            color: "#fcd34d",
+            fontSize: 10,
+            padding: "2px 7px",
+            backdropFilter: "blur(6px)",
+          }}
+        >
+          From your vault
+        </span>
+      );
+    }
+    if (item.novelty === "deep_cut") {
+      return (
+        <Tooltip content="An unheard track or album from an artist already in your listening history.">
+          <span
+            className="pill"
+            style={{
+              background: "rgba(56, 189, 248, 0.22)",
+              borderColor: "rgba(56, 189, 248, 0.55)",
+              color: "#7dd3fc",
+              fontSize: 10,
+              padding: "2px 7px",
+              backdropFilter: "blur(6px)",
+            }}
+          >
+            Deep cut
+          </span>
+        </Tooltip>
+      );
+    }
+    return (
+      <span
+        className="pill"
+        style={{
+          background: "rgba(30, 215, 96, 0.22)",
+          borderColor: "rgba(30, 215, 96, 0.55)",
+          color: "#86efac",
+          fontSize: 10,
+          padding: "2px 7px",
+          backdropFilter: "blur(6px)",
+        }}
+      >
+        New to you
+      </span>
+    );
+  };
+
+  const renderCard = (item: RecommendationItem, inCrate = false) => {
+    const isPlaying = playingItem?.item_key === item.item_key;
+    const EntityIcon =
+      item.entity_type === "artist" ? User : item.entity_type === "album" ? Disc3 : Music2;
+
+    return (
+      <div key={item.item_key} className={`rec-card ${isPlaying ? "playing" : ""}`}>
+        <div className="rec-art-wrap">
+          {item.image_url ? (
+            <img src={item.image_url} alt={item.title} className="rec-art-img" />
+          ) : (
+            <div
+              style={{
+                width: "100%",
+                height: "100%",
+                display: "grid",
+                placeItems: "center",
+                background:
+                  "linear-gradient(135deg, rgba(30,215,96,0.18), rgba(56,189,248,0.18))",
+                fontFamily: "var(--font-display)",
+                fontSize: 30,
+                fontWeight: 700,
+                color: "var(--text-secondary)",
+              }}
+            >
+              {item.title.slice(0, 1).toUpperCase()}
+            </div>
+          )}
+
+          {/* Subtle gradient scrim for top badges */}
+          <div
+            style={{
+              position: "absolute",
+              inset: 0,
+              background:
+                "linear-gradient(180deg, rgba(8,11,15,0.68) 0%, transparent 45%, rgba(8,11,15,0.72) 100%)",
+              pointerEvents: "none",
+            }}
+          />
+
+          <div
+            style={{
+              position: "absolute",
+              top: 8,
+              left: 8,
+              right: 8,
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 6,
+            }}
+          >
+            <span
+              className="pill"
+              style={{
+                background: "rgba(8,11,15,0.75)",
+                borderColor: "rgba(255,255,255,0.2)",
+                color: "#f1f5f9",
+                fontSize: 10,
+                padding: "2px 7px",
+                textTransform: "capitalize",
+                backdropFilter: "blur(6px)",
+              }}
+            >
+              <EntityIcon size={10} /> {item.entity_type}
+            </span>
+            {renderNoveltyBadge(item)}
+          </div>
+
+          {item.preview_url && (
+            <button
+              className="rec-preview-btn"
+              onClick={() => togglePreview(item)}
+              title={
+                isPlaying
+                  ? "Pause 30s preview"
+                  : item.preview_track_name && item.entity_type !== "track"
+                  ? `Preview 30s: ${item.preview_track_name}`
+                  : "Play 30s preview"
+              }
+            >
+              {isPlaying ? <Pause size={16} fill="#05130a" /> : <Play size={16} fill="#05130a" style={{ marginLeft: 2 }} />}
+            </button>
+          )}
+
+          {isPlaying && (
+            <div
+              style={{
+                position: "absolute",
+                left: 0,
+                right: 0,
+                bottom: 0,
+                height: 3,
+                background: "rgba(255,255,255,0.18)",
+              }}
+            >
+              <div
+                style={{
+                  width: `${audioProgress}%`,
+                  height: "100%",
+                  background: "var(--accent-emerald)",
+                  transition: "width 0.15s linear",
+                }}
+              />
+            </div>
+          )}
+        </div>
+
+        <div style={{ padding: "12px 13px", display: "flex", flexDirection: "column", gap: 8, flex: 1 }}>
+          <div style={{ minWidth: 0 }}>
+            <div
+              className="clamp-1"
+              style={{ fontWeight: 600, fontSize: 14, color: "var(--text-primary)" }}
+              title={item.title}
+            >
+              {item.title}
+            </div>
+            <div
+              className="clamp-1"
+              style={{ fontSize: 12, color: "var(--text-secondary)", marginTop: 2 }}
+              title={item.subtitle}
+            >
+              {item.subtitle}
+              {item.release_year ? ` · ${item.release_year}` : ""}
+            </div>
+          </div>
+
+          <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+            {item.genre && (
+              <span
+                className="pill"
+                style={{
+                  fontSize: 10.5,
+                  padding: "2px 7px",
+                  borderColor: `${colorForGenre(item.genre)}55`,
+                  color: colorForGenre(item.genre),
+                }}
+              >
+                {item.genre}
+              </span>
+            )}
+            {item.preview_track_name && item.entity_type !== "track" && item.preview_url && (
+              <span
+                className="clamp-1"
+                style={{ fontSize: 10.5, color: "var(--text-muted)", maxWidth: 145 }}
+                title={`Sample: ${item.preview_track_name}`}
+              >
+                <Volume2 size={10} style={{ verticalAlign: "middle", marginRight: 3 }} />
+                {item.preview_track_name}
+              </span>
+            )}
+          </div>
+
+          <div className="rec-reason-box clamp-2" title={item.reason}>
+            {item.reason}
+          </div>
+
+          <div
+            style={{
+              marginTop: "auto",
+              paddingTop: 6,
+              borderTop: "1px solid rgba(255,255,255,0.05)",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 6,
+            }}
+          >
+            <a
+              href={item.spotify_url}
+              target="_blank"
+              rel="noreferrer"
+              className="btn"
+              style={{ padding: "5px 9px", fontSize: 11.5, textDecoration: "none" }}
+              title="Open in Spotify"
+            >
+              <ExternalLink size={12} /> Spotify
+            </a>
+
+            <div style={{ display: "flex", alignItems: "center", gap: 5 }}>
+              {item.in_static_dataset && item.entity_key && (
+                <button
+                  className="btn"
+                  style={{ padding: "5px 8px", fontSize: 11 }}
+                  onClick={() => onInspect({ type: item.entity_type, key: item.entity_key! })}
+                  title="Inspect in your listening history"
+                >
+                  <History size={12} />
+                </button>
+              )}
+
+              <button
+                className="btn"
+                style={{
+                  padding: "5px 9px",
+                  fontSize: 11.5,
+                  borderColor: item.is_saved ? "rgba(30,215,96,0.45)" : undefined,
+                  color: item.is_saved ? "var(--accent-emerald)" : undefined,
+                  background: item.is_saved ? "rgba(30,215,96,0.12)" : undefined,
+                }}
+                onClick={() => handleToggleSave(item)}
+                title={item.is_saved ? "Remove from Saved Crate" : "Save for later"}
+              >
+                {item.is_saved ? <BookmarkCheck size={13} /> : <Bookmark size={13} />}
+                {inCrate ? "Remove" : item.is_saved ? "Saved" : "Save"}
+              </button>
+
+              {!inCrate && (
+                <button
+                  className="btn"
+                  style={{ padding: "5px 7px", color: "var(--text-muted)" }}
+                  onClick={() => handleDismiss(item)}
+                  title="Not for me (hide & remember)"
+                >
+                  <X size={13} />
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  };
+
+  const renderShelf = (
+    shelf: RecommendationShelf,
+    accentColor: string,
+    icon: React.ReactNode,
+    genreSwitcher?: {
+      activeGenre: string | undefined;
+      availableGenres: string[];
+      onSelectGenre: (g: string) => void;
+    }
+  ) => {
+    const visibleItems = filterShelfItems(shelf.items);
+    const shelfIsBusy = isBusy && (busyShelf === "all" || busyShelf === shelf.id);
+    const displayedGenre = genreSwitcher?.activeGenre || shelf.active_genre;
+
+    return (
+      <div className="card" style={{ borderColor: `${accentColor}26` }}>
+        <div className="card-header">
+          <div>
+            <h3 className="card-title">
+              {icon}
+              <span>{shelf.title}</span>
+              {displayedGenre && (
+                <span
+                  className="pill"
+                  style={{
+                    borderColor: `${colorForGenre(displayedGenre)}55`,
+                    color: colorForGenre(displayedGenre),
+                    background: `${colorForGenre(displayedGenre)}16`,
+                  }}
+                >
+                  {displayedGenre}
+                </span>
+              )}
+              {shelfIsBusy && (
+                <span
+                  className="pill"
+                  style={{
+                    color: "#7dd3fc",
+                    borderColor: "rgba(56,189,248,0.4)",
+                    background: "rgba(56,189,248,0.12)",
+                  }}
+                >
+                  <RefreshCw size={10} className="spin" /> Updating...
+                </span>
+              )}
+            </h3>
+            <p className="card-sub">{shelf.subtitle}</p>
+          </div>
+
+          {genreSwitcher && genreSwitcher.availableGenres.length > 0 && (
+            <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+              <select
+                className="select"
+                value={displayedGenre || ""}
+                disabled={isBusy}
+                onChange={(e) => genreSwitcher.onSelectGenre(e.target.value)}
+                style={{ fontSize: 12, padding: "5px 8px" }}
+              >
+                {genreSwitcher.availableGenres.map((g) => (
+                  <option key={g} value={g}>
+                    {g}
+                  </option>
+                ))}
+              </select>
+              <button
+                className="btn"
+                style={{ fontSize: 12, padding: "5px 10px" }}
+                disabled={isBusy}
+                onClick={() =>
+                  cycleGenre(
+                    displayedGenre,
+                    genreSwitcher.availableGenres,
+                    genreSwitcher.onSelectGenre
+                  )
+                }
+              >
+                {shelfIsBusy ? <RefreshCw size={12} className="spin" /> : <Shuffle size={12} />}
+                {shelfIsBusy ? "Loading..." : "Try another genre"}
+              </button>
+            </div>
+          )}
+        </div>
+
+        {shelfIsBusy && (
+          <div className="loading-bar-track" style={{ marginBottom: 12 }}>
+            <div className="loading-bar-fill" />
+          </div>
+        )}
+
+        <div className={shelfIsBusy ? "content-updating" : undefined}>
+          {visibleItems.length > 0 ? (
+            <div className="rec-shelf-grid">
+              {visibleItems.map((it) => renderCard(it))}
+            </div>
+          ) : (
+            <div className="loading-state" style={{ minHeight: 110, flexDirection: "column", gap: 8 }}>
+              <span style={{ color: "var(--text-muted)" }}>
+                No matching {entityFilter === "all" ? "recommendations" : `${entityFilter}s`} left on this shelf.
+              </span>
+              <button className="btn" onClick={handleShuffleAll}>
+                <RefreshCw size={13} /> Shuffle fresh picks
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  };
+
+  if (loading && !data) {
+    return (
+      <div className="loading-state" style={{ flexDirection: "column", gap: 12, minHeight: 320 }}>
+        <Compass size={26} color="#1ed760" />
+        <div style={{ fontWeight: 600 }}>Building your personalized recommendations...</div>
+        <div style={{ fontSize: 12.5, color: "var(--text-muted)" }}>
+          Finding new artists, tracks, albums, and 30-second previews matched to your listening profile
+        </div>
+      </div>
+    );
+  }
+
+  if (error && !data) {
+    return (
+      <div className="card" style={{ borderColor: "rgba(251,113,133,0.35)" }}>
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
+          <span style={{ color: "#fda4af", fontSize: 13 }}>{error}</span>
+          <button className="btn btn-primary" onClick={() => loadRecommendations({ forceRefresh: true })}>
+            <RefreshCw size={13} /> Retry
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 18 }}>
+      {/* Header & Discovery Controls */}
+      <div
+        className="card"
+        style={{
+          padding: "16px 18px",
+          display: "flex",
+          flexDirection: "column",
+          gap: 14,
+          background:
+            "linear-gradient(135deg, rgba(30,215,96,0.08) 0%, rgba(18,24,33,0.92) 50%, rgba(56,189,248,0.08) 100%)",
+          borderColor: "rgba(30,215,96,0.24)",
+        }}
+      >
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            flexWrap: "wrap",
+            gap: 12,
+          }}
+        >
+          <div>
+            <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+              <h2
+                style={{
+                  margin: 0,
+                  fontFamily: "var(--font-display)",
+                  fontSize: 20,
+                  fontWeight: 700,
+                  letterSpacing: "-0.02em",
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 8,
+                }}
+              >
+                <Compass size={20} color="#1ed760" /> Recommendations
+              </h2>
+              {data?.engine && <span className="pill pill-emerald">{data.engine}</span>}
+              {refreshing && (
+                <span className="pill" style={{ color: "#38bdf8", borderColor: "rgba(56,189,248,0.35)" }}>
+                  Refreshing picks...
+                </span>
+              )}
+            </div>
+            <p className="card-sub" style={{ marginTop: 4 }}>
+              Discover new tracks, artists, and albums tailored to your current listening, genre wildcards, and past throwbacks.
+            </p>
+          </div>
+
+          <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+            <button
+              className={`btn ${showSavedCrate ? "btn-primary" : ""}`}
+              onClick={() => setShowSavedCrate((s) => !s)}
+            >
+              <BookmarkCheck size={14} />
+              Saved Crate ({data?.saved_count ?? 0})
+            </button>
+
+            <button className="btn" onClick={handleShuffleAll} disabled={refreshing}>
+              <Shuffle size={13} /> Shuffle Picks
+            </button>
+
+            <button
+              className="btn"
+              onClick={() => loadRecommendations({ forceRefresh: true })}
+              disabled={isBusy}
+              title="Bypass cache and fetch fresh discovery results"
+            >
+              <RefreshCw size={13} className={isBusy ? "spin" : undefined} />
+            </button>
+          </div>
+        </div>
+
+        {/* Control Bar: Source + Entity Type + Deep Cuts + Restore Dismissed */}
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            flexWrap: "wrap",
+            gap: 10,
+            paddingTop: 10,
+            borderTop: "1px solid var(--border-subtle)",
+          }}
+        >
+          <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+            <div className="seg-control">
+              {ENTITY_FILTERS.map((f) => (
+                <button
+                  key={f.id}
+                  className={`seg-btn ${entityFilter === f.id ? "active" : ""}`}
+                  onClick={() => setEntityFilter(f.id)}
+                >
+                  {f.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="seg-control">
+              <button
+                className={`seg-btn ${effectiveSource === "live" ? "active" : ""}`}
+                onClick={() => {
+                  if (!isConnected) {
+                    onGoToConnect();
+                  } else {
+                    onChangeListeningSource("live");
+                  }
+                }}
+              >
+                Live Recent {!isConnected && "· Connect"}
+              </button>
+              <button
+                className={`seg-btn ${effectiveSource === "export" ? "active" : ""}`}
+                onClick={() => onChangeListeningSource("export")}
+              >
+                Static Export
+              </button>
+            </div>
+          </div>
+
+          <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+            <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+              <label
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 7,
+                  fontSize: 12,
+                  color: "var(--text-secondary)",
+                  cursor: "pointer",
+                  userSelect: "none",
+                }}
+              >
+                <input
+                  type="checkbox"
+                  checked={allowDeepCuts}
+                  onChange={(e) => setAllowDeepCuts(e.target.checked)}
+                  style={{ accentColor: "var(--accent-emerald)" }}
+                />
+                Allow deep cuts by known artists
+              </label>
+              <InfoTip
+                content="When off, only brand-new artists not in your history are recommended. Turn this on to also mix in unheard tracks and albums from artists you already listen to."
+                maxWidth={290}
+              />
+            </span>
+
+            {(data?.dismissed_count ?? 0) > 0 && (
+              <button
+                className="btn"
+                style={{ padding: "4px 9px", fontSize: 11.5, color: "var(--text-muted)" }}
+                onClick={handleClearDismissed}
+                title="Reset all dismissed items so they can be recommended again"
+              >
+                <RotateCcw size={11} /> Restore {data?.dismissed_count} dismissed
+              </button>
+            )}
+          </div>
+        </div>
+
+        {isBusy && (
+          <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+            <div className="loading-bar-track">
+              <div className="loading-bar-fill" />
+            </div>
+            <div className="updating-banner">
+              <RefreshCw size={13} className="spin" />
+              <span>
+                {busyLabel ||
+                  (selectedSource === "live"
+                    ? "Fetching fresh recommendations & 30s previews from your Live Recent listening..."
+                    : `Building recommendations & 30s previews from Static Export (${activeDataset.name})...`)}
+              </span>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Expandable Saved Crate */}
+      {showSavedCrate && (
+        <div
+          className="card"
+          style={{
+            borderColor: "rgba(30,215,96,0.35)",
+            background: "rgba(14, 24, 22, 0.72)",
+          }}
+        >
+          <div className="card-header">
+            <div>
+              <h3 className="card-title">
+                <BookmarkCheck size={16} color="#1ed760" /> Your Saved Crate
+              </h3>
+              <p className="card-sub">
+                Tracks, artists, and albums you bookmarked to check out later (persisted locally in SQLite)
+              </p>
+            </div>
+            <button className="btn" onClick={() => setShowSavedCrate(false)}>
+              <X size={13} /> Close
+            </button>
+          </div>
+          {loadingSaved ? (
+            <div className="loading-state" style={{ minHeight: 90 }}>
+              Loading saved crate...
+            </div>
+          ) : savedItems.length > 0 ? (
+            <div className="rec-shelf-grid">
+              {savedItems.map((it) => renderCard(it, true))}
+            </div>
+          ) : (
+            <div className="loading-state" style={{ minHeight: 90, color: "var(--text-muted)" }}>
+              Nothing saved yet. Click Save on any recommendation card below to bookmark it here.
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* The 3 Curated Discovery Shelves */}
+      {data && (
+        <div style={{ display: "flex", flexDirection: "column", gap: 18 }}>
+          {renderShelf(
+            data.shelves.vibe,
+            "#1ed760",
+            <Sparkles size={16} color="#1ed760" />
+          )}
+
+          {renderShelf(
+            data.shelves.wildcard,
+            "#38bdf8",
+            <Compass size={16} color="#38bdf8" />,
+            {
+              activeGenre: wildcardGenre || data.shelves.wildcard.active_genre,
+              availableGenres: data.available_wildcard_genres,
+              onSelectGenre: handleSelectWildcardGenre,
+            }
+          )}
+
+          {renderShelf(
+            data.shelves.throwback,
+            "#f59e0b",
+            <History size={16} color="#f59e0b" />,
+            {
+              activeGenre: throwbackGenre || data.shelves.throwback.active_genre,
+              availableGenres: data.available_throwback_genres,
+              onSelectGenre: handleSelectThrowbackGenre,
+            }
+          )}
+        </div>
+      )}
+
+      {/* Viewport-pinned floating loading indicator (always visible even when scrolled down) */}
+      {isBusy && (
+        <div
+          className="floating-busy-toast"
+          style={playingItem ? { bottom: 86 } : undefined}
+        >
+          <RefreshCw size={14} className="spin" color="#38bdf8" />
+          <span>
+            {busyLabel ||
+              (selectedSource === "live"
+                ? "Fetching Live Recent recommendations..."
+                : "Building Static Export recommendations...")}
+          </span>
+        </div>
+      )}
+
+      {/* Floating 30s Audio Preview Dock */}
+      {playingItem && (
+        <div className="preview-dock">
+          {playingItem.image_url ? (
+            <img
+              src={playingItem.image_url}
+              alt={playingItem.title}
+              style={{ width: 42, height: 42, borderRadius: 8, objectFit: "cover", flexShrink: 0 }}
+            />
+          ) : (
+            <div className="thumb-placeholder" style={{ width: 42, height: 42 }}>
+              <Volume2 size={16} />
+            </div>
+          )}
+          <div style={{ minWidth: 0, flex: 1 }}>
+            <div className="clamp-1" style={{ fontSize: 13, fontWeight: 600 }}>
+              {playingItem.preview_track_name || playingItem.title}
+            </div>
+            <div className="clamp-1" style={{ fontSize: 11.5, color: "var(--text-secondary)" }}>
+              {playingItem.entity_type === "artist" ? playingItem.title : playingItem.subtitle} · 30s Preview
+            </div>
+            <div
+              style={{
+                marginTop: 5,
+                height: 4,
+                borderRadius: 99,
+                background: "rgba(255,255,255,0.12)",
+                overflow: "hidden",
+              }}
+            >
+              <div
+                style={{
+                  width: `${audioProgress}%`,
+                  height: "100%",
+                  background: "var(--accent-emerald)",
+                  transition: "width 0.15s linear",
+                }}
+              />
+            </div>
+          </div>
+          <a
+            href={playingItem.spotify_url}
+            target="_blank"
+            rel="noreferrer"
+            className="btn"
+            style={{ fontSize: 12, textDecoration: "none" }}
+          >
+            <ExternalLink size={12} /> Full Track
+          </a>
+          <button className="btn btn-primary" onClick={stopAudio} style={{ padding: "7px 10px" }}>
+            <Pause size={14} /> Stop
+          </button>
+        </div>
+      )}
+    </div>
+  );
+};

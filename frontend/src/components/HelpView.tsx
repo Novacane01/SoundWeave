@@ -2,11 +2,12 @@ import React from "react";
 import {
   Activity,
   ArrowRight,
+  BarChart3,
   BookOpen,
   Compass,
   Database,
   Flame,
-  LayoutDashboard,
+  Home,
   MousePointerClick,
   Network,
   SlidersHorizontal,
@@ -20,8 +21,10 @@ interface HelpViewProps {
 
 const SECTIONS = [
   { id: "help-quickstart", label: "Quick Start & Interactions" },
+  { id: "help-home", label: "Home / Recent" },
+  { id: "help-recommendations", label: "Recommendations" },
   { id: "help-filters", label: "Global Filter Bar" },
-  { id: "help-overview", label: "Overview & Smart Rankings" },
+  { id: "help-overview", label: "Rankings & Stats" },
   { id: "help-genres", label: "Genre Evolution" },
   { id: "help-graph", label: "Relationship Graph Lab" },
   { id: "help-habits", label: "Habits & Behavior" },
@@ -56,8 +59,8 @@ export const HelpView: React.FC<HelpViewProps> = ({ onNavigateTab }) => {
               <BookOpen size={20} color="#1ed760" /> Help Me — SoundWeave Guide
             </h2>
             <p className="card-sub" style={{ fontSize: 13, marginTop: 4, maxWidth: 780 }}>
-              An overview of every workspace view, interactive shortcut, slider, toggle, and the math behind how rankings,
-              genre timelines, behavioral habits, and relationship graphs are calculated.
+              An overview of every Listening and Analytics view, interactive shortcut, slider, toggle, and the logic behind
+              recommendations, smart rankings, uniqueness scores, genre timelines, habits, and relationship graphs.
             </p>
           </div>
           <span className="pill pill-emerald">Tip: Hover any ? icon or control for quick hints</span>
@@ -87,53 +90,232 @@ export const HelpView: React.FC<HelpViewProps> = ({ onNavigateTab }) => {
 
         <div className="help-item-list">
           <div className="help-item">
+            <div className="help-item-title">Listening vs. Analytics Workspace</div>
+            <div className="help-item-desc">
+              The sidebar is split into <strong>Listening</strong> (<em>Home / Recent</em> and <em>Recommendations</em>,
+              focused on what you&apos;re playing now and discovering new music) and <strong>Analytics</strong> (
+              <em>Rankings &amp; Stats</em>, <em>Genre Evolution</em>, <em>Graph Lab</em>, and <em>Habits</em>, with the
+              full Global Filter Bar and Live / All-Time scope switcher).
+            </div>
+          </div>
+
+          <div className="help-item">
             <div className="help-item-title">Entity Inspector Drawer</div>
             <div className="help-item-desc">
-              Click any row in <strong>Smart Rankings</strong>, <strong>Zero-Skip Gems</strong>, <strong>Most Skipped</strong>,{" "}
-              <strong>Forgotten Favorites</strong>, or the <strong>Full Timeline →</strong> button in Graph Lab to open a
-              slide-over panel with monthly timelines, peak month, genre tags, top tracks/artists, and session companions
-              played within ±20 minutes.
+              Click any recent album/artist/track on <strong>Home</strong>, any row in <strong>Rankings &amp; Stats</strong>,{" "}
+              <strong>Zero-Skip Gems</strong>, <strong>Most Skipped</strong>, <strong>Forgotten Favorites</strong>, or the{" "}
+              <strong>Full Timeline →</strong> button in Graph Lab to open a slide-over panel with monthly timelines, peak
+              month, genre tags, top tracks/artists, and session companions played within ±20 minutes.
             </div>
           </div>
 
           <div className="help-item">
             <div className="help-item-title">Click-to-Filter &amp; Drill-Down</div>
             <div className="help-item-desc">
-              On <strong>Overview</strong>, clicking any bar in <em>Broad Genre Distribution</em> sets the global Genre
-              filter. On <strong>Genre Evolution</strong>, clicking any broad genre card drills straight into its subgenres
-              over time, and clicking <em>Inspect</em> opens that genre in the Entity Drawer.
+              On <strong>Rankings &amp; Stats</strong>, clicking any bar in <em>Broad Genre Distribution</em> filters by
+              that genre. On <strong>Genre Evolution</strong>, clicking any broad genre card drills straight into its
+              subgenres over time, and clicking <em>Inspect</em> opens that genre in the Entity Drawer.
             </div>
           </div>
 
           <div className="help-item">
-            <div className="help-item-title">Interactive Force Graph Canvas</div>
+            <div className="help-item-title">30-Second Audio Previews &amp; Local Privacy</div>
             <div className="help-item-desc">
-              In <strong>Relationship Graph Lab</strong>, drag any node to reposition it, drag empty space to pan, scroll
-              to zoom, click a node to highlight its neighborhood and inspect its strongest links, or click any cluster in
-              the right sidebar to isolate that community.
+              Every recommendation card with a preview button plays an inline 30-second sample via Deezer with a floating
+              player dock. All streaming history, Saved Crate bookmarks, dismissed picks, enriched metadata, and Spotify
+              OAuth tokens stay strictly on your machine in <code className="mono">data/spotify_stats.db</code>.
             </div>
           </div>
 
           <div className="help-item">
-            <div className="help-item-title">Multi-Dataset &amp; Local Privacy</div>
+            <div className="help-item-title">
+              <span>Reading Badges: Green vs. Grey Pills</span>
+              <span style={{ display: "inline-flex", gap: 4 }}>
+                <span className="pill pill-emerald" style={{ fontSize: 10, padding: "1px 6px" }}>Primary / Live</span>
+                <span className="pill" style={{ fontSize: 10, padding: "1px 6px" }}>Info / Alt</span>
+              </span>
+            </div>
             <div className="help-item-desc">
-              Switch profiles anytime from the top-left <strong>Dataset Profile</strong> selector. All streaming history,
-              enriched metadata, and Spotify OAuth tokens live strictly in your local SQLite database (
-              <code className="mono">data/spotify_stats.db</code>).
+              <strong>Green pills</strong> mark primary/default highlights, live or active states (<em>Live Spotify</em>,{" "}
+              <em>Active</em>, <em>New to you</em>, <em>Peak</em>). <strong>Grey pills</strong> indicate neutral metadata
+              (dates, counts, UTC) or secondary/alternative modes — they aren&apos;t disabled buttons.
+            </div>
+          </div>
+
+          <div className="help-item">
+            <div className="help-item-title">
+              <span>Colored Genres vs. Greyed-Out Genres</span>
+              <span style={{ display: "inline-flex", gap: 4 }}>
+                <span
+                  className="pill"
+                  style={{ fontSize: 10, padding: "1px 6px", color: "#38bdf8", borderColor: "rgba(56,189,248,0.45)" }}
+                >
+                  Broad
+                </span>
+                <span className="pill" style={{ fontSize: 10, padding: "1px 6px", color: "var(--text-muted)" }}>
+                  #subgenre
+                </span>
+              </span>
+            </div>
+            <div className="help-item-desc">
+              Each of SoundWeave&apos;s <strong>16 broad genres</strong> has a consistent signature color across charts
+              and pills. <strong>Grey tags</strong> beside them (like <code className="mono">#shoegaze</code> on Home or
+              raw tags in the Entity Drawer) are finer-grained subgenres; <strong>grey &ldquo;Unclassified&rdquo; /
+              &ldquo;Other&rdquo;</strong> labels mean an artist hasn&apos;t been enriched yet (or sits in the chart tail).
+              In Live Rankings, clicking a genre bar also fades non-selected bars to show the active filter.
             </div>
           </div>
         </div>
       </section>
 
-      {/* 2. Global Filter Bar */}
+      {/* 2. Home / Recent */}
+      <section id="help-home" className="card">
+        <div className="card-header">
+          <div>
+            <h3 className="card-title">
+              <Home size={16} color="#1ed760" /> Home / Recent
+            </h3>
+            <p className="card-sub">
+              Your default Spotify-home-style landing screen showing what you&apos;ve been listening to right now.
+            </p>
+          </div>
+          <button className="btn" onClick={() => onNavigateTab("home")}>
+            Open Home <ArrowRight size={13} />
+          </button>
+        </div>
+
+        <div className="help-item-list">
+          <div className="help-item">
+            <div className="help-item-title">Jump Back In Hero</div>
+            <div className="help-item-desc">
+              Highlights your <strong>Now Playing</strong> track (when Live Spotify is connected and playing) or{" "}
+              <strong>Last Played Track</strong> side-by-side with your <strong>Last Album</strong>, complete with recent
+              tracks heard from that album and direct <em>Open in Spotify</em> / <em>History</em> shortcuts.
+            </div>
+          </div>
+
+          <div className="help-item">
+            <div className="help-item-title">Recent Albums, Artists &amp; Plays</div>
+            <div className="help-item-desc">
+              Browse deduplicated <strong>Recent Albums</strong> and <strong>Recent Artists</strong> shelves ordered by
+              recency, plus your chronological <strong>Recent Plays</strong> timeline. Click any item present in your
+              export to open its full listening history in the Entity Drawer.
+            </div>
+          </div>
+
+          <div className="help-item">
+            <div className="help-item-title">Live Recent vs. Static Export &amp; Current Vibe</div>
+            <div className="help-item-desc">
+              Defaults to <strong>Live Recent</strong> whenever Spotify is connected (automatically archiving plays into
+              SQLite) and falls back cleanly to the latest window of your <strong>Static Export</strong>. The{" "}
+              <strong>Your Current Vibe</strong> strip summarizes your recent genre blend and links directly to{" "}
+              <strong>Recommendations</strong>.
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* 3. Recommendations */}
+      <section id="help-recommendations" className="card">
+        <div className="card-header">
+          <div>
+            <h3 className="card-title">
+              <Compass size={16} color="#38bdf8" /> Recommendations
+            </h3>
+            <p className="card-sub">
+              Personalized new music discovery across Tracks, Artists, and Albums — zero API keys required out of the box.
+            </p>
+          </div>
+          <button className="btn" onClick={() => onNavigateTab("recommendations")}>
+            Open Recommendations <ArrowRight size={13} />
+          </button>
+        </div>
+
+        <div style={{ fontSize: 12.5, fontWeight: 600, marginBottom: 8, color: "var(--text-primary)" }}>
+          The 3 Discovery Shelves
+        </div>
+        <div className="help-item-list" style={{ marginBottom: 14 }}>
+          <div className="help-item">
+            <div className="help-item-title">
+              <span>On Your Vibe</span>
+              <span className="pill pill-emerald">Current Rotation</span>
+            </div>
+            <div className="help-item-desc">
+              Seeds from your most recent artists (Live Recent or latest Static Export window) to surface brand-new
+              similar artists, tracks, and albums. Enable <strong>Allow deep cuts by known artists</strong> to also weave
+              in unheard tracks and albums from artists you already listen to.
+            </div>
+          </div>
+
+          <div className="help-item">
+            <div className="help-item-title">
+              <span>Outside Your Vibe</span>
+              <span className="pill">Genre Wildcard</span>
+            </div>
+            <div className="help-item-desc">
+              Picks a contrasting genre outside your current top rotation (for example, throwing you Jazz or Electronic
+              when you&apos;ve been heavy on Indie). Use the dropdown or <strong>Try another genre</strong> button right
+              on the shelf to explore a different detour anytime.
+            </div>
+          </div>
+
+          <div className="help-item">
+            <div className="help-item-title">
+              <span>Past Genre Throwback</span>
+              <span className="pill">Dormant Era</span>
+            </div>
+            <div className="help-item-desc">
+              Detects genres you loved earlier in your history (or 12-month vs. 4-week drop-off) that have gone quiet
+              recently. Combines brand-new discoveries in that dormant genre with 1–2 clearly badged{" "}
+              <strong>From your vault</strong> rediscoveries from your own history.
+            </div>
+          </div>
+        </div>
+
+        <div style={{ fontSize: 12.5, fontWeight: 600, marginBottom: 8, color: "var(--text-primary)" }}>
+          Engine, Variety Rules &amp; Interactive Controls
+        </div>
+        <div className="help-item-list">
+          <div className="help-item">
+            <div className="help-item-title">Zero-Key Deezer + Optional Last.fm Boost</div>
+            <div className="help-item-desc">
+              Powered by Deezer&apos;s free public API (related artists, top tracks/albums, genre charts, and 30-second
+              audio previews). If you add a free <strong>Last.fm API key</strong> in Datasets &amp; Spotify, similarity
+              matching automatically blends in Last.fm&apos;s community taste graph too.
+            </div>
+          </div>
+
+          <div className="help-item">
+            <div className="help-item-title">1 Song per Artist &amp; Entity Filtering</div>
+            <div className="help-item-desc">
+              Each shelf is strictly limited to <strong>at most one track per artist</strong> so lists stay fresh and
+              varied (an album or artist card from the same artist can still appear alongside it). Use{" "}
+              <strong>All Mix | Tracks | Artists | Albums</strong> at the top to browse everything or focus on one format.
+            </div>
+          </div>
+
+          <div className="help-item">
+            <div className="help-item-title">Saved Crate, Dismiss &amp; Shuffle</div>
+            <div className="help-item-desc">
+              Click <strong>Save</strong> on any card to bookmark it into your persistent <strong>Saved Crate</strong>{" "}
+              (with playable 30s previews). Click <strong>×</strong> to dismiss items you aren&apos;t feeling — dismissed
+              picks stay hidden across refreshes until you click <em>Restore dismissed</em>. Click{" "}
+              <strong>Shuffle Picks</strong> to rotate seeds for a fresh set.
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* 4. Global Filter Bar */}
       <section id="help-filters" className="card">
         <div className="card-header">
           <div>
             <h3 className="card-title">
-              <SlidersHorizontal size={16} color="#1ed760" /> Global Filter Bar
+              <SlidersHorizontal size={16} color="#1ed760" /> Global Filter Bar &amp; Analytics Scope
             </h3>
             <p className="card-sub">
-              Always pinned at the top of the studio — every change slices all analytics views consistently.
+              Pinned at the top of all Analytics views (hidden on Listening tabs so Home &amp; Recommendations stay
+              uncluttered).
             </p>
           </div>
         </div>
@@ -208,39 +390,41 @@ export const HelpView: React.FC<HelpViewProps> = ({ onNavigateTab }) => {
         </div>
       </section>
 
-      {/* 3. Overview & Smart Rankings */}
+      {/* 5. Rankings & Stats */}
       <section id="help-overview" className="card">
         <div className="card-header">
           <div>
             <h3 className="card-title">
-              <LayoutDashboard size={16} color="#38bdf8" /> Overview &amp; Smart Rankings
+              <BarChart3 size={16} color="#38bdf8" /> Rankings &amp; Stats
             </h3>
             <p className="card-sub">
-              High-level telemetry, monthly volume, broad genre mix, and customizable ranking formulas.
+              Defaults to Last 12 Months (Live Spotify when connected) with one-click switching to All-Time Export —
+              housing all KPIs, Release Decade Spread, Taste Uniqueness, and Smart Rankings.
             </p>
           </div>
           <button className="btn" onClick={() => onNavigateTab("overview")}>
-            Open Overview <ArrowRight size={13} />
+            Open Rankings &amp; Stats <ArrowRight size={13} />
           </button>
         </div>
 
         <div className="help-item-list" style={{ marginBottom: 12 }}>
           <div className="help-item">
-            <div className="help-item-title">KPI Summary Cards</div>
+            <div className="help-item-title">KPIs, Volume &amp; Genre Charts</div>
             <div className="help-item-desc">
-              <strong>Listening Time</strong> sums <code className="mono">ms_played</code> and divides by active listening
-              days for your daily average. <strong>Longest Streak</strong> counts the longest run of consecutive calendar
-              days with ≥ 1 qualifying stream. <strong>Genre Coverage</strong> shows the share of streams whose artist has
-              a mapped broad genre.
+              In <strong>Last 12 Months (Live)</strong> mode, switch between 4 Weeks, 6 Months, and 12 Months with trend
+              arrows comparing your recent pulse against your 12-month baseline. In <strong>All-Time Export</strong> mode,
+              explore total listening hours, longest streak, monthly volume (Hours / Plays / Unique Artists), and broad
+              genre distribution.
             </div>
           </div>
 
           <div className="help-item">
-            <div className="help-item-title">Listening Volume &amp; Genre Charts</div>
+            <div className="help-item-title">Release Decade Spread &amp; Taste Uniqueness</div>
             <div className="help-item-desc">
-              Switch the monthly area chart between <strong>Hours</strong>, <strong>Plays</strong>, and{" "}
-              <strong>Unique Artists</strong>. The horizontal bar chart ranks your top 10 classified broad genres by hours
-              (click any bar to filter the whole dashboard by that genre).
+              <strong>Release Decade Spread</strong> charts which eras your music comes from in both Live and Static
+              Export modes (Hours or Plays). <strong>Taste Uniqueness</strong> scores your listening 0–100 by blending{" "}
+              <strong>75% artist obscurity</strong> (inverted global popularity via Deezer or Spotify) and{" "}
+              <strong>25% broad genre diversity entropy</strong>, surfacing your Hidden Gems vs. Mainstream Staples.
             </div>
           </div>
         </div>
@@ -509,10 +693,11 @@ export const HelpView: React.FC<HelpViewProps> = ({ onNavigateTab }) => {
             </div>
             <div className="help-item-desc">
               Spotify&apos;s raw JSON export does not include genres, album art, or release years. The enrichment runner
-              prioritizes your most-played untagged artists first and combines 4 sources: <strong>Spotify Web API</strong>{" "}
-              (portraits, album art, durations, release years), <strong>MusicBrainz</strong> (free subgenres),{" "}
-              <strong>iTunes Catalog</strong> (free, fast genre fill), and optional <strong>Last.fm</strong> (rich community
-              tags). Results are cached globally across all datasets.
+              prioritizes your most-played untagged artists first and combines 5 sources: <strong>Deezer</strong>{" "}
+              (zero-key popularity &amp; artist photos), <strong>MusicBrainz</strong> (free subgenres),{" "}
+              <strong>iTunes Catalog</strong> (free release years &amp; genres), <strong>Spotify Web API</strong>{" "}
+              (portraits, album art, durations, release years), and optional <strong>Last.fm</strong> (rich community
+              tags &amp; recommendation boost). Results are cached globally across all datasets.
             </div>
           </div>
 

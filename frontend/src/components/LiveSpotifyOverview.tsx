@@ -68,14 +68,6 @@ function formatRelativeTime(iso: string): string {
   }
 }
 
-function formatDuration(ms: number | null): string {
-  if (!ms || ms <= 0) return "—";
-  const totalSec = Math.round(ms / 1000);
-  const m = Math.floor(totalSec / 60);
-  const s = totalSec % 60;
-  return `${m}:${s < 10 ? "0" : ""}${s}`;
-}
-
 function renderTrendBadge(
   item: Pick<SpotifyLiveArtist | SpotifyLiveTrack, "trend" | "rank_delta" | "compare_rank" | "compare_label">,
   timeRange: SpotifyTimeRange
@@ -284,7 +276,6 @@ export const LiveSpotifyOverview: React.FC<LiveSpotifyOverviewProps> = ({
   const decades = data?.decades || [];
   const popBuckets = data?.popularity_buckets || [];
   const hasPopularityData = popBuckets.some((b) => b.tracks > 0 || b.artists > 0);
-  const recentPlays = data?.recently_played || [];
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 18 }}>
@@ -974,84 +965,6 @@ export const LiveSpotifyOverview: React.FC<LiveSpotifyOverviewProps> = ({
             </table>
           )}
         </div>
-      </div>
-
-      {/* Recently Played Feed */}
-      <div className="card">
-        <div className="card-header">
-          <div>
-            <h3 className="card-title">
-              <History size={15} color="#1ed760" /> Recently Played Feed
-            </h3>
-            <p className="card-sub">
-              Live timestamped plays from Spotify — automatically archived in SQLite each time you sync
-            </p>
-          </div>
-          <span className="pill mono">{k?.recent_plays_archived.toLocaleString() || 0} plays archived</span>
-        </div>
-
-        {recentPlays.length > 0 ? (
-          <div style={{ maxHeight: 340, overflowY: "auto" }}>
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th>Track</th>
-                  <th>Album</th>
-                  <th style={{ textAlign: "right" }}>Length</th>
-                  <th style={{ textAlign: "right" }}>Played</th>
-                  <th style={{ width: 32 }} />
-                </tr>
-              </thead>
-              <tbody>
-                {recentPlays.map((p) => (
-                  <tr key={`${p.played_at}-${p.track_id}`}>
-                    <td>
-                      <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                        {p.album_image_url ? (
-                          <img src={p.album_image_url} alt={p.track_name} className="thumb" />
-                        ) : (
-                          <div className="thumb-placeholder">{p.track_name.slice(0, 1).toUpperCase()}</div>
-                        )}
-                        <div style={{ minWidth: 0 }}>
-                          <div style={{ fontWeight: 500, color: "var(--text-primary)" }}>{p.track_name}</div>
-                          <div style={{ fontSize: 11.5, color: "var(--text-muted)" }}>{p.artist_name}</div>
-                        </div>
-                      </div>
-                    </td>
-                    <td style={{ color: "var(--text-secondary)", fontSize: 12.5 }}>{p.album_name || "—"}</td>
-                    <td className="mono" style={{ textAlign: "right", color: "var(--text-muted)", fontSize: 12 }}>
-                      {formatDuration(p.duration_ms)}
-                    </td>
-                    <td
-                      className="mono"
-                      style={{ textAlign: "right", color: "var(--text-secondary)", fontSize: 11.5 }}
-                      title={new Date(p.played_at).toLocaleString()}
-                    >
-                      {formatRelativeTime(p.played_at)}
-                    </td>
-                    <td style={{ textAlign: "right" }}>
-                      {p.track_url && (
-                        <a
-                          href={p.track_url}
-                          target="_blank"
-                          rel="noreferrer"
-                          title="Open in Spotify"
-                          style={{ color: "var(--text-muted)" }}
-                        >
-                          <ExternalLink size={13} />
-                        </a>
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        ) : (
-          <div className="loading-state" style={{ minHeight: 110 }}>
-            No recently played tracks returned yet. Play a track on Spotify and click Sync Live Data!
-          </div>
-        )}
       </div>
     </div>
   );

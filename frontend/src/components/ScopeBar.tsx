@@ -125,14 +125,6 @@ export const ScopeToggleBar: React.FC<ScopeToggleBarProps> = ({
     >
       <div className="seg-control" style={{ padding: 3 }}>
         <button
-          className={`seg-btn ${scopeMode === "export" ? "active" : ""}`}
-          onClick={() => onChangeScopeMode("export")}
-          style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "6px 12px" }}
-        >
-          <Database size={13} />
-          All-Time Export
-        </button>
-        <button
           className={`seg-btn ${scopeMode === "last12m" ? "active" : ""}`}
           onClick={() => onChangeScopeMode("last12m")}
           style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "6px 12px" }}
@@ -153,6 +145,14 @@ export const ScopeToggleBar: React.FC<ScopeToggleBarProps> = ({
           ) : (
             <span style={{ fontSize: 10.5, color: "var(--text-muted)" }}>(Export Fallback)</span>
           )}
+        </button>
+        <button
+          className={`seg-btn ${scopeMode === "export" ? "active" : ""}`}
+          onClick={() => onChangeScopeMode("export")}
+          style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "6px 12px" }}
+        >
+          <Database size={13} />
+          All-Time Export
         </button>
       </div>
 

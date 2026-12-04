@@ -7,27 +7,32 @@ import { GenreTimelineView } from "./components/GenreTimelineView";
 import { GraphLabView } from "./components/GraphLabView";
 import { HabitsView } from "./components/HabitsView";
 import { HelpView } from "./components/HelpView";
+import { HomeView } from "./components/HomeView";
 import { OverviewView } from "./components/OverviewView";
+import { RecommendationsView } from "./components/RecommendationsView";
 import { Sidebar, type TabId } from "./components/Sidebar";
 import type { SpotifyAuthNotice } from "./components/SpotifyConnectCard";
 import type {
   Dataset,
   EnrichmentStatus,
   GlobalFilters,
+  ListeningSourceMode,
   ScopeMode,
   SpotifyConnectionStatus,
   SpotifyTimeRange,
 } from "./types";
 
 const DEFAULT_MEDIA = ["music"];
-const KEEP_ALIVE_TABS: TabId[] = ["overview", "genres", "graph", "habits"];
+const KEEP_ALIVE_TABS: TabId[] = ["home", "recommendations", "overview", "genres", "graph", "habits"];
+const ANALYTICS_FILTER_TABS: TabId[] = ["overview", "genres", "graph", "habits"];
 
 export default function App() {
   const [datasets, setDatasets] = useState<Dataset[]>([]);
-  const [activeTab, setActiveTab] = useState<TabId>("overview");
-  const [mountedTabs, setMountedTabs] = useState<Set<TabId>>(() => new Set<TabId>(["overview"]));
+  const [activeTab, setActiveTab] = useState<TabId>("home");
+  const [mountedTabs, setMountedTabs] = useState<Set<TabId>>(() => new Set<TabId>(["home"]));
   const [filters, setFilters] = useState<GlobalFilters | null>(null);
-  const [scopeMode, setScopeMode] = useState<ScopeMode>("export");
+  const [listeningSource, setListeningSource] = useState<ListeningSourceMode>("auto");
+  const [scopeMode, setScopeMode] = useState<ScopeMode>("last12m");
   const [liveTimeRange, setLiveTimeRange] = useState<SpotifyTimeRange>("long_term");
   const [useDatasetLatest12m, setUseDatasetLatest12m] = useState<boolean>(false);
   const [cacheEpoch, setCacheEpoch] = useState<number>(0);
@@ -247,18 +252,51 @@ export default function App() {
       />
 
       <div className="main-column">
-        <FilterBar
-          filters={filters}
-          minDateBound={activeDataset.min_ts?.slice(0, 10) || ""}
-          maxDateBound={activeDataset.max_ts?.slice(0, 10) || ""}
-          availableBroadGenres={broadGenres}
-          onChange={setFilters}
-          onReset={handleResetFilters}
-          onRefresh={handleRefreshData}
-          refreshing={refreshing}
-        />
+        {ANALYTICS_FILTER_TABS.includes(activeTab) && (
+          <FilterBar
+            filters={filters}
+            minDateBound={activeDataset.min_ts?.slice(0, 10) || ""}
+            maxDateBound={activeDataset.max_ts?.slice(0, 10) || ""}
+            availableBroadGenres={broadGenres}
+            onChange={setFilters}
+            onReset={handleResetFilters}
+            onRefresh={handleRefreshData}
+            refreshing={refreshing}
+          />
+        )}
 
         <main className="main-scroll">
+          {mountedTabs.has("home") && (
+            <div style={{ display: activeTab === "home" ? "block" : "none" }}>
+              <HomeView
+                activeDataset={activeDataset}
+                spotifyStatus={spotifyStatus}
+                listeningSource={listeningSource}
+                onChangeListeningSource={setListeningSource}
+                isActive={activeTab === "home"}
+                cacheEpoch={cacheEpoch}
+                onInspect={setSelectedEntity}
+                onGoToRecommendations={() => handleSelectTab("recommendations")}
+                onGoToConnect={() => handleSelectTab("datasets")}
+              />
+            </div>
+          )}
+
+          {mountedTabs.has("recommendations") && (
+            <div style={{ display: activeTab === "recommendations" ? "block" : "none" }}>
+              <RecommendationsView
+                activeDataset={activeDataset}
+                spotifyStatus={spotifyStatus}
+                listeningSource={listeningSource}
+                onChangeListeningSource={setListeningSource}
+                isActive={activeTab === "recommendations"}
+                cacheEpoch={cacheEpoch}
+                onInspect={setSelectedEntity}
+                onGoToConnect={() => handleSelectTab("datasets")}
+              />
+            </div>
+          )}
+
           {mountedTabs.has("overview") && (
             <div style={{ display: activeTab === "overview" ? "block" : "none" }}>
               <OverviewView

@@ -1,10 +1,12 @@
 import React from "react";
 import {
   Activity,
+  BarChart3,
+  Compass,
   Database,
   Flame,
   HelpCircle,
-  LayoutDashboard,
+  Home,
   Link2,
   Network,
   Radio,
@@ -13,7 +15,15 @@ import {
 } from "lucide-react";
 import type { Dataset, EnrichmentStatus, SpotifyConnectionStatus } from "../types";
 
-export type TabId = "overview" | "genres" | "graph" | "habits" | "datasets" | "help";
+export type TabId =
+  | "home"
+  | "recommendations"
+  | "overview"
+  | "genres"
+  | "graph"
+  | "habits"
+  | "datasets"
+  | "help";
 
 interface SidebarProps {
   activeTab: TabId;
@@ -25,13 +35,33 @@ interface SidebarProps {
   spotifyStatus: SpotifyConnectionStatus | null;
 }
 
-const NAV_ITEMS: { id: TabId; label: string; icon: LucideIcon }[] = [
-  { id: "overview", label: "Overview & Rankings", icon: LayoutDashboard },
-  { id: "genres", label: "Genre Evolution", icon: Activity },
-  { id: "graph", label: "Relationship Graph Lab", icon: Network },
-  { id: "habits", label: "Habits & Behavior", icon: Flame },
-  { id: "datasets", label: "Datasets & Spotify", icon: Database },
-  { id: "help", label: "Help Me", icon: HelpCircle },
+const NAV_GROUPS: {
+  label: string;
+  items: { id: TabId; label: string; icon: LucideIcon }[];
+}[] = [
+  {
+    label: "Listening",
+    items: [
+      { id: "home", label: "Home / Recent", icon: Home },
+      { id: "recommendations", label: "Recommendations", icon: Compass },
+    ],
+  },
+  {
+    label: "Analytics",
+    items: [
+      { id: "overview", label: "Rankings & Stats", icon: BarChart3 },
+      { id: "genres", label: "Genre Evolution", icon: Activity },
+      { id: "graph", label: "Relationship Graph Lab", icon: Network },
+      { id: "habits", label: "Habits & Behavior", icon: Flame },
+    ],
+  },
+  {
+    label: "Workspace",
+    items: [
+      { id: "datasets", label: "Datasets & Spotify", icon: Database },
+      { id: "help", label: "Help Me", icon: HelpCircle },
+    ],
+  },
 ];
 
 export const Sidebar: React.FC<SidebarProps> = ({
@@ -82,30 +112,34 @@ export const Sidebar: React.FC<SidebarProps> = ({
         )}
       </div>
 
-      <div>
-        <div className="nav-section-label">Workspace</div>
-        <nav className="nav-list">
-          {NAV_ITEMS.map((item) => {
-            const Icon = item.icon;
-            return (
-              <button
-                key={item.id}
-                className={`nav-item ${activeTab === item.id ? "active" : ""}`}
-                onClick={() => onSelectTab(item.id)}
-              >
-                <Icon size={16} />
-                <span>{item.label}</span>
-              </button>
-            );
-          })}
-        </nav>
+      <div style={{ display: "flex", flexDirection: "column", gap: 10, overflowY: "auto", minHeight: 0, flex: 1 }}>
+        {NAV_GROUPS.map((group) => (
+          <div key={group.label}>
+            <div className="nav-section-label">{group.label}</div>
+            <nav className="nav-list">
+              {group.items.map((item) => {
+                const Icon = item.icon;
+                return (
+                  <button
+                    key={item.id}
+                    className={`nav-item ${activeTab === item.id ? "active" : ""}`}
+                    onClick={() => onSelectTab(item.id)}
+                  >
+                    <Icon size={16} />
+                    <span>{item.label}</span>
+                  </button>
+                );
+              })}
+            </nav>
+          </div>
+        ))}
       </div>
 
       <div className="sidebar-footer">
         <div
           onClick={() => onSelectTab("datasets")}
           style={{
-            padding: "10px 11px",
+            padding: "8px 10px",
             borderRadius: 10,
             background: spAccount ? "rgba(30,215,96,0.07)" : "rgba(255,255,255,0.03)",
             border: spAccount ? "1px solid rgba(30,215,96,0.28)" : "1px solid var(--border-subtle)",
@@ -187,7 +221,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <div
             onClick={() => onSelectTab("datasets")}
             style={{
-              padding: "10px 11px",
+              padding: "8px 10px",
               borderRadius: 10,
               background: "rgba(255,255,255,0.03)",
               border: "1px solid var(--border-subtle)",

@@ -8,15 +8,24 @@ All data is stored locally in SQLite—no cloud backend, no tracking, and works 
 
 ## Features
 
+- **Home / Recent Listening (Listening Workspace)**
+  - Spotify-home-style default landing view with a **Jump Back In** hero (live Now Playing / Last Played track + Last Album), **Recent Albums** and **Recent Artists** shelves, a **Recent Plays** timeline, and a **Your Current Vibe** genre pulse strip.
+  - Defaults to **Live Recent** when Spotify is connected with automatic fallback to your latest **Static Export** window, plus a quick `Live Recent | Static Export` toggle.
+- **Personalized Music Recommendations (Zero-Key)**
+  - Powered by Deezer's free public API (related artists, top tracks/albums, genre charts, and inline **30-second audio previews**) with an optional **Last.fm** similarity boost when configured.
+  - Three curated discovery shelves across **Tracks, Artists, and Albums** (strictly limited to 1 track per artist per shelf for maximum variety):
+    - **On Your Vibe** — tailored to your recent rotation, with an optional *Allow deep cuts by known artists* toggle.
+    - **Outside Your Vibe** — contrasting genre wildcards with a *Try another genre* picker.
+    - **Past Genre Throwback** — detects dormant genres from your earlier listening history, pairing fresh discoveries with badged *From your vault* rediscoveries.
+  - Persists your **Saved Crate** bookmarks and **Dismissed** items locally in SQLite.
+- **Rankings & Stats, Release Decades & Uniqueness Score (Analytics Workspace)**
+  - Analytics views default to **Last 12 Months** (Live Spotify when connected) with one-click switching to **All-Time Export**, paired with a global cross-filter bar (date range, min play duration, skipped/non-skipped, shuffle vs. intentional, media type, and broad genre).
+  - Headline KPIs, monthly listening volume, broad genre breakdown, **Release Decade Spread** (in both Live and Static Export modes), and Top Artists / Tracks / Albums ranked by **Plays**, **Hours**, **Span-Weighted Intensity**, and **Album Depth**.
+  - **Taste Uniqueness & Popularity Analysis** powered by Deezer (zero-key), Last.fm, or Spotify popularity data, classifying listening across Underground → Mainstream tiers.
+  - Click any artist, track, or album to open an **Entity Inspector Drawer** with full history, timeline, and co-listening connections.
 - **Local SQLite & Multi-Dataset Support**
   - Automatically ingests JSON files from `Spotify Extended Streaming History/` on first launch.
   - Drag-and-drop `.zip` or `.json` exports in the UI to add, compare, or switch between multiple profiles/datasets.
-- **Live Global Cross-Filters**
-  - Filter every chart, ranking, and graph in real time by date range, minimum play duration, skipped/non-skipped plays, shuffle vs. intentional mode, media type (music, podcast, audiobook, video), and broad genre.
-- **Overview, Smart Rankings & Uniqueness Score**
-  - Headline KPIs, monthly listening volume, broad genre breakdown, and Top Artists / Tracks / Albums ranked by **Plays**, **Hours**, **Span-Weighted Intensity** (with an adjustable age-in-library penalty slider), and **Album Depth**.
-  - **Taste Uniqueness & Popularity Analysis** powered by Deezer (zero-key), Last.fm, or Spotify popularity data, classifying listening across Underground → Mainstream tiers.
-  - Click any artist, track, or album to open an **Entity Inspector Drawer** with full history, timeline, and co-listening connections.
 - **Genre Evolution Timeline**
   - Streamgraph, Stacked Hours, and 100% Share views across Years, Quarters, or Months with two-tier **Broad Genre → Subgenre** drill-down.
 - **Relationship Graph Lab**
@@ -46,21 +55,23 @@ All data is stored locally in SQLite—no cloud backend, no tracking, and works 
 Soundweave/
 ├── backend/
 │   ├── app/
-│   │   ├── main.py          # FastAPI routes & startup ingestion
-│   │   ├── db.py            # SQLite schema & connection helpers
-│   │   ├── ingest.py        # Extended Streaming History JSON/ZIP parser
-│   │   ├── analytics.py     # Overview, rankings, timelines, habits queries
-│   │   ├── graph.py         # Co-listening / co-occurrence graph builder
-│   │   ├── enrichment.py    # MusicBrainz / Spotify / Last.fm enrichment
-│   │   ├── popularity.py    # Deezer / Last.fm popularity & uniqueness scoring
-│   │   ├── taxonomy.py      # Broad genre → subgenre rollup & overrides
-│   │   ├── spotify_auth.py  # Spotify OAuth 2.0 PKCE authentication
-│   │   ├── spotify_live.py  # Live Spotify API views & caching
-│   │   └── cache.py         # Versioned in-memory analytics cache
+│   │   ├── main.py            # FastAPI routes & startup ingestion
+│   │   ├── db.py              # SQLite schema & connection helpers
+│   │   ├── ingest.py          # Extended Streaming History JSON/ZIP parser
+│   │   ├── home.py            # Home / Recent listening service (Live + Export)
+│   │   ├── recommendations.py # Zero-key Deezer + Last.fm recommendation engine
+│   │   ├── analytics.py       # Overview, rankings, timelines, habits queries
+│   │   ├── graph.py           # Co-listening / co-occurrence graph builder
+│   │   ├── enrichment.py      # MusicBrainz / Spotify / Last.fm / iTunes enrichment
+│   │   ├── popularity.py      # Deezer / Last.fm popularity & uniqueness scoring
+│   │   ├── taxonomy.py        # Broad genre → subgenre rollup & overrides
+│   │   ├── spotify_auth.py    # Spotify OAuth 2.0 PKCE authentication
+│   │   ├── spotify_live.py    # Live Spotify API views & caching
+│   │   └── cache.py           # Versioned in-memory analytics cache
 │   └── requirements.txt
 ├── frontend/
 │   ├── src/
-│   │   ├── components/      # Views (Overview, Genres, Graph Lab, Habits, Datasets, Help)
+│   │   ├── components/        # Views (Home, Recommendations, Rankings & Stats, Genres, Graph Lab, Habits, Datasets, Help)
 │   │   ├── api.ts           # Typed API client
 │   │   └── App.tsx
 │   └── package.json

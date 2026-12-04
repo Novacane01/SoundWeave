@@ -20,7 +20,15 @@ from .cache import analytics_cache
 from .db import db_session, init_db
 from .enrichment import enrichment_manager, get_public_settings, save_settings
 from .graph import build_relationship_graph
+from .home import get_home_recent
 from .ingest import ensure_default_dataset, ingest_from_uploads
+from .recommendations import (
+    clear_dismissed_feedback,
+    delete_recommendation_feedback,
+    get_recommendations,
+    list_saved_recommendations,
+    save_recommendation_feedback,
+)
 from .spotify_auth import (
     SpotifyAuthError,
     create_authorization_url,
@@ -619,3 +627,74 @@ def api_put_taxonomy(body: GenreOverridesBody) -> Dict[str, Any]:
     saved = save_overrides(body.model_dump())
     new_ver = analytics_cache.bump_data_version(clear_disk=True)
     return {"overrides": saved, "broad_genres": BROAD_GENRES, "data_version": new_ver}
+
+
+# ── Listening Home & Recommendations ──────────────────────────────────────────
+
+class RecommendationFeedbackBody(BaseModel):
+    item_key: str
+    entity_type: str = "track"
+    action: str  # "saved" | "dismissed"
+    title: str
+    subtitle: Optional[str] = ""
+    album_name: Optional[str] = None
+    image_url: Optional[str] = None
+    preview_url: Optional[str] = None
+    spotify_url: Optional[str] = None
+    genre: Optional[str] = None
+    reason: Optional[str] = None
+    shelf: Optional[str] = None
+    novelty: Optional[str] = None
+
+
+@app.get("/api/listening/home")
+def api_listening_home(
+    dataset_id: Optional[int] = Query(None),
+    source: str = Query("auto"),
+    refresh: bool = Query(False),
+) -> Dict[str, Any]:
+    return get_home_recent(dataset_id=dataset_id, source=source, refresh=refresh)
+
+
+@app.get("/api/recommendations")
+def api_recommendations(
+    dataset_id: Optional[int] = Query(None),
+    source: str = Query("auto"),
+    allow_known_deep_cuts: bool = Query(False),
+    wildcard_genre: Optional[str] = Query(None),
+    throwback_genre: Optional[str] = Query(None),
+    seed_offset: int = Query(0, ge=0, le=100),
+    refresh: bool = Query(False),
+) -> Dict[str, Any]:
+    return get_recommendations(
+        dataset_id=dataset_id,
+        source=source,
+        allow_known_deep_cuts=allow_known_deep_cuts,
+        wildcard_genre=wildcard_genre or None,
+        throwback_genre=throwback_genre or None,
+        seed_offset=seed_offset,
+        refresh=refresh,
+    )
+
+
+@app.get("/api/recommendations/saved")
+def api_recommendations_saved() -> Dict[str, Any]:
+    return {"items": list_saved_recommendations()}
+
+
+@app.post("/api/recommendations/feedback")
+def api_recommendations_feedback(body: RecommendationFeedbackBody) -> Dict[str, Any]:
+    try:
+        return save_recommendation_feedback(body.model_dump(), action=body.action)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.delete("/api/recommendations/feedback/{item_key:path}")
+def api_delete_recommendation_feedback(item_key: str) -> Dict[str, Any]:
+    return delete_recommendation_feedback(item_key)
+
+
+@app.delete("/api/recommendations/dismissed")
+def api_clear_dismissed_recommendations() -> Dict[str, Any]:
+    return clear_dismissed_feedback()

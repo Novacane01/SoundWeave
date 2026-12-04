@@ -585,3 +585,138 @@ export interface TaxonomyResponse {
     plays: number;
   }[];
 }
+
+export type ListeningSourceMode = "auto" | "live" | "export";
+
+export interface HomePlayItem {
+  played_at: string;
+  track_name: string;
+  artist_name: string;
+  album_name: string | null;
+  image_url: string | null;
+  duration_ms: number | null;
+  primary_genre: string;
+  spotify_url: string;
+  track_key: string | null;
+  artist_key: string | null;
+  album_key: string | null;
+  in_static_dataset: boolean;
+  is_playing?: boolean;
+  progress_ms?: number | null;
+}
+
+export interface HomeAlbumItem {
+  album_key: string;
+  album_name: string;
+  artist_name: string;
+  artist_key: string | null;
+  image_url: string | null;
+  last_played_at: string;
+  recent_play_count: number;
+  recent_tracks: string[];
+  primary_genre: string;
+  spotify_url: string;
+  in_static_dataset: boolean;
+}
+
+export interface HomeArtistItem {
+  artist_key: string;
+  artist_name: string;
+  image_url: string | null;
+  last_played_at: string;
+  last_track_name: string;
+  recent_play_count: number;
+  primary_genre: string;
+  spotify_url: string;
+  in_static_dataset: boolean;
+}
+
+export interface HomeCurrentVibe {
+  summary: string;
+  top_genres: {
+    genre: string;
+    share: number;
+    artists: string[];
+  }[];
+  subgenres: string[];
+}
+
+export interface HomeRecentResponse {
+  effective_source: "live" | "export";
+  connected: boolean;
+  account?: {
+    spotify_user_id: string;
+    display_name: string;
+    avatar_url: string | null;
+  };
+  dataset_name?: string;
+  fetched_at?: string;
+  from_cache?: boolean;
+  date_range_label: string;
+  last_played: HomePlayItem | null;
+  last_album: HomeAlbumItem | null;
+  recent_albums: HomeAlbumItem[];
+  recent_artists: HomeArtistItem[];
+  recent_plays: HomePlayItem[];
+  current_vibe: HomeCurrentVibe;
+  warnings: string[];
+}
+
+export type RecommendationEntityType = "track" | "artist" | "album";
+export type RecommendationEntityFilter = "all" | RecommendationEntityType;
+
+export interface RecommendationItem {
+  item_key: string;
+  entity_type: RecommendationEntityType;
+  title: string;
+  subtitle: string;
+  album_name: string | null;
+  image_url: string | null;
+  preview_url: string | null;
+  preview_track_name?: string | null;
+  spotify_url: string;
+  genre: string;
+  reason: string;
+  shelf: "vibe" | "wildcard" | "throwback";
+  novelty: "new" | "deep_cut" | "vault";
+  novelty_label: string;
+  popularity?: number | null;
+  release_year?: number | null;
+  duration_ms?: number | null;
+  is_saved: boolean;
+  in_static_dataset?: boolean;
+  entity_key?: string | null;
+  created_at?: string;
+}
+
+export interface RecommendationShelf {
+  id: "vibe" | "wildcard" | "throwback";
+  title: string;
+  subtitle: string;
+  seed_artists?: string[];
+  active_genre?: string;
+  peak_year?: number | null;
+  past_plays?: number;
+  items: RecommendationItem[];
+}
+
+export interface RecommendationsResponse {
+  effective_source: "live" | "export";
+  connected: boolean;
+  engine: string;
+  fetched_at: string;
+  from_cache: boolean;
+  seed_offset: number;
+  allow_known_deep_cuts: boolean;
+  saved_count: number;
+  dismissed_count: number;
+  current_top_genres: { genre: string; share: number }[];
+  available_wildcard_genres: string[];
+  available_throwback_genres: string[];
+  shelves: {
+    vibe: RecommendationShelf;
+    wildcard: RecommendationShelf;
+    throwback: RecommendationShelf;
+  };
+  warnings: string[];
+}

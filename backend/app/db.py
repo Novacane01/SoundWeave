@@ -179,6 +179,35 @@ CREATE TABLE IF NOT EXISTS spotify_recent_plays (
 
 CREATE INDEX IF NOT EXISTS idx_spotify_recent_user_epoch
     ON spotify_recent_plays(spotify_user_id, played_at_epoch DESC);
+
+-- Persisted user feedback on recommendations (saved for later & dismissed)
+CREATE TABLE IF NOT EXISTS recommendation_feedback (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    item_key TEXT NOT NULL UNIQUE,
+    entity_type TEXT NOT NULL,
+    action TEXT NOT NULL,
+    title TEXT NOT NULL,
+    subtitle TEXT,
+    album_name TEXT,
+    image_url TEXT,
+    preview_url TEXT,
+    spotify_url TEXT,
+    genre TEXT,
+    reason TEXT,
+    shelf TEXT,
+    novelty TEXT,
+    created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_rec_feedback_action
+    ON recommendation_feedback(action, created_at DESC);
+
+-- Cached recommendation bundles (Deezer / Last.fm discovery lookups)
+CREATE TABLE IF NOT EXISTS recommendation_cache (
+    cache_key TEXT PRIMARY KEY,
+    payload_json TEXT NOT NULL,
+    fetched_at INTEGER NOT NULL
+);
 """
 
 

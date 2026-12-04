@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
+  Calendar,
   Clock,
   Compass,
   Disc3,
@@ -82,6 +83,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
   const [loadingRankings, setLoadingRankings] = useState(true);
 
   const [volumeMetric, setVolumeMetric] = useState<"hours" | "plays" | "unique_artists">("hours");
+  const [decadeMetric, setDecadeMetric] = useState<"hours" | "plays">("hours");
   const [entity, setEntity] = useState<"tracks" | "artists" | "albums">("artists");
   const [metric, setMetric] = useState<string>("plays");
   const [spanPenalty, setSpanPenalty] = useState<number>(0.55);
@@ -182,7 +184,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
       filters={filters}
       spotifyStatus={spotifyStatus}
       resolved={resolved}
-      liveCaption="Live rankings & recent plays"
+      liveCaption="Live rankings, decades & uniqueness"
     />
   );
 
@@ -465,6 +467,71 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
             </div>
           )}
         </div>
+      </div>
+
+      {/* Release Decade Spread (Static Export) */}
+      <div className="card">
+        <div className="card-header">
+          <div>
+            <h3 className="card-title">
+              <Calendar size={15} color="#38bdf8" /> Release Decade Spread
+            </h3>
+            <p className="card-sub">
+              {overview?.decades && overview.decades.length > 0
+                ? "Listening distribution by track release era across your filtered history"
+                : "Enrich track metadata (iTunes / Spotify) to unlock release decade stats"}
+            </p>
+          </div>
+          {overview?.decades && overview.decades.length > 0 && (
+            <div className="seg-control">
+              <button
+                className={`seg-btn ${decadeMetric === "hours" ? "active" : ""}`}
+                onClick={() => setDecadeMetric("hours")}
+              >
+                Hours
+              </button>
+              <button
+                className={`seg-btn ${decadeMetric === "plays" ? "active" : ""}`}
+                onClick={() => setDecadeMetric("plays")}
+              >
+                Plays
+              </button>
+            </div>
+          )}
+        </div>
+        {overview?.decades && overview.decades.length > 0 ? (
+          <div style={{ height: 220, width: "100%" }}>
+            <ResponsiveContainer>
+              <BarChart data={overview.decades} margin={{ left: 0, right: 14, top: 8 }}>
+                <CartesianGrid stroke="rgba(255,255,255,0.05)" vertical={false} />
+                <XAxis dataKey="decade" tick={{ fill: "#cbd5e1", fontSize: 11.5 }} />
+                <YAxis tick={{ fill: "#64748b", fontSize: 11 }} width={42} />
+                <Tooltip
+                  contentStyle={{
+                    background: "#0f1520",
+                    border: "1px solid rgba(255,255,255,0.14)",
+                    borderRadius: 10,
+                    fontSize: 12,
+                  }}
+                  formatter={(value: number) => [
+                    decadeMetric === "hours" ? `${value} hrs` : `${value.toLocaleString()} plays`,
+                    decadeMetric === "hours" ? "Listening Time" : "Qualifying Plays",
+                  ]}
+                />
+                <Bar dataKey={decadeMetric} fill="#38bdf8" radius={[6, 6, 0, 0]} />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        ) : (
+          <div className="loading-state" style={{ minHeight: 110, flexDirection: "column", gap: 10 }}>
+            <span style={{ color: "var(--text-muted)" }}>
+              No track release years cached yet for this dataset slice.
+            </span>
+            <button className="btn btn-primary" onClick={onGoToEnrichment}>
+              <Sparkles size={14} /> Run Track Enrichment
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Taste Uniqueness & Obscurity Breakdown */}
