@@ -4,6 +4,7 @@ import {
   ArrowRight,
   BarChart3,
   BookOpen,
+  Clock,
   Compass,
   Database,
   Flame,
@@ -23,6 +24,7 @@ const SECTIONS = [
   { id: "help-quickstart", label: "Quick Start & Interactions" },
   { id: "help-home", label: "Home / Recent" },
   { id: "help-recommendations", label: "Recommendations" },
+  { id: "help-time-machine", label: "Time Machine" },
   { id: "help-filters", label: "Global Filter Bar" },
   { id: "help-overview", label: "Rankings & Stats" },
   { id: "help-genres", label: "Genre Evolution" },
@@ -92,8 +94,9 @@ export const HelpView: React.FC<HelpViewProps> = ({ onNavigateTab }) => {
           <div className="help-item">
             <div className="help-item-title">Listening vs. Analytics Workspace</div>
             <div className="help-item-desc">
-              The sidebar is split into <strong>Listening</strong> (<em>Home / Recent</em> and <em>Recommendations</em>,
-              focused on what you&apos;re playing now and discovering new music) and <strong>Analytics</strong> (
+              The sidebar is split into <strong>Listening</strong> (<em>Home / Recent</em>, <em>Recommendations</em>, and{" "}
+              <em>Time Machine</em>, focused on what you&apos;re playing now, discovering new music, and revisiting past
+              eras) and <strong>Analytics</strong> (
               <em>Rankings &amp; Stats</em>, <em>Genre Evolution</em>, <em>Graph Lab</em>, and <em>Habits</em>, with the
               full Global Filter Bar and Live / All-Time scope switcher).
             </div>
@@ -306,7 +309,82 @@ export const HelpView: React.FC<HelpViewProps> = ({ onNavigateTab }) => {
         </div>
       </section>
 
-      {/* 4. Global Filter Bar */}
+      {/* 4. Time Machine */}
+      <section id="help-time-machine" className="card">
+        <div className="card-header">
+          <div>
+            <h3 className="card-title">
+              <Clock size={16} color="#f59e0b" /> Time Machine
+            </h3>
+            <p className="card-sub">
+              A chronological listening carousel that travels from your earliest period to your most recent, pairing each
+              era&apos;s top music with 30-second Audio Previews and dynamic album-art atmosphere.
+            </p>
+          </div>
+          <button className="btn" onClick={() => onNavigateTab("time_machine")}>
+            Open Time Machine <ArrowRight size={13} />
+          </button>
+        </div>
+
+        <div className="help-item-list">
+          <div className="help-item">
+            <div className="help-item-title">
+              <span>Tracks, Artists &amp; Genres Tabs</span>
+              <span className="pill">Static Export</span>
+            </div>
+            <div className="help-item-desc">
+              Switch between your <strong>#1 Track</strong>, <strong>#1 Artist</strong>, or <strong>#1 Genre</strong> for
+              every period while keeping your exact spot on the timeline. In <em>Artists</em> and <em>Genres</em> modes,
+              each Period Card also highlights and previews the representative track you played most for that artist or
+              genre during that era. Powered by your Static Export (music plays ≥ 30s, excluding skips).
+            </div>
+          </div>
+
+          <div className="help-item">
+            <div className="help-item-title">Granularity, Ranking &amp; Empty Periods</div>
+            <div className="help-item-desc">
+              Toggle between <strong>Month</strong> (default), <strong>Quarter</strong>, and <strong>Year</strong> buckets
+              ordered <strong>Oldest → Newest</strong>; periods with zero qualifying plays are skipped automatically. Switch{" "}
+              <strong>Ranked by</strong> between <em>Listening Time</em> (default) and <em>Play Count</em> without losing
+              your current period.
+            </div>
+          </div>
+
+          <div className="help-item">
+            <div className="help-item-title">Navigation &amp; Scrubber Controls</div>
+            <div className="help-item-desc">
+              Browse Period Cards by scrolling horizontally (or <code className="mono">Shift + Wheel</code>) over the sleeve
+              carousel, clicking flanking sleeves, dragging the bottom scrubber slider, clicking any tick on the period/year
+              legend, or pressing <code className="mono">←</code> / <code className="mono">→</code> arrow keys.
+            </div>
+          </div>
+
+          <div className="help-item">
+            <div className="help-item-title">
+              <span>Audio Previews &amp; Journey Mode</span>
+              <span className="pill pill-emerald">Space to Play/Pause</span>
+            </div>
+            <div className="help-item-desc">
+              Settling on a Period Card fades in its 30-second Deezer <strong>Audio Preview</strong> (consecutive{" "}
+              <code className="mono">#1</code> streaks show a streak badge and keep the preview playing seamlessly without
+              restarting). Hit <strong>Play Journey</strong> (or press <code className="mono">Space</code>) to auto-advance
+              through your history at <strong>8s</strong>, <strong>10s</strong>, <strong>15s</strong>, or{" "}
+              <strong>Full 30s</strong> per period; any manual scrub, click, or key press pauses Journey Mode.
+            </div>
+          </div>
+
+          <div className="help-item">
+            <div className="help-item-title">Liner-Note Dossier &amp; Deep Inspection</div>
+            <div className="help-item-desc">
+              Each era displays listening hours, plays, share of the period, top genre, and the <strong>#2–#5 runners-up</strong>{" "}
+              right beside it. Click the center sleeve, headline, or any runner-up to open its full history in the{" "}
+              <strong>Entity Inspector Drawer</strong>.
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* 5. Global Filter Bar */}
       <section id="help-filters" className="card">
         <div className="card-header">
           <div>
@@ -314,8 +392,8 @@ export const HelpView: React.FC<HelpViewProps> = ({ onNavigateTab }) => {
               <SlidersHorizontal size={16} color="#1ed760" /> Global Filter Bar &amp; Analytics Scope
             </h3>
             <p className="card-sub">
-              Pinned at the top of all Analytics views (hidden on Listening tabs so Home &amp; Recommendations stay
-              uncluttered).
+              Pinned at the top of all Analytics views (hidden on Listening tabs so Home, Recommendations &amp; Time Machine
+              stay uncluttered).
             </p>
           </div>
         </div>
