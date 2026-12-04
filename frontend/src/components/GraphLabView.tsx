@@ -39,7 +39,6 @@ import {
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
-import { Area, AreaChart, ResponsiveContainer, Tooltip as RTooltip, XAxis, YAxis } from "recharts";
 import { api } from "../api";
 import { colorForCommunity } from "../colors";
 import type {
@@ -53,6 +52,14 @@ import type {
 } from "../types";
 import type { SelectedEntity } from "./EntityDrawer";
 import { EntityInfoTab } from "./EntityInfoTab";
+import { InteractiveEntityTimeline, useEntityTimelineSlice } from "./InteractiveEntityTimeline";
+import {
+  EMPTY_TIMELINE_SLICE_STATE,
+  cloneSliceState,
+  createInheritedSliceState,
+  resetTimelineSlice,
+  type TimelineSliceState,
+} from "./timelineSliceState";
 import {
   distToSegment,
   drawEntityNode,
@@ -196,6 +203,9 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
   // Entity telemetry for Timeline & Info tabs
   const [entityDetail, setEntityDetail] = useState<EntityDetail | null>(null);
   const [detailLoading, setDetailLoading] = useState<boolean>(false);
+  const [timelineSliceState, setTimelineSliceState] = useState<TimelineSliceState>(
+    EMPTY_TIMELINE_SLICE_STATE
+  );
 
   const resolved = useResolvedScope(
     filters,
@@ -582,10 +592,26 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
   }, [focusedNodeId, inspectorTab, effectiveStaticFilters, nodeType, cacheEpoch]);
 
   useEffect(() => {
+    setTimelineSliceState(resetTimelineSlice());
     if (!focusedNodeId) {
       setEntityDetail(null);
     }
-  }, [focusedNodeId]);
+  }, [focusedNodeId, nodeType, effectiveStaticFilters]);
+
+  const {
+    buckets: inspectorBuckets,
+    granularity: inspectorGranularity,
+    activeFilter: inspectorActiveFilter,
+    isSliceLoading: inspectorSliceLoading,
+    metrics: inspectorMetrics,
+  } = useEntityTimelineSlice({
+    entityType: focusedNodeId ? nodeType : null,
+    entityKey: focusedNodeId,
+    filters: effectiveStaticFilters,
+    detail: entityDetail,
+    sliceState: timelineSliceState,
+    cacheEpoch,
+  });
 
   const drawRef = useRef<() => void>(() => {});
   const drawMinimapRef = useRef<() => void>(() => {});
@@ -2776,34 +2802,17 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
                     <div style={{ height: "100%", minHeight: 130 }}>
                       {detailLoading ? (
                         <div className="loading-state">Loading timeline...</div>
-                      ) : entityDetail && entityDetail.timeline.length > 0 ? (
-                        <ResponsiveContainer width="100%" height="100%">
-                          <AreaChart data={entityDetail.timeline}>
-                            <defs>
-                              <linearGradient id="graphDeckTimelineGrad" x1="0" y1="0" x2="0" y2="1">
-                                <stop offset="5%" stopColor={accent} stopOpacity={0.55} />
-                                <stop offset="95%" stopColor={accent} stopOpacity={0.02} />
-                              </linearGradient>
-                            </defs>
-                            <XAxis dataKey="year_month" tick={{ fill: "#64748b", fontSize: 10 }} minTickGap={24} />
-                            <YAxis tick={{ fill: "#64748b", fontSize: 10 }} width={28} />
-                            <RTooltip
-                              contentStyle={{
-                                background: "#0f1520",
-                                border: "1px solid rgba(255,255,255,0.12)",
-                                borderRadius: 8,
-                                fontSize: 12,
-                              }}
-                            />
-                            <Area
-                              type="monotone"
-                              dataKey="plays"
-                              stroke={accent}
-                              fill="url(#graphDeckTimelineGrad)"
-                              strokeWidth={2}
-                            />
-                          </AreaChart>
-                        </ResponsiveContainer>
+                      ) : entityDetail && inspectorBuckets.length > 0 ? (
+                        <InteractiveEntityTimeline
+                          buckets={inspectorBuckets}
+                          granularity={inspectorGranularity}
+                          accent={accent}
+                          gradientId="graphDeckTimelineGrad"
+                          sliceState={timelineSliceState}
+                          onChangeSliceState={setTimelineSliceState}
+                          loading={inspectorSliceLoading}
+                          compact
+                        />
                       ) : (
                         <div
                           className="kpi-card"
@@ -2823,44 +2832,126 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
                       )}
                     </div>
 
-                    <div style={{ display: "flex", flexDirection: "column", gap: 6, overflowY: "auto" }}>
-                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                    <div
+                      style={{
+                        display: "flex",
+                        flexDirection: "column",
+                        gap: 6,
+                        overflowY: "auto",
+                        opacity: inspectorSliceLoading ? 0.65 : 1,
+                        transition: "opacity 140ms ease",
+                      }}
+                    >
+                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6 }}>
                         <span className="nav-section-label" style={{ padding: 0 }}>
-                          Top {entityDetail?.children_type === "artist" ? "Artists" : "Tracks"}
+                          {nodeType === "track"
+                            ? "Track Stats"
+                            : `Top ${inspectorMetrics?.children_type === "artist" ? "Artists" : "Tracks"}`}
                         </span>
                         <button
                           className="btn"
                           style={{ padding: "3px 8px", fontSize: 11 }}
-                          onClick={() => onInspect({ type: nodeType, key: focusedNode.id })}
+                          onClick={() =>
+                            onInspect({
+                              type: nodeType,
+                              key: focusedNode.id,
+                              initialTimelineSlice: cloneSliceState(timelineSliceState),
+                            })
+                          }
                         >
                           Full Drawer →
                         </button>
                       </div>
-                      {(entityDetail?.top_children || []).slice(0, 4).map((c) => (
+
+                      {inspectorMetrics && (inspectorActiveFilter || nodeType === "track") && (
                         <div
-                          key={c.key}
-                          onClick={() => onInspect({ type: entityDetail?.children_type || "track", key: c.key })}
+                          className="mono"
                           style={{
                             display: "flex",
-                            justifyContent: "space-between",
+                            flexWrap: "wrap",
+                            alignItems: "center",
+                            gap: 6,
                             padding: "5px 8px",
                             borderRadius: 7,
-                            background: "rgba(255,255,255,0.03)",
-                            fontSize: 12,
-                            cursor: "pointer",
+                            background: inspectorActiveFilter ? "rgba(30,215,96,0.08)" : "rgba(255,255,255,0.03)",
+                            border: inspectorActiveFilter
+                              ? "1px solid rgba(30,215,96,0.22)"
+                              : "1px solid var(--border-subtle)",
+                            fontSize: 11,
+                            color: "var(--text-secondary)",
                           }}
                         >
-                          <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{c.name}</span>
-                          <span className="mono" style={{ color: "var(--text-secondary)", marginLeft: 8 }}>
-                            {c.plays} · {c.hours}h
-                          </span>
-                        </div>
-                      ))}
-                      {!detailLoading && (!entityDetail || entityDetail.top_children.length === 0) && (
-                        <div style={{ fontSize: 12, color: "var(--text-muted)" }}>
-                          Active {focusedNode.first_year}–{focusedNode.last_year} · {focusedNode.degree} graph links.
+                          <strong style={{ color: "#f8fafc" }}>
+                            {inspectorMetrics.plays.toLocaleString()} {inspectorMetrics.plays === 1 ? "play" : "plays"}
+                          </strong>
+                          <span>· {inspectorMetrics.hours}h</span>
+                          <span>· {Math.round(inspectorMetrics.skip_rate * 100)}% skip</span>
+                          <span>· {Math.round(inspectorMetrics.shuffle_rate * 100)}% shuffle</span>
                         </div>
                       )}
+
+                      {nodeType !== "track" &&
+                        (inspectorMetrics?.top_children || []).slice(0, 4).map((c) => (
+                          <div
+                            key={c.key}
+                            onClick={() =>
+                              onInspect({
+                                type: inspectorMetrics?.children_type || "track",
+                                key: c.key,
+                                initialTimelineSlice: createInheritedSliceState(timelineSliceState),
+                              })
+                            }
+                            style={{
+                              display: "flex",
+                              justifyContent: "space-between",
+                              padding: "5px 8px",
+                              borderRadius: 7,
+                              background: "rgba(255,255,255,0.03)",
+                              fontSize: 12,
+                              cursor: "pointer",
+                            }}
+                          >
+                            <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{c.name}</span>
+                            <span className="mono" style={{ color: "var(--text-secondary)", marginLeft: 8 }}>
+                              {c.plays} · {c.hours}h
+                            </span>
+                          </div>
+                        ))}
+
+                      {!detailLoading &&
+                        inspectorActiveFilter &&
+                        inspectorMetrics &&
+                        (nodeType === "track" ? inspectorMetrics.plays === 0 : inspectorMetrics.top_children.length === 0) && (
+                          <div
+                            style={{
+                              display: "flex",
+                              alignItems: "center",
+                              justifyContent: "space-between",
+                              gap: 8,
+                              fontSize: 11.5,
+                              color: "var(--text-muted)",
+                              padding: "4px 2px",
+                            }}
+                          >
+                            <span>No plays during {inspectorActiveFilter.label}.</span>
+                            <button
+                              type="button"
+                              className="btn"
+                              style={{ padding: "2px 7px", fontSize: 10.5 }}
+                              onClick={() => setTimelineSliceState(resetTimelineSlice())}
+                            >
+                              Reset
+                            </button>
+                          </div>
+                        )}
+
+                      {!detailLoading &&
+                        !inspectorActiveFilter &&
+                        (!inspectorMetrics || inspectorMetrics.top_children.length === 0) && (
+                          <div style={{ fontSize: 12, color: "var(--text-muted)" }}>
+                            Active {focusedNode.first_year}–{focusedNode.last_year} · {focusedNode.degree} graph links.
+                          </div>
+                        )}
                     </div>
                   </div>
                 )}

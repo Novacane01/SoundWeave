@@ -14,6 +14,14 @@ _Avoid_: Data mode, source toggle
 A 30-second audio snippet tied to a track, artist, or genre—played on node hover and **Focus View** in the Relationship Graph, or on the active **Period Card** in **Time Machine**.
 _Avoid_: Hover sound, hover clip, autoplay snippet
 
+**Entity Drawer**:
+The global slide-over detail panel opened when inspecting any **Entity** (artist, track, album, or genre) from anywhere in SoundWeave, showing its listening timeline, KPIs, top children, session companions, and encyclopedic info.
+_Avoid_: Information window, detail modal, entity popup
+
+**Timeline Slice**:
+A local date period or contiguous start–end date range selected on an **Entity**'s timeline inside **Entity Drawer** or **Graph Inspector**, filtering its KPIs and top children without modifying the app's global filters.
+_Avoid_: Chart filter, date brush, local date mode
+
 ### Time Machine
 
 **Time Machine**:

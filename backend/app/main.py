@@ -11,6 +11,7 @@ from pydantic import BaseModel
 from .analytics import (
     FilterParams,
     get_entity_detail,
+    get_entity_timeline_slice,
     get_genre_timeline,
     get_habits,
     get_overview,
@@ -427,6 +428,7 @@ def api_entity_detail(
         **_filter_cache_dict(f),
         "entity_type": entity_type,
         "key": key,
+        "v": 2,
     }
     return _serve_cached(
         response,
@@ -434,6 +436,49 @@ def api_entity_detail(
         dataset_id=dataset_id,
         params=params,
         compute_fn=lambda: get_entity_detail(f, entity_type=entity_type, key=key),
+        refresh=refresh,
+    )
+
+
+@app.get("/api/analytics/entity/timeline-slice")
+def api_entity_timeline_slice(
+    response: Response,
+    dataset_id: int = Query(...),
+    entity_type: str = Query("artist"),
+    key: str = Query(...),
+    slice_start: str = Query(...),
+    slice_end: str = Query(...),
+    include_timeline: bool = Query(True),
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None,
+    min_seconds: int = 30,
+    include_skipped: bool = False,
+    shuffle_mode: str = "all",
+    media_types: str = "music",
+    refresh: bool = False,
+) -> Dict[str, Any]:
+    f = _parse_filters(dataset_id, start_date, end_date, min_seconds, include_skipped, shuffle_mode, media_types)
+    params = {
+        **_filter_cache_dict(f),
+        "entity_type": entity_type,
+        "key": key,
+        "slice_start": slice_start,
+        "slice_end": slice_end,
+        "include_timeline": include_timeline,
+    }
+    return _serve_cached(
+        response,
+        endpoint="entity_timeline_slice",
+        dataset_id=dataset_id,
+        params=params,
+        compute_fn=lambda: get_entity_timeline_slice(
+            f,
+            entity_type=entity_type,
+            key=key,
+            slice_start=slice_start,
+            slice_end=slice_end,
+            include_timeline=include_timeline,
+        ),
         refresh=refresh,
     )
 

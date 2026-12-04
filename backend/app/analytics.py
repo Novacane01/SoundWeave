@@ -1,8 +1,9 @@
+import calendar
 import json
 import math
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any, Dict, List, Optional, Tuple
 
 from .db import db_session
@@ -1014,24 +1015,177 @@ def get_habits(f: FilterParams) -> Dict[str, Any]:
     }
 
 
+def _parse_iso_date(value: Optional[str]) -> Optional[date]:
+    if not value:
+        return None
+    try:
+        return datetime.strptime(value[:10], "%Y-%m-%d").date()
+    except ValueError:
+        return None
+
+
+def _choose_timeline_granularity(start_d: date, end_d: date) -> str:
+    span_days = (end_d - start_d).days + 1
+    if span_days <= 45:
+        return "day"
+    if span_days <= 210:
+        return "week"
+    return "month"
+
+
+def _month_bounds(year: int, month: int) -> Tuple[date, date]:
+    last_day = calendar.monthrange(year, month)[1]
+    return date(year, month, 1), date(year, month, last_day)
+
+
+def _format_short_date(d: date, include_year: bool = False) -> str:
+    base = f"{_MONTH_SHORT[d.month]} {d.day}"
+    return f"{base} '{str(d.year)[2:]}" if include_year else base
+
+
+def _format_week_label(start_d: date, end_d: date) -> str:
+    if start_d == end_d:
+        return f"{_MONTH_SHORT[start_d.month]} {start_d.day}, {start_d.year}"
+    if start_d.year == end_d.year:
+        return f"{_MONTH_SHORT[start_d.month]} {start_d.day} – {_MONTH_SHORT[end_d.month]} {end_d.day}, {end_d.year}"
+    return (
+        f"{_MONTH_SHORT[start_d.month]} {start_d.day}, {start_d.year} – "
+        f"{_MONTH_SHORT[end_d.month]} {end_d.day}, {end_d.year}"
+    )
+
+
+def _entity_sql_condition(entity_type: str, key: str) -> Tuple[str, str, List[Any]]:
+    if entity_type == "artist":
+        return "artist", "s.artist_key = ?", [key]
+    if entity_type == "album":
+        return "album", "s.album_key = ?", [key]
+    if entity_type == "genre":
+        return (
+            "genre",
+            "(am.primary_broad_genre = ? OR am.broad_genres_json LIKE ? OR am.raw_genres_json LIKE ?)",
+            [key, f'%"{key}"%', f'%"{key.lower()}"%'],
+        )
+    return "track", "s.track_key = ?", [key]
+
+
+def _build_linear_entity_timeline(
+    conn,
+    *,
+    where_sql: str,
+    join_sql: str,
+    cond: str,
+    params: List[Any],
+    span_start: Optional[date],
+    span_end: Optional[date],
+    clip_start: Optional[date],
+    clip_end: Optional[date],
+) -> Tuple[str, List[Dict[str, Any]]]:
+    if not span_start or not span_end or span_start > span_end:
+        return "month", []
+
+    granularity = _choose_timeline_granularity(span_start, span_end)
+    rows = conn.execute(
+        f"""
+        SELECT substr(s.ts, 1, 10) AS day_str, COUNT(*) AS plays, SUM(s.ms_played) / 3600000.0 AS hours
+        FROM streams s {join_sql}
+        WHERE {where_sql} AND {cond}
+        GROUP BY day_str
+        ORDER BY day_str
+        """,
+        params,
+    ).fetchall()
+
+    counts_by_bucket: Dict[str, Tuple[int, float]] = {}
+    for r in rows:
+        d = _parse_iso_date(r["day_str"])
+        if not d:
+            continue
+        if granularity == "month":
+            bkey = f"{d.year:04d}-{d.month:02d}"
+        elif granularity == "week":
+            bkey = (d - timedelta(days=d.weekday())).isoformat()
+        else:
+            bkey = d.isoformat()
+        prev_p, prev_h = counts_by_bucket.get(bkey, (0, 0.0))
+        counts_by_bucket[bkey] = (prev_p + int(r["plays"] or 0), prev_h + float(r["hours"] or 0.0))
+
+    buckets: List[Dict[str, Any]] = []
+    multi_year = span_start.year != span_end.year
+
+    if granularity == "month":
+        y, m = span_start.year, span_start.month
+        end_ym = (span_end.year, span_end.month)
+        while (y, m) <= end_ym:
+            b_start, b_end = _month_bounds(y, m)
+            eff_start = max(b_start, clip_start) if clip_start else b_start
+            eff_end = min(b_end, clip_end) if clip_end else b_end
+            bkey = f"{y:04d}-{m:02d}"
+            plays, hours = counts_by_bucket.get(bkey, (0, 0.0))
+            buckets.append(
+                {
+                    "bucket_key": bkey,
+                    "year_month": bkey,
+                    "label": f"{_MONTH_SHORT[m]} {y}",
+                    "short_label": bkey,
+                    "start_date": eff_start.isoformat(),
+                    "end_date": eff_end.isoformat(),
+                    "plays": plays,
+                    "hours": round(hours, 2),
+                }
+            )
+            if m == 12:
+                y, m = y + 1, 1
+            else:
+                m += 1
+    elif granularity == "week":
+        cur = span_start - timedelta(days=span_start.weekday())
+        last_monday = span_end - timedelta(days=span_end.weekday())
+        while cur <= last_monday:
+            w_end = cur + timedelta(days=6)
+            eff_start = max(cur, clip_start) if clip_start else cur
+            eff_end = min(w_end, clip_end) if clip_end else w_end
+            bkey = cur.isoformat()
+            plays, hours = counts_by_bucket.get(bkey, (0, 0.0))
+            buckets.append(
+                {
+                    "bucket_key": bkey,
+                    "year_month": bkey[:7],
+                    "label": _format_week_label(eff_start, eff_end),
+                    "short_label": _format_short_date(eff_start, include_year=multi_year),
+                    "start_date": eff_start.isoformat(),
+                    "end_date": eff_end.isoformat(),
+                    "plays": plays,
+                    "hours": round(hours, 2),
+                }
+            )
+            cur += timedelta(days=7)
+    else:
+        cur = span_start
+        while cur <= span_end:
+            bkey = cur.isoformat()
+            plays, hours = counts_by_bucket.get(bkey, (0, 0.0))
+            buckets.append(
+                {
+                    "bucket_key": bkey,
+                    "year_month": bkey[:7],
+                    "label": f"{_MONTH_SHORT[cur.month]} {cur.day}, {cur.year}",
+                    "short_label": _format_short_date(cur, include_year=multi_year),
+                    "start_date": bkey,
+                    "end_date": bkey,
+                    "plays": plays,
+                    "hours": round(hours, 2),
+                }
+            )
+            cur += timedelta(days=1)
+
+    return granularity, buckets
+
+
 def get_entity_detail(f: FilterParams, entity_type: str, key: str) -> Dict[str, Any]:
     where_sql, params, _ = build_where_clause(f, include_genre_filter=False)
     skip_where, skip_params, _ = build_where_clause(f, include_skip_filter=False, include_min_ms=False, include_genre_filter=False)
     join_sql = "LEFT JOIN artist_metadata am ON s.artist_key = am.artist_key"
-
-    if entity_type == "artist":
-        cond = "s.artist_key = ?"
-        cond_params = [key]
-    elif entity_type == "album":
-        cond = "s.album_key = ?"
-        cond_params = [key]
-    elif entity_type == "genre":
-        cond = "(am.primary_broad_genre = ? OR am.broad_genres_json LIKE ? OR am.raw_genres_json LIKE ?)"
-        cond_params = [key, f'%"{key}"%', f'%"{key.lower()}"%']
-    else:
-        entity_type = "track"
-        cond = "s.track_key = ?"
-        cond_params = [key]
+    entity_type, cond, cond_params = _entity_sql_condition(entity_type, key)
 
     with db_session() as conn:
         summary = conn.execute(
@@ -1072,16 +1226,21 @@ def get_entity_detail(f: FilterParams, entity_type: str, key: str) -> Dict[str, 
             skip_params + cond_params,
         ).fetchone()
 
-        timeline = conn.execute(
-            f"""
-            SELECT s.year_month, COUNT(*) AS plays, SUM(s.ms_played) / 3600000.0 AS hours
-            FROM streams s {join_sql}
-            WHERE {where_sql} AND {cond}
-            GROUP BY s.year_month
-            ORDER BY s.year_month
-            """,
-            params + cond_params,
-        ).fetchall()
+        first_d = _parse_iso_date(summary["first_played"])
+        last_d = _parse_iso_date(summary["last_played"])
+        filter_start_d = _parse_iso_date(f.start_date)
+        filter_end_d = _parse_iso_date(f.end_date)
+        timeline_granularity, timeline = _build_linear_entity_timeline(
+            conn,
+            where_sql=where_sql,
+            join_sql=join_sql,
+            cond=cond,
+            params=params + cond_params,
+            span_start=first_d,
+            span_end=last_d,
+            clip_start=filter_start_d,
+            clip_end=filter_end_d,
+        )
 
         if entity_type == "genre":
             top_children = conn.execute(
@@ -1170,6 +1329,8 @@ def get_entity_detail(f: FilterParams, entity_type: str, key: str) -> Dict[str, 
         subtitle = "Genre"
 
     peak = max(timeline, key=lambda r: r["plays"]) if timeline else None
+    if peak and peak["plays"] == 0:
+        peak = None
     attempts = skip_row["attempts"] or 0
 
     return {
@@ -1187,20 +1348,180 @@ def get_entity_detail(f: FilterParams, entity_type: str, key: str) -> Dict[str, 
         "hours": round(float(summary["hours"] or 0.0), 2),
         "first_played": summary["first_played"][:10] if summary["first_played"] else None,
         "last_played": summary["last_played"][:10] if summary["last_played"] else None,
-        "peak_month": peak["year_month"] if peak else None,
+        "peak_month": peak["bucket_key"] if peak else None,
+        "peak_label": peak["label"] if peak else None,
         "peak_month_plays": peak["plays"] if peak else 0,
         "skip_rate": round((skip_row["skips"] or 0) / attempts, 3) if attempts else 0.0,
         "shuffle_rate": round(float(summary["shuffle_rate"] or 0.0), 3),
-        "timeline": [
-            {"year_month": r["year_month"], "plays": r["plays"], "hours": round(r["hours"], 2)}
-            for r in timeline
-        ],
+        "timeline_granularity": timeline_granularity,
+        "timeline": timeline,
         "children_type": children_type,
         "top_children": [
             {"key": r["key"], "name": r["name"], "plays": r["plays"], "hours": round(r["hours"], 2)}
             for r in top_children
         ],
         "neighbors": neighbors,
+    }
+
+
+def get_entity_timeline_slice(
+    f: FilterParams,
+    entity_type: str,
+    key: str,
+    slice_start: str,
+    slice_end: str,
+    include_timeline: bool = True,
+) -> Dict[str, Any]:
+    """Compute KPIs, top children, and auto-refined linear timeline for a local Timeline Slice."""
+    entity_type, cond, cond_params = _entity_sql_condition(entity_type, key)
+    children_type = "artist" if entity_type == "genre" else "track"
+
+    s_start = _parse_iso_date(slice_start)
+    s_end = _parse_iso_date(slice_end)
+    if not s_start or not s_end:
+        return {
+            "entity_type": entity_type,
+            "key": key,
+            "slice_start": slice_start,
+            "slice_end": slice_end,
+            "granularity": "month",
+            "plays": 0,
+            "hours": 0.0,
+            "skip_rate": 0.0,
+            "shuffle_rate": 0.0,
+            "peak_key": None,
+            "peak_label": None,
+            "peak_plays": 0,
+            "children_type": children_type,
+            "top_children": [],
+            "timeline": [],
+        }
+
+    if s_start > s_end:
+        s_start, s_end = s_end, s_start
+
+    # Clip the local Timeline Slice to the active Global Filter bounds
+    f_start = _parse_iso_date(f.start_date)
+    f_end = _parse_iso_date(f.end_date)
+    eff_start = max(s_start, f_start) if f_start else s_start
+    eff_end = min(s_end, f_end) if f_end else s_end
+
+    if eff_start > eff_end:
+        return {
+            "entity_type": entity_type,
+            "key": key,
+            "slice_start": eff_start.isoformat(),
+            "slice_end": eff_end.isoformat(),
+            "granularity": "day",
+            "plays": 0,
+            "hours": 0.0,
+            "skip_rate": 0.0,
+            "shuffle_rate": 0.0,
+            "peak_key": None,
+            "peak_label": None,
+            "peak_plays": 0,
+            "children_type": children_type,
+            "top_children": [],
+            "timeline": [],
+        }
+
+    scoped_f = FilterParams(
+        dataset_id=f.dataset_id,
+        start_date=eff_start.isoformat(),
+        end_date=eff_end.isoformat(),
+        min_seconds=f.min_seconds,
+        include_skipped=f.include_skipped,
+        shuffle_mode=f.shuffle_mode,
+        media_types=list(f.media_types),
+        broad_genre=f.broad_genre,
+    )
+    where_sql, params, _ = build_where_clause(scoped_f, include_genre_filter=False)
+    skip_where, skip_params, _ = build_where_clause(
+        scoped_f, include_skip_filter=False, include_min_ms=False, include_genre_filter=False
+    )
+    join_sql = "LEFT JOIN artist_metadata am ON s.artist_key = am.artist_key"
+
+    with db_session() as conn:
+        summary = conn.execute(
+            f"""
+            SELECT
+                COUNT(*) AS plays,
+                COALESCE(SUM(s.ms_played), 0) / 3600000.0 AS hours,
+                AVG(s.shuffle) AS shuffle_rate
+            FROM streams s {join_sql}
+            WHERE {where_sql} AND {cond}
+            """,
+            params + cond_params,
+        ).fetchone()
+
+        skip_row = conn.execute(
+            f"""
+            SELECT COUNT(*) AS attempts, SUM(s.skipped) AS skips
+            FROM streams s {join_sql}
+            WHERE {skip_where} AND {cond}
+            """,
+            skip_params + cond_params,
+        ).fetchone()
+
+        granularity, timeline = _build_linear_entity_timeline(
+            conn,
+            where_sql=where_sql,
+            join_sql=join_sql,
+            cond=cond,
+            params=params + cond_params,
+            span_start=eff_start,
+            span_end=eff_end,
+            clip_start=eff_start,
+            clip_end=eff_end,
+        )
+
+        if entity_type == "genre":
+            top_children_rows = conn.execute(
+                f"""
+                SELECT s.artist_key AS key, MAX(s.artist_name) AS name, COUNT(*) AS plays, SUM(s.ms_played)/3600000.0 AS hours
+                FROM streams s {join_sql}
+                WHERE {where_sql} AND {cond} AND s.artist_key IS NOT NULL
+                GROUP BY s.artist_key ORDER BY plays DESC LIMIT 12
+                """,
+                params + cond_params,
+            ).fetchall()
+        elif entity_type in ("artist", "album"):
+            top_children_rows = conn.execute(
+                f"""
+                SELECT s.track_key AS key, MAX(s.track_name) AS name, COUNT(*) AS plays, SUM(s.ms_played)/3600000.0 AS hours
+                FROM streams s {join_sql}
+                WHERE {where_sql} AND {cond} AND s.track_key IS NOT NULL
+                GROUP BY s.track_key ORDER BY plays DESC LIMIT 12
+                """,
+                params + cond_params,
+            ).fetchall()
+        else:
+            top_children_rows = []
+
+    peak = max(timeline, key=lambda r: r["plays"]) if timeline else None
+    if peak and peak["plays"] == 0:
+        peak = None
+    attempts = skip_row["attempts"] or 0
+
+    return {
+        "entity_type": entity_type,
+        "key": key,
+        "slice_start": eff_start.isoformat(),
+        "slice_end": eff_end.isoformat(),
+        "granularity": granularity,
+        "plays": summary["plays"] or 0,
+        "hours": round(float(summary["hours"] or 0.0), 2),
+        "skip_rate": round((skip_row["skips"] or 0) / attempts, 3) if attempts else 0.0,
+        "shuffle_rate": round(float(summary["shuffle_rate"] or 0.0), 3),
+        "peak_key": peak["bucket_key"] if peak else None,
+        "peak_label": peak["label"] if peak else None,
+        "peak_plays": peak["plays"] if peak else 0,
+        "children_type": children_type,
+        "top_children": [
+            {"key": r["key"], "name": r["name"], "plays": r["plays"], "hours": round(r["hours"], 2)}
+            for r in top_children_rows
+        ],
+        "timeline": timeline if include_timeline else [],
     }
 
 

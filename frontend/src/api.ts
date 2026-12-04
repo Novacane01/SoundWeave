@@ -4,6 +4,7 @@ import type {
   EnrichmentStatus,
   EntityDetail,
   EntityExternalInfo,
+  EntityTimelineSlice,
   GenreTimelineResponse,
   GlobalFilters,
   GraphAudioPreview,
@@ -433,6 +434,28 @@ export const api = {
   ) =>
     cachedFetchJson<EntityDetail>(
       `/api/analytics/entity?${buildQuery(filters, { entity_type: entityType, key })}`,
+      bypassCache
+    ),
+
+  getEntityTimelineSlice: (
+    filters: GlobalFilters,
+    opts: {
+      entityType: "artist" | "track" | "album" | "genre";
+      key: string;
+      sliceStart: string;
+      sliceEnd: string;
+      includeTimeline?: boolean;
+    },
+    bypassCache = false
+  ) =>
+    cachedFetchJson<EntityTimelineSlice>(
+      `/api/analytics/entity/timeline-slice?${buildQuery(filters, {
+        entity_type: opts.entityType,
+        key: opts.key,
+        slice_start: opts.sliceStart,
+        slice_end: opts.sliceEnd,
+        include_timeline: opts.includeTimeline ?? true,
+      })}`,
       bypassCache
     ),
 
