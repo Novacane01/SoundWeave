@@ -1,21 +1,22 @@
-import React, { useEffect, useState } from "react";
-import { BookOpen, Calendar, Link2, Music2, TrendingUp, X } from "lucide-react";
-import {
-  Area,
-  AreaChart,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from "recharts";
+import React, { useEffect, useRef, useState } from "react";
+import { BookOpen, Calendar, Link2, Music2, RotateCcw, TrendingUp, X } from "lucide-react";
 import { api } from "../api";
 import { colorForGenre } from "../colors";
 import type { EntityDetail, GlobalFilters } from "../types";
 import { EntityInfoTab } from "./EntityInfoTab";
+import { InteractiveEntityTimeline, useEntityTimelineSlice } from "./InteractiveEntityTimeline";
+import {
+  EMPTY_TIMELINE_SLICE_STATE,
+  cloneSliceState,
+  createInheritedSliceState,
+  resetTimelineSlice,
+  type TimelineSliceState,
+} from "./timelineSliceState";
 
 export interface SelectedEntity {
   type: "artist" | "track" | "album" | "genre";
   key: string;
+  initialTimelineSlice?: TimelineSliceState;
 }
 
 interface EntityDrawerProps {
@@ -36,6 +37,27 @@ export const EntityDrawer: React.FC<EntityDrawerProps> = ({
   const [detail, setDetail] = useState<EntityDetail | null>(null);
   const [loading, setLoading] = useState(false);
   const [activeTab, setActiveTab] = useState<"timeline" | "info">("timeline");
+  const [sliceState, setSliceState] = useState<TimelineSliceState>(EMPTY_TIMELINE_SLICE_STATE);
+  const prevFiltersRef = useRef<GlobalFilters>(filters);
+
+  useEffect(() => {
+    if (!entity) {
+      setSliceState(resetTimelineSlice());
+      return;
+    }
+    setSliceState(
+      entity.initialTimelineSlice
+        ? cloneSliceState(entity.initialTimelineSlice)
+        : resetTimelineSlice()
+    );
+  }, [entity]);
+
+  useEffect(() => {
+    if (prevFiltersRef.current !== filters) {
+      prevFiltersRef.current = filters;
+      setSliceState(resetTimelineSlice());
+    }
+  }, [filters]);
 
   useEffect(() => {
     if (!entity) return;
@@ -53,6 +75,21 @@ export const EntityDrawer: React.FC<EntityDrawerProps> = ({
       active = false;
     };
   }, [entity, filters, cacheEpoch]);
+
+  const {
+    buckets,
+    granularity,
+    activeFilter,
+    isSliceLoading,
+    metrics,
+  } = useEntityTimelineSlice({
+    entityType: entity?.type ?? null,
+    entityKey: entity?.key ?? null,
+    filters,
+    detail,
+    sliceState,
+    cacheEpoch,
+  });
 
   if (!entity) return null;
 
@@ -112,7 +149,7 @@ export const EntityDrawer: React.FC<EntityDrawerProps> = ({
           </button>
         </div>
 
-        {loading || !detail ? (
+        {loading || !detail || !metrics ? (
           <div className="loading-state">Loading entity telemetry...</div>
         ) : activeTab === "info" ? (
           <EntityInfoTab
@@ -131,33 +168,43 @@ export const EntityDrawer: React.FC<EntityDrawerProps> = ({
           />
         ) : (
           <>
-            <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 8 }}>
+            <div
+              style={{
+                display: "grid",
+                gridTemplateColumns: "repeat(3, 1fr)",
+                gap: 8,
+                opacity: isSliceLoading ? 0.65 : 1,
+                transition: "opacity 140ms ease",
+              }}
+            >
               <div className="kpi-card" style={{ padding: 11 }}>
                 <div className="kpi-label">Plays</div>
-                <div className="kpi-value" style={{ fontSize: 19 }}>{detail.plays.toLocaleString()}</div>
+                <div className="kpi-value" style={{ fontSize: 19 }}>{metrics.plays.toLocaleString()}</div>
               </div>
               <div className="kpi-card" style={{ padding: 11 }}>
                 <div className="kpi-label">Hours</div>
-                <div className="kpi-value" style={{ fontSize: 19 }}>{detail.hours}h</div>
+                <div className="kpi-value" style={{ fontSize: 19 }}>{metrics.hours}h</div>
               </div>
               <div className="kpi-card" style={{ padding: 11 }}>
                 <div className="kpi-label">Skip Rate</div>
-                <div className="kpi-value" style={{ fontSize: 19 }}>{Math.round(detail.skip_rate * 100)}%</div>
+                <div className="kpi-value" style={{ fontSize: 19 }}>{Math.round(metrics.skip_rate * 100)}%</div>
               </div>
             </div>
 
             <div style={{ display: "flex", flexWrap: "wrap", gap: 6, fontSize: 11.5, color: "var(--text-secondary)" }}>
-              <span className="pill">
-                <Calendar size={11} />
-                {detail.first_played} → {detail.last_played}
-              </span>
-              {detail.peak_month && (
+              {detail.first_played && detail.last_played && (
+                <span className="pill" title="All-time listening span within current global filter">
+                  <Calendar size={11} />
+                  {detail.first_played} → {detail.last_played}
+                </span>
+              )}
+              {metrics.peak_label && metrics.peak_plays > 0 && (
                 <span className="pill pill-emerald">
-                  Peak: {detail.peak_month} ({detail.peak_month_plays} plays)
+                  Peak: {metrics.peak_label} ({metrics.peak_plays} {metrics.peak_plays === 1 ? "play" : "plays"})
                 </span>
               )}
               {detail.release_year && <span className="pill">Released {detail.release_year}</span>}
-              <span className="pill">Shuffle {Math.round(detail.shuffle_rate * 100)}%</span>
+              <span className="pill">Shuffle {Math.round(metrics.shuffle_rate * 100)}%</span>
             </div>
 
             {(detail.broad_genres.length > 0 || detail.raw_genres.length > 0) && (
@@ -189,59 +236,80 @@ export const EntityDrawer: React.FC<EntityDrawerProps> = ({
             )}
 
             <div>
-              <div className="nav-section-label" style={{ padding: 0, marginBottom: 8 }}>Listening Timeline</div>
-              <div style={{ height: 150, width: "100%" }}>
-                <ResponsiveContainer>
-                  <AreaChart data={detail.timeline}>
-                    <defs>
-                      <linearGradient id="entityGrad" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="5%" stopColor={accent} stopOpacity={0.55} />
-                        <stop offset="95%" stopColor={accent} stopOpacity={0.02} />
-                      </linearGradient>
-                    </defs>
-                    <XAxis dataKey="year_month" tick={{ fill: "#64748b", fontSize: 10 }} minTickGap={24} />
-                    <YAxis tick={{ fill: "#64748b", fontSize: 10 }} width={30} />
-                    <Tooltip
-                      contentStyle={{
-                        background: "#0f1520",
-                        border: "1px solid rgba(255,255,255,0.12)",
-                        borderRadius: 8,
-                        fontSize: 12,
-                      }}
-                    />
-                    <Area type="monotone" dataKey="plays" stroke={accent} fill="url(#entityGrad)" strokeWidth={2} />
-                  </AreaChart>
-                </ResponsiveContainer>
-              </div>
+              <div className="nav-section-label" style={{ padding: 0, marginBottom: 6 }}>Listening Timeline</div>
+              {buckets.length > 0 ? (
+                <InteractiveEntityTimeline
+                  buckets={buckets}
+                  granularity={granularity}
+                  accent={accent}
+                  gradientId="entityDrawerTimelineGrad"
+                  sliceState={sliceState}
+                  onChangeSliceState={setSliceState}
+                  loading={isSliceLoading}
+                  height={156}
+                />
+              ) : (
+                <div style={{ fontSize: 12, color: "var(--text-muted)", padding: "8px 0" }}>
+                  No timeline data in the active global filter.
+                </div>
+              )}
             </div>
 
-            {detail.top_children.length > 0 && (
-              <div>
-                <div className="nav-section-label" style={{ padding: 0, marginBottom: 8 }}>
-                  Top {detail.children_type === "artist" ? "Artists" : "Tracks"}
+            {entity.type === "track" && activeFilter && metrics.plays === 0 && (
+              <ZeroPlaySliceBanner
+                label={activeFilter.label}
+                onReset={() => setSliceState(resetTimelineSlice())}
+              />
+            )}
+
+            {entity.type !== "track" && (metrics.top_children.length > 0 || activeFilter !== null) && (
+              <div style={{ opacity: isSliceLoading ? 0.65 : 1, transition: "opacity 140ms ease" }}>
+                <div
+                  className="nav-section-label"
+                  style={{ padding: 0, marginBottom: 8, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6 }}
+                >
+                  <span>Top {metrics.children_type === "artist" ? "Artists" : "Tracks"}</span>
+                  {activeFilter && (
+                    <span style={{ fontSize: 10.5, color: "#1ed760", fontWeight: 600, textTransform: "none", letterSpacing: 0 }}>
+                      {activeFilter.label}
+                    </span>
+                  )}
                 </div>
-                <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-                  {detail.top_children.slice(0, 8).map((c) => (
-                    <div
-                      key={c.key}
-                      onClick={() => onInspect({ type: detail.children_type, key: c.key })}
-                      style={{
-                        display: "flex",
-                        justifyContent: "space-between",
-                        padding: "7px 10px",
-                        borderRadius: 8,
-                        background: "rgba(255,255,255,0.03)",
-                        cursor: "pointer",
-                        fontSize: 12.5,
-                      }}
-                    >
-                      <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{c.name}</span>
-                      <span className="mono" style={{ color: "var(--text-secondary)", marginLeft: 10 }}>
-                        {c.plays} · {c.hours}h
-                      </span>
-                    </div>
-                  ))}
-                </div>
+                {metrics.top_children.length > 0 ? (
+                  <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                    {metrics.top_children.slice(0, 8).map((c) => (
+                      <div
+                        key={c.key}
+                        onClick={() =>
+                          onInspect({
+                            type: metrics.children_type,
+                            key: c.key,
+                            initialTimelineSlice: createInheritedSliceState(sliceState),
+                          })
+                        }
+                        style={{
+                          display: "flex",
+                          justifyContent: "space-between",
+                          padding: "7px 10px",
+                          borderRadius: 8,
+                          background: "rgba(255,255,255,0.03)",
+                          cursor: "pointer",
+                          fontSize: 12.5,
+                        }}
+                      >
+                        <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{c.name}</span>
+                        <span className="mono" style={{ color: "var(--text-secondary)", marginLeft: 10 }}>
+                          {c.plays} · {c.hours}h
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <ZeroPlaySliceBanner
+                    label={activeFilter?.label ?? ""}
+                    onReset={() => setSliceState(resetTimelineSlice())}
+                  />
+                )}
               </div>
             )}
 
@@ -285,3 +353,30 @@ export const EntityDrawer: React.FC<EntityDrawerProps> = ({
     </div>
   );
 };
+
+const ZeroPlaySliceBanner: React.FC<{ label: string; onReset: () => void }> = ({ label, onReset }) => (
+  <div
+    style={{
+      display: "flex",
+      alignItems: "center",
+      justifyContent: "space-between",
+      gap: 8,
+      padding: "8px 10px",
+      borderRadius: 8,
+      background: "rgba(255,255,255,0.03)",
+      border: "1px solid var(--border-subtle)",
+      fontSize: 12,
+      color: "var(--text-secondary)",
+    }}
+  >
+    <span>No plays during {label}.</span>
+    <button
+      type="button"
+      className="btn"
+      style={{ padding: "3px 8px", fontSize: 11, display: "inline-flex", alignItems: "center", gap: 4 }}
+      onClick={onReset}
+    >
+      <RotateCcw size={11} /> Reset
+    </button>
+  </div>
+);

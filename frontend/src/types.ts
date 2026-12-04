@@ -245,6 +245,39 @@ export interface HabitsResponse {
   }[];
 }
 
+import type { TimelineGranularity } from "./components/timelineSliceState";
+
+export type EntityTimelineGranularity = TimelineGranularity;
+
+export interface EntityTimelineBucket {
+  bucket_key: string;
+  year_month: string;
+  label: string;
+  short_label: string;
+  start_date: string;
+  end_date: string;
+  plays: number;
+  hours: number;
+}
+
+export interface EntityTimelineSlice {
+  entity_type: "artist" | "track" | "album" | "genre";
+  key: string;
+  slice_start: string;
+  slice_end: string;
+  granularity: EntityTimelineGranularity;
+  plays: number;
+  hours: number;
+  skip_rate: number;
+  shuffle_rate: number;
+  peak_key: string | null;
+  peak_label: string | null;
+  peak_plays: number;
+  children_type: "artist" | "track";
+  top_children: { key: string; name: string; plays: number; hours: number }[];
+  timeline: EntityTimelineBucket[];
+}
+
 export interface EntityDetail {
   entity_type: "artist" | "track" | "album" | "genre";
   key: string;
@@ -261,10 +294,12 @@ export interface EntityDetail {
   first_played: string | null;
   last_played: string | null;
   peak_month: string | null;
+  peak_label?: string | null;
   peak_month_plays: number;
   skip_rate: number;
   shuffle_rate: number;
-  timeline: { year_month: string; plays: number; hours: number }[];
+  timeline_granularity: EntityTimelineGranularity;
+  timeline: EntityTimelineBucket[];
   children_type: "artist" | "track";
   top_children: { key: string; name: string; plays: number; hours: number }[];
   neighbors: { key: string; name: string; subtitle: string; weight: number }[];
