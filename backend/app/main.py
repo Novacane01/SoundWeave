@@ -16,9 +16,11 @@ from .analytics import (
     get_overview,
     get_rankings,
 )
+from .audio_preview import get_graph_audio_preview
 from .cache import analytics_cache
 from .db import db_session, init_db
 from .enrichment import enrichment_manager, get_public_settings, save_settings
+from .entity_info import get_entity_external_info
 from .graph import build_relationship_graph
 from .home import get_home_recent
 from .ingest import ensure_default_dataset, ingest_from_uploads
@@ -397,6 +399,42 @@ def api_entity_detail(
         dataset_id=dataset_id,
         params=params,
         compute_fn=lambda: get_entity_detail(f, entity_type=entity_type, key=key),
+        refresh=refresh,
+    )
+
+
+@app.get("/api/entity/info")
+def api_entity_external_info(
+    entity_type: str = Query("artist"),
+    key: str = Query(...),
+    title: str = Query(...),
+    subtitle: str = Query(""),
+    refresh: bool = False,
+) -> Dict[str, Any]:
+    return get_entity_external_info(
+        entity_type=entity_type,
+        entity_key=key,
+        title=title,
+        subtitle=subtitle,
+        refresh=refresh,
+    )
+
+
+@app.get("/api/graph/preview")
+def api_graph_audio_preview(
+    entity_type: str = Query("artist"),
+    key: str = Query(...),
+    title: str = Query(...),
+    subtitle: str = Query(""),
+    dataset_id: Optional[int] = None,
+    refresh: bool = False,
+) -> Dict[str, Any]:
+    return get_graph_audio_preview(
+        entity_type=entity_type,
+        entity_key=key,
+        title=title,
+        subtitle=subtitle,
+        dataset_id=dataset_id,
         refresh=refresh,
     )
 

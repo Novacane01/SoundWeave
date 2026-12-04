@@ -158,6 +158,7 @@ export interface GraphNode {
   last_year: number;
   peak_month: string | null;
   image_url: string | null;
+  image_urls?: string[];
 }
 
 export interface GraphEdge {
@@ -251,6 +252,7 @@ export interface EntityDetail {
   subtitle: string;
   image_url: string | null;
   release_year: number | null;
+  popularity?: number | null;
   primary_genre: string;
   broad_genres: string[];
   raw_genres: string[];
@@ -266,6 +268,45 @@ export interface EntityDetail {
   children_type: "artist" | "track";
   top_children: { key: string; name: string; plays: number; hours: number }[];
   neighbors: { key: string; name: string; subtitle: string; weight: number }[];
+}
+
+export interface EntityExternalInfo {
+  entity_type: "artist" | "track" | "album" | "genre";
+  entity_key: string;
+  title: string;
+  summary: string | null;
+  short_description: string | null;
+  origin: string | null;
+  active_years: string | null;
+  artist_type: string | null;
+  similar_artists: string[];
+  listeners: number | null;
+  sources: string[];
+  links: {
+    wikipedia: string | null;
+    spotify: string | null;
+    musicbrainz: string | null;
+    lastfm: string | null;
+  };
+  cached: boolean;
+  offline_fallback: boolean;
+  fetched_at: string;
+}
+
+export interface GraphAudioPreview {
+  entity_type: "artist" | "track" | "genre";
+  entity_key: string;
+  preview_url: string | null;
+  track_title: string | null;
+  artist_name: string | null;
+  album_name?: string | null;
+  album_image_url: string | null;
+  duration_sec?: number | null;
+  explicit?: boolean;
+  spotify_url?: string | null;
+  deezer_url?: string | null;
+  source: string | null;
+  cached: boolean;
 }
 
 export interface CacheStatus {

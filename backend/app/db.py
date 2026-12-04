@@ -208,6 +208,19 @@ CREATE TABLE IF NOT EXISTS recommendation_cache (
     payload_json TEXT NOT NULL,
     fetched_at INTEGER NOT NULL
 );
+
+-- Cached external encyclopedic info for artists, tracks, albums & genres (30-day TTL)
+CREATE TABLE IF NOT EXISTS entity_external_info (
+    cache_key TEXT PRIMARY KEY,
+    entity_type TEXT NOT NULL,
+    entity_key TEXT NOT NULL,
+    title TEXT NOT NULL,
+    payload_json TEXT NOT NULL,
+    fetched_at INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_entity_ext_info_type_key
+    ON entity_external_info(entity_type, entity_key);
 """
 
 

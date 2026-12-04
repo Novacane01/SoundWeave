@@ -81,10 +81,10 @@ def build_relationship_graph(
 
         if node_type == "genre":
             # Pre-parse artist_metadata ONCE per artist instead of once per stream row
-            artist_genres: Dict[str, Tuple[Optional[str], List[str], List[str]]] = {}
-            for ak, primary, broads_j, raws_j in cur.execute(
+            artist_genres: Dict[str, Tuple[Optional[str], List[str], List[str], Optional[str]]] = {}
+            for ak, primary, broads_j, raws_j, img_url in cur.execute(
                 """
-                SELECT artist_key, primary_broad_genre, broad_genres_json, raw_genres_json
+                SELECT artist_key, primary_broad_genre, broad_genres_json, raw_genres_json, image_url
                 FROM artist_metadata
                 WHERE (primary_broad_genre IS NOT NULL AND primary_broad_genre != '')
                    OR (raw_genres_json IS NOT NULL AND raw_genres_json != '[]')
@@ -94,7 +94,9 @@ def build_relationship_graph(
                 broads = json.loads(broads_j) if broads_j else []
                 g_list = raws[:2] if len(raws) >= 1 else ([primary] if primary else [])
                 if g_list:
-                    artist_genres[ak] = (primary, broads, g_list)
+                    artist_genres[ak] = (primary, broads, g_list, img_url)
+
+            genre_artist_plays: Dict[str, Counter] = defaultdict(Counter)
 
             rows = cur.execute(
                 f"""
@@ -111,12 +113,13 @@ def build_relationship_graph(
                 info = artist_genres.get(artist_key)
                 if info is None:
                     continue
-                primary, broads, g_list = info
+                primary, broads, g_list, _img_url = info
                 for g in g_list:
                     node_plays[g] += 1
                     node_ms[g] += ms_played
                     node_months[g][ym] += 1
                     node_artists_set[g].add(artist_key)
+                    genre_artist_plays[g][artist_key] += 1
                     if g not in node_meta:
                         node_meta[g] = {
                             "label": g,
@@ -124,6 +127,7 @@ def build_relationship_graph(
                             "primary_genre": primary or g,
                             "genres": broads[:3],
                             "image_url": None,
+                            "image_urls": [],
                             "min_year": yr,
                             "max_year": yr,
                         }
@@ -136,6 +140,20 @@ def build_relationship_graph(
 
             eligible = [nid for nid, c in node_plays.most_common() if c >= min_plays][:top_n]
             eligible_set = set(eligible)
+
+            # Populate up to 4 locally cached top-artist portraits per eligible genre for 2x2 mosaic rendering
+            for g in eligible:
+                imgs: List[str] = []
+                for ak, _cnt in genre_artist_plays[g].most_common(12):
+                    info = artist_genres.get(ak)
+                    url = info[3] if info else None
+                    if url and url not in imgs:
+                        imgs.append(url)
+                        if len(imgs) >= 4:
+                            break
+                if g in node_meta:
+                    node_meta[g]["image_urls"] = imgs
+                    node_meta[g]["image_url"] = imgs[0] if imgs else None
 
         else:
             key_col = "track_key" if node_type == "track" else "artist_key"
@@ -461,6 +479,7 @@ def build_relationship_graph(
             "last_year": meta["max_year"],
             "peak_month": peak_m,
             "image_url": meta["image_url"],
+            "image_urls": meta.get("image_urls") or ([meta["image_url"]] if meta.get("image_url") else []),
         })
 
     return {

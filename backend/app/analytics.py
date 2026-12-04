@@ -1050,13 +1050,17 @@ def get_entity_detail(f: FilterParams, entity_type: str, key: str) -> Dict[str, 
                 MAX(am.broad_genres_json) AS broad_genres_json,
                 MAX(am.raw_genres_json) AS raw_genres_json,
                 COALESCE(MAX(tm.album_image_url), MAX(am.image_url)) AS image_url,
-                MAX(tm.release_year) AS release_year
+                MAX(tm.release_year) AS release_year,
+                CASE
+                    WHEN ? = 'track' THEN COALESCE(MAX(tm.popularity), MAX(am.popularity))
+                    ELSE MAX(am.popularity)
+                END AS popularity
             FROM streams s
             {join_sql}
             LEFT JOIN track_metadata tm ON s.track_id = tm.track_id
             WHERE {where_sql} AND {cond}
             """,
-            params + cond_params,
+            [entity_type] + params + cond_params,
         ).fetchone()
 
         skip_row = conn.execute(
@@ -1175,6 +1179,7 @@ def get_entity_detail(f: FilterParams, entity_type: str, key: str) -> Dict[str, 
         "subtitle": subtitle,
         "image_url": summary["image_url"] if entity_type != "genre" else None,
         "release_year": summary["release_year"] if entity_type == "track" else None,
+        "popularity": int(summary["popularity"]) if summary["popularity"] is not None and entity_type != "genre" else None,
         "primary_genre": summary["primary_genre"] or "Unclassified" if entity_type != "genre" else key,
         "broad_genres": json.loads(summary["broad_genres_json"] or "[]") if summary["broad_genres_json"] and entity_type != "genre" else [],
         "raw_genres": json.loads(summary["raw_genres_json"] or "[]") if summary["raw_genres_json"] and entity_type != "genre" else [],
