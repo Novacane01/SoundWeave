@@ -24,6 +24,9 @@ import type {
   SpotifyLiveOverview,
   SpotifyTimeRange,
   TaxonomyResponse,
+  TimeMachineGranularity,
+  TimeMachineMetric,
+  TimeMachineResponse,
 } from "./types";
 
 const MAX_CLIENT_CACHE_ENTRIES = 100;
@@ -366,6 +369,24 @@ export const api = {
 
   getHabits: (filters: GlobalFilters, bypassCache = false) =>
     cachedFetchJson<HabitsResponse>(`/api/analytics/habits?${buildQuery(filters)}`, bypassCache),
+
+  getTimeMachine: (
+    datasetId: number,
+    opts: {
+      granularity: TimeMachineGranularity;
+      metric: TimeMachineMetric;
+    },
+    bypassCache = false
+  ) => {
+    const params = new URLSearchParams();
+    params.set("dataset_id", String(datasetId));
+    params.set("granularity", opts.granularity);
+    params.set("metric", opts.metric);
+    return cachedFetchJson<TimeMachineResponse>(
+      `/api/analytics/time-machine?${params.toString()}`,
+      bypassCache
+    );
+  },
 
   getGraph: (
     filters: GlobalFilters,

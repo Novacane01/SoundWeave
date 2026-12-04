@@ -1,6 +1,6 @@
 import json
 from contextlib import asynccontextmanager
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Literal, Optional
 from urllib.parse import urlencode
 
 from fastapi import FastAPI, File, Form, HTTPException, Query, Response, UploadFile
@@ -15,6 +15,7 @@ from .analytics import (
     get_habits,
     get_overview,
     get_rankings,
+    get_time_machine,
 )
 from .audio_preview import get_graph_audio_preview
 from .cache import analytics_cache
@@ -295,6 +296,38 @@ def api_genre_timeline(
             value_mode=value_mode,
             include_unclassified=include_unclassified,
         ),
+        refresh=refresh,
+    )
+
+
+@app.get("/api/analytics/time-machine")
+def api_time_machine(
+    response: Response,
+    dataset_id: int = Query(...),
+    granularity: Literal["month", "quarter", "year"] = Query("month"),
+    metric: Literal["hours", "plays"] = Query("hours"),
+    min_seconds: int = 30,
+    include_skipped: bool = False,
+    media_types: str = "music",
+    refresh: bool = False,
+) -> Dict[str, Any]:
+    f = _parse_filters(
+        dataset_id=dataset_id,
+        min_seconds=min_seconds,
+        include_skipped=include_skipped,
+        media_types=media_types,
+    )
+    params = {
+        **_filter_cache_dict(f),
+        "granularity": granularity,
+        "metric": metric,
+    }
+    return _serve_cached(
+        response,
+        endpoint="time-machine",
+        dataset_id=dataset_id,
+        params=params,
+        compute_fn=lambda: get_time_machine(f, granularity=granularity, metric=metric),
         refresh=refresh,
     )
 

@@ -1,0 +1,1191 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  Database,
+  ExternalLink,
+  Flame,
+  Pause,
+  Play,
+  Volume2,
+  VolumeX,
+} from "lucide-react";
+import { api } from "../api";
+import { colorForGenre } from "../colors";
+import type { SelectedEntity } from "./EntityDrawer";
+import { useTimeMachineAudio } from "./useTimeMachineAudio";
+import type {
+  Dataset,
+  TimeMachineGranularity,
+  TimeMachineMetric,
+  TimeMachinePeriod,
+  TimeMachineResponse,
+} from "../types";
+
+interface TimeMachineViewProps {
+  activeDataset: Dataset | undefined;
+  isActive: boolean;
+  cacheEpoch: number;
+  onInspect: (entity: SelectedEntity) => void;
+  onGoToDatasets: () => void;
+}
+
+type JourneySpeedSec = 8 | 10 | 15 | 30;
+const JOURNEY_SPEEDS: JourneySpeedSec[] = [8, 10, 15, 30];
+const UNAVAILABLE_LINGER_MS = 4000;
+
+/** Extract a vibrant dominant hex color from a cover URL (falls back to null on CORS/error). */
+const extractedColorCache = new Map<string, string | null>();
+
+function extractAccentFromImage(url: string): Promise<string | null> {
+  if (extractedColorCache.has(url)) {
+    return Promise.resolve(extractedColorCache.get(url) ?? null);
+  }
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.crossOrigin = "anonymous";
+    img.onload = () => {
+      try {
+        const canvas = document.createElement("canvas");
+        const size = 16;
+        canvas.width = size;
+        canvas.height = size;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) {
+          extractedColorCache.set(url, null);
+          resolve(null);
+          return;
+        }
+        ctx.drawImage(img, 0, 0, size, size);
+        const pixels = ctx.getImageData(0, 0, size, size).data;
+
+        let rSum = 0;
+        let gSum = 0;
+        let bSum = 0;
+        let weightSum = 0;
+
+        for (let i = 0; i < pixels.length; i += 4) {
+          const r = pixels[i];
+          const g = pixels[i + 1];
+          const b = pixels[i + 2];
+          const max = Math.max(r, g, b);
+          const min = Math.min(r, g, b);
+          const lum = (max + min) / 2;
+          // Skip near-black and near-white pixels
+          if (lum < 32 || lum > 225) continue;
+          const sat = max === 0 ? 0 : (max - min) / max;
+          const weight = 0.25 + sat * sat * 2.5;
+          rSum += r * weight;
+          gSum += g * weight;
+          bSum += b * weight;
+          weightSum += weight;
+        }
+
+        if (weightSum <= 0) {
+          extractedColorCache.set(url, null);
+          resolve(null);
+          return;
+        }
+
+        const r = Math.min(255, Math.round(rSum / weightSum));
+        const g = Math.min(255, Math.round(gSum / weightSum));
+        const b = Math.min(255, Math.round(bSum / weightSum));
+        const hex = `#${[r, g, b].map((c) => c.toString(16).padStart(2, "0")).join("")}`;
+        extractedColorCache.set(url, hex);
+        resolve(hex);
+      } catch {
+        extractedColorCache.set(url, null);
+        resolve(null);
+      }
+    };
+    img.onerror = () => {
+      extractedColorCache.set(url, null);
+      resolve(null);
+    };
+    img.src = url;
+  });
+}
+
+/** Select up to ~11 well-spaced legend indices, prioritizing first, last, and year boundaries. */
+function pickLegendIndices(periods: TimeMachinePeriod[], maxTicks = 11): number[] {
+  const n = periods.length;
+  if (n <= maxTicks) {
+    return periods.map((_, i) => i);
+  }
+  const chosen = new Set<number>([0, n - 1]);
+  const yearStarts: number[] = [];
+  for (let i = 1; i < n - 1; i++) {
+    if (periods[i].year !== periods[i - 1].year) {
+      yearStarts.push(i);
+    }
+  }
+  const minGap = Math.max(1, Math.floor(n / maxTicks));
+  let lastPicked = 0;
+  for (const idx of yearStarts) {
+    if (idx - lastPicked >= minGap && n - 1 - idx >= Math.floor(minGap * 0.6)) {
+      chosen.add(idx);
+      lastPicked = idx;
+    }
+  }
+  // If still sparse (e.g., 1-2 years of months), fill evenly
+  if (chosen.size < Math.min(6, maxTicks)) {
+    const step = (n - 1) / (maxTicks - 1);
+    for (let k = 1; k < maxTicks - 1; k++) {
+      chosen.add(Math.round(k * step));
+    }
+  }
+  return Array.from(chosen).sort((a, b) => a - b);
+}
+
+function formatStreakLabel(streak: number, granularity: TimeMachineGranularity): string {
+  const unit = granularity === "month" ? "Month" : granularity === "quarter" ? "Quarter" : "Year";
+  return `${unit} ${streak} at #1`;
+}
+
+const SleeveCover: React.FC<{
+  imageUrl: string | null;
+  trackName: string;
+  artistName: string;
+  albumName: string;
+  accent: string;
+  size: number;
+}> = ({ imageUrl, trackName, artistName, albumName, accent, size }) => {
+  const [imgFailed, setImgFailed] = useState(false);
+
+  useEffect(() => {
+    setImgFailed(false);
+  }, [imageUrl]);
+
+  const showImage = Boolean(imageUrl && !imgFailed);
+  const initial = (trackName || artistName || "?").slice(0, 1).toUpperCase();
+
+  return (
+    <div
+      style={{
+        width: size,
+        height: size,
+        borderRadius: 10,
+        position: "relative",
+        overflow: "hidden",
+        background: `linear-gradient(135deg, ${accent} 0%, #1c1917 75%, #0c0a09 100%)`,
+        boxShadow: `0 22px 50px rgba(0,0,0,0.65), 0 0 38px ${accent}2e`,
+        flexShrink: 0,
+        userSelect: "none",
+      }}
+    >
+      {showImage ? (
+        <img
+          src={imageUrl!}
+          alt={`${trackName} by ${artistName}`}
+          onError={() => setImgFailed(true)}
+          draggable={false}
+          style={{
+            width: "100%",
+            height: "100%",
+            objectFit: "cover",
+            display: "block",
+          }}
+        />
+      ) : (
+        <>
+          <div
+            style={{
+              position: "absolute",
+              inset: "18%",
+              borderRadius: "50%",
+              border: "2px solid rgba(255,255,255,0.22)",
+            }}
+          />
+          <div
+            style={{
+              position: "absolute",
+              inset: 0,
+              display: "grid",
+              placeItems: "center",
+              fontFamily: "Georgia, 'Times New Roman', serif",
+              fontSize: Math.round(size * 0.34),
+              fontWeight: 700,
+              color: "rgba(250, 246, 239, 0.85)",
+              textShadow: "0 4px 20px rgba(0,0,0,0.45)",
+            }}
+          >
+            {initial}
+          </div>
+          <div
+            style={{
+              position: "absolute",
+              left: 12,
+              right: 12,
+              bottom: 10,
+              display: "flex",
+              justifyContent: "space-between",
+              gap: 8,
+              color: "rgba(255,255,255,0.8)",
+              fontSize: 10.5,
+              fontWeight: 600,
+              textShadow: "0 2px 6px rgba(0,0,0,0.7)",
+            }}
+          >
+            <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+              {albumName || trackName}
+            </span>
+          </div>
+        </>
+      )}
+    </div>
+  );
+};
+
+export const TimeMachineView: React.FC<TimeMachineViewProps> = ({
+  activeDataset,
+  isActive,
+  cacheEpoch,
+  onInspect,
+  onGoToDatasets,
+}) => {
+  const [granularity, setGranularity] = useState<TimeMachineGranularity>("month");
+  const [metric, setMetric] = useState<TimeMachineMetric>("hours");
+  const [data, setData] = useState<TimeMachineResponse | null>(null);
+  const [loading, setLoading] = useState<boolean>(false);
+  const [error, setError] = useState<string | null>(null);
+
+  // Always ordered Oldest -> Newest, starting at index 0 (earliest period)
+  const [activeIdx, setActiveIdx] = useState<number>(0);
+  const [journeyPlaying, setJourneyPlaying] = useState<boolean>(false);
+  const [journeySpeedSec, setJourneySpeedSec] = useState<JourneySpeedSec>(10);
+  const [extractedAccent, setExtractedAccent] = useState<string | null>(null);
+
+  const lastWheelRef = useRef<number>(0);
+  const datasetId = activeDataset?.id;
+
+  // Fetch Time Machine periods from Static Export
+  useEffect(() => {
+    if (!datasetId) {
+      setData(null);
+      return;
+    }
+    let cancelled = false;
+    setLoading(true);
+    setError(null);
+    api
+      .getTimeMachine(datasetId, { granularity, metric })
+      .then((res) => {
+        if (cancelled) return;
+        setData(res);
+        setActiveIdx(0);
+        setJourneyPlaying(false);
+      })
+      .catch((err: unknown) => {
+        if (cancelled) return;
+        setError(err instanceof Error ? err.message : "Failed to load Time Machine.");
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [datasetId, granularity, metric, cacheEpoch]);
+
+  const periods = useMemo(() => data?.periods ?? [], [data]);
+  const clampedIdx = Math.min(activeIdx, Math.max(0, periods.length - 1));
+  const current = periods[clampedIdx] ?? null;
+
+  // Pause Journey Mode when leaving the tab
+  useEffect(() => {
+    if (!isActive) {
+      setJourneyPlaying(false);
+    }
+  }, [isActive]);
+
+  const {
+    muted,
+    audioState,
+    deezerCovers,
+    toggleMute,
+    togglePlayPause,
+    unlockAndPlay,
+    seekToFraction,
+  } = useTimeMachineAudio({
+    periods,
+    activeIdx: clampedIdx,
+    datasetId,
+    isActive,
+  });
+
+  const resolveCover = useCallback(
+    (period: TimeMachinePeriod): string | null => {
+      return period.top_track.image_url || deezerCovers[period.top_track.track_key] || null;
+    },
+    [deezerCovers]
+  );
+
+  const activeCoverUrl = current ? resolveCover(current) : null;
+  const fallbackGenreColor = current
+    ? colorForGenre(current.top_genre || current.top_track.primary_genre || "Unclassified")
+    : "#f59e0b";
+
+  // Extract dominant accent color client-side from the active album cover (fallback to genre color)
+  useEffect(() => {
+    if (!activeCoverUrl) {
+      setExtractedAccent(null);
+      return;
+    }
+    let cancelled = false;
+    extractAccentFromImage(activeCoverUrl).then((hex) => {
+      if (!cancelled) setExtractedAccent(hex);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeCoverUrl]);
+
+  const accent = extractedAccent || fallbackGenreColor;
+
+  // Journey Mode auto-advance timer
+  useEffect(() => {
+    if (!journeyPlaying || !isActive || periods.length <= 1) return;
+    const dwellMs =
+      audioState.status === "unavailable" ? UNAVAILABLE_LINGER_MS : journeySpeedSec * 1000;
+    const timer = window.setTimeout(() => {
+      setActiveIdx((prev) => {
+        if (prev >= periods.length - 1) {
+          setJourneyPlaying(false);
+          return prev;
+        }
+        return prev + 1;
+      });
+    }, dwellMs);
+    return () => window.clearTimeout(timer);
+  }, [journeyPlaying, isActive, periods.length, clampedIdx, journeySpeedSec, audioState.status]);
+
+  const handleToggleJourney = useCallback(() => {
+    setJourneyPlaying((prev) => {
+      const next = !prev;
+      if (next) {
+        // If already on the final period, wrap to the earliest period and cruise forward
+        if (clampedIdx >= periods.length - 1) {
+          setActiveIdx(0);
+        }
+        if (muted || audioState.status === "blocked") {
+          unlockAndPlay();
+        }
+      }
+      return next;
+    });
+  }, [clampedIdx, periods.length, muted, audioState.status, unlockAndPlay]);
+
+  // Keyboard navigation: Left/Right step cards, Space toggles Journey Mode
+  useEffect(() => {
+    if (!isActive || periods.length === 0) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (e.key === "ArrowLeft") {
+        e.preventDefault();
+        setJourneyPlaying(false);
+        setActiveIdx((i) => Math.max(0, i - 1));
+      } else if (e.key === "ArrowRight") {
+        e.preventDefault();
+        setJourneyPlaying(false);
+        setActiveIdx((i) => Math.min(periods.length - 1, i + 1));
+      } else if (e.key === " ") {
+        e.preventDefault();
+        handleToggleJourney();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [isActive, periods.length, handleToggleJourney]);
+
+  // Horizontal scroll (deltaX or Shift+wheel) over the horizontal sleeve carousel
+  const handleHorizontalWheel = (e: React.WheelEvent<HTMLDivElement>) => {
+    const horizontalDelta =
+      Math.abs(e.deltaX) >= Math.abs(e.deltaY) ? e.deltaX : e.shiftKey ? e.deltaY : 0;
+    if (Math.abs(horizontalDelta) < 6) return;
+    e.preventDefault();
+    const now = Date.now();
+    if (now - lastWheelRef.current < 150) return;
+    lastWheelRef.current = now;
+    setJourneyPlaying(false);
+    if (horizontalDelta > 0) {
+      setActiveIdx((i) => Math.min(periods.length - 1, i + 1));
+    } else {
+      setActiveIdx((i) => Math.max(0, i - 1));
+    }
+  };
+
+  const legendIndices = useMemo(() => pickLegendIndices(periods, 11), [periods]);
+
+  // Empty / Loading / Error States
+  if (!activeDataset || activeDataset.music_rows === 0) {
+    return (
+      <div style={{ padding: "24px 28px" }}>
+        <div
+          style={{
+            minHeight: "calc(100vh - 80px)",
+            borderRadius: 20,
+            background: "#100e0d",
+            border: "1px solid rgba(255,245,230,0.09)",
+            display: "flex",
+            flexDirection: "column",
+            alignItems: "center",
+            justifyContent: "center",
+            gap: 14,
+            padding: 36,
+            textAlign: "center",
+            color: "#faf6ef",
+          }}
+        >
+          <div style={{ fontFamily: "Georgia, serif", fontSize: 28, fontStyle: "italic" }}>
+            Time Machine
+          </div>
+          <p style={{ maxWidth: 440, color: "rgba(250,246,239,0.65)", margin: 0, lineHeight: 1.5 }}>
+            Time Machine travels through your timestamped Spotify Extended Streaming History export.
+            Import a Static Export dataset to explore your top tracks by month, quarter, or year.
+          </p>
+          <button
+            className="btn btn-primary"
+            onClick={onGoToDatasets}
+            style={{ display: "inline-flex", alignItems: "center", gap: 8, marginTop: 6 }}
+          >
+            <Database size={15} />
+            Import Static Export
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (loading && !data) {
+    return (
+      <div className="loading-state" style={{ height: "calc(100vh - 60px)" }}>
+        Loading your listening eras...
+      </div>
+    );
+  }
+
+  if (error) {
+    return (
+      <div className="loading-state" style={{ height: "calc(100vh - 60px)", flexDirection: "column", gap: 10 }}>
+        <div style={{ fontWeight: 600 }}>Could not load Time Machine</div>
+        <div style={{ color: "var(--text-muted)", fontSize: 13 }}>{error}</div>
+      </div>
+    );
+  }
+
+  if (!current) {
+    return (
+      <div style={{ padding: "24px 28px" }}>
+        <div
+          style={{
+            minHeight: "calc(100vh - 80px)",
+            borderRadius: 20,
+            background: "#100e0d",
+            border: "1px solid rgba(255,245,230,0.09)",
+            display: "flex",
+            flexDirection: "column",
+            alignItems: "center",
+            justifyContent: "center",
+            gap: 12,
+            color: "#faf6ef",
+          }}
+        >
+          <div style={{ fontFamily: "Georgia, serif", fontSize: 24, fontStyle: "italic" }}>
+            No qualifying music plays found
+          </div>
+          <div style={{ color: "rgba(250,246,239,0.6)", fontSize: 13.5 }}>
+            This dataset has no non-skipped music plays of at least 30 seconds.
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  const topTrack = current.top_track;
+
+  return (
+    <div style={{ padding: "12px 16px 20px" }}>
+      <div
+        style={{
+          position: "relative",
+          minHeight: "calc(100vh - 34px)",
+          borderRadius: 20,
+          overflow: "hidden",
+          background: "#100e0d",
+          border: "1px solid rgba(255,245,230,0.09)",
+          display: "flex",
+          flexDirection: "column",
+          justifyContent: "space-between",
+          padding: "22px 32px 22px",
+          color: "#faf6ef",
+        }}
+      >
+        {/* Dynamic album-art ambient glow */}
+        <div
+          style={{
+            position: "absolute",
+            inset: 0,
+            background: `radial-gradient(ellipse 68% 48% at 50% 34%, ${accent}34 0%, transparent 62%), linear-gradient(180deg, ${accent}12 0%, transparent 55%)`,
+            transition: "background 500ms ease",
+            pointerEvents: "none",
+          }}
+        />
+
+        {/* Oversized Editorial Watermark Year */}
+        <div
+          style={{
+            position: "absolute",
+            right: 26,
+            top: 52,
+            fontFamily: "Georgia, 'Times New Roman', serif",
+            fontSize: 150,
+            fontWeight: 700,
+            lineHeight: 0.85,
+            color: "rgba(250, 246, 239, 0.04)",
+            pointerEvents: "none",
+            userSelect: "none",
+          }}
+        >
+          {current.year}
+        </div>
+
+        {/* Header */}
+        <div
+          style={{
+            position: "relative",
+            zIndex: 2,
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+            borderBottom: "1px solid rgba(250,246,239,0.1)",
+            paddingBottom: 14,
+            flexWrap: "wrap",
+            gap: 12,
+          }}
+        >
+          <div style={{ display: "flex", alignItems: "baseline", gap: 12 }}>
+            <span style={{ fontFamily: "Georgia, serif", fontSize: 21, fontStyle: "italic", color: "#faf6ef" }}>
+              Time Machine
+            </span>
+            <span
+              className="mono"
+              style={{
+                fontSize: 11,
+                letterSpacing: "0.06em",
+                textTransform: "uppercase",
+                color: "rgba(250,246,239,0.48)",
+              }}
+            >
+              {activeDataset.name} · {periods[0]?.year}–{periods[periods.length - 1]?.year}
+            </span>
+          </div>
+
+          <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+            <div style={{ display: "flex", gap: 6 }}>
+              {(["month", "quarter", "year"] as TimeMachineGranularity[]).map((g) => (
+                <button
+                  key={g}
+                  type="button"
+                  onClick={() => setGranularity(g)}
+                  style={{
+                    background: "transparent",
+                    border: "none",
+                    borderBottom: granularity === g ? `2px solid ${accent}` : "2px solid transparent",
+                    color: granularity === g ? "#faf6ef" : "rgba(250,246,239,0.48)",
+                    padding: "4px 6px",
+                    fontSize: 12,
+                    fontWeight: 600,
+                    textTransform: "uppercase",
+                    letterSpacing: "0.08em",
+                    cursor: "pointer",
+                  }}
+                >
+                  {g}
+                </button>
+              ))}
+            </div>
+
+            <span style={{ color: "rgba(250,246,239,0.2)" }}>|</span>
+
+            <button
+              type="button"
+              onClick={() => setMetric(metric === "hours" ? "plays" : "hours")}
+              style={{
+                background: "rgba(250,246,239,0.06)",
+                border: "1px solid rgba(250,246,239,0.14)",
+                color: "#faf6ef",
+                borderRadius: 6,
+                padding: "5px 10px",
+                fontSize: 11.5,
+                cursor: "pointer",
+              }}
+            >
+              Ranked by: <strong>{metric === "hours" ? "Listening Time" : "Play Count"}</strong>
+            </button>
+          </div>
+        </div>
+
+        {/* Top Stage: Horizontal Perspective Sleeve Carousel (Oldest -> Newest) */}
+        <div
+          onWheel={handleHorizontalWheel}
+          title="Scroll horizontally (or Shift+wheel) over sleeves to browse periods"
+          style={{
+            position: "relative",
+            zIndex: 2,
+            height: 274,
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            perspective: 1100,
+            margin: "12px 0 6px",
+            cursor: "ew-resize",
+          }}
+        >
+          {periods.map((p, idx) => {
+            const offset = idx - clampedIdx;
+            if (Math.abs(offset) > 3) return null;
+            const isCenter = offset === 0;
+            const translateX = offset * 170 + (offset > 0 ? 40 : offset < 0 ? -40 : 0);
+            const rotateY = offset === 0 ? 0 : offset < 0 ? 30 : -30;
+            const scale = isCenter ? 1 : Math.max(0.62, 0.82 - Math.abs(offset) * 0.08);
+            const opacity = isCenter ? 1 : Math.max(0.22, 0.68 - Math.abs(offset) * 0.18);
+            const cardAccent = isCenter
+              ? accent
+              : colorForGenre(p.top_genre || p.top_track.primary_genre || "Unclassified");
+
+            return (
+              <div
+                key={p.period}
+                onClick={() => {
+                  if (isCenter) {
+                    onInspect({
+                      type: "track",
+                      key: p.top_track.track_key,
+                    });
+                  } else {
+                    setJourneyPlaying(false);
+                    setActiveIdx(idx);
+                  }
+                }}
+                style={{
+                  position: "absolute",
+                  transform: `translateX(${translateX}px) scale(${scale}) rotateY(${rotateY}deg)`,
+                  zIndex: 10 - Math.abs(offset),
+                  opacity,
+                  transition: "all 420ms cubic-bezier(0.22, 1, 0.36, 1)",
+                  cursor: "pointer",
+                  display: "flex",
+                  flexDirection: "column",
+                  alignItems: "center",
+                }}
+              >
+                <SleeveCover
+                  imageUrl={resolveCover(p)}
+                  trackName={p.top_track.track_name}
+                  artistName={p.top_track.artist_name}
+                  albumName={p.top_track.album_name}
+                  accent={cardAccent}
+                  size={220}
+                />
+                {!isCenter && (
+                  <div
+                    className="mono"
+                    style={{
+                      marginTop: 8,
+                      fontSize: 10.5,
+                      color: "rgba(250,246,239,0.58)",
+                      whiteSpace: "nowrap",
+                    }}
+                  >
+                    {p.short_label}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+          <div
+            style={{
+              position: "absolute",
+              bottom: 0,
+              fontSize: 10.5,
+              color: "rgba(250,246,239,0.36)",
+              fontFamily: "var(--font-mono)",
+            }}
+          >
+            ↔ Scroll horizontally or use ← / → · Space for Journey Mode
+          </div>
+        </div>
+
+        {/* 2-Column Editorial Liner-Note Dossier Strip */}
+        <div
+          style={{
+            position: "relative",
+            zIndex: 2,
+            display: "grid",
+            gridTemplateColumns: "1.15fr 1fr",
+            gap: 36,
+            alignItems: "start",
+            padding: "16px 0 18px",
+            borderTop: "1px solid rgba(250,246,239,0.1)",
+          }}
+        >
+          {/* Left: Period Top Track Headline + Stats + Audio Preview */}
+          <div style={{ display: "flex", flexDirection: "column", gap: 14, minWidth: 0 }}>
+            <div>
+              <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 4 }}>
+                <span
+                  style={{
+                    fontSize: 11.5,
+                    fontWeight: 700,
+                    letterSpacing: "0.14em",
+                    textTransform: "uppercase",
+                    color: accent,
+                  }}
+                >
+                  {current.label}
+                </span>
+                {current.top_genre && (
+                  <span
+                    style={{
+                      fontSize: 11,
+                      padding: "2px 8px",
+                      borderRadius: 4,
+                      background: `${accent}24`,
+                      color: "#faf6ef",
+                    }}
+                  >
+                    {current.top_genre}
+                  </span>
+                )}
+                {current.streak_count >= 2 && (
+                  <span
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: 4,
+                      fontSize: 11,
+                      padding: "2px 8px",
+                      borderRadius: 4,
+                      background: "rgba(245, 158, 11, 0.18)",
+                      border: "1px solid rgba(245, 158, 11, 0.35)",
+                      color: "#fcd34d",
+                      fontWeight: 600,
+                    }}
+                  >
+                    <Flame size={11} />
+                    {formatStreakLabel(current.streak_count, granularity)}
+                  </span>
+                )}
+              </div>
+
+              <button
+                type="button"
+                onClick={() =>
+                  onInspect({
+                    type: "track",
+                    key: topTrack.track_key,
+                  })
+                }
+                title="Inspect track details"
+                style={{
+                  background: "transparent",
+                  border: "none",
+                  padding: 0,
+                  textAlign: "left",
+                  color: "#faf6ef",
+                  fontFamily: "Georgia, serif",
+                  fontSize: 32,
+                  fontWeight: 700,
+                  lineHeight: 1.08,
+                  cursor: "pointer",
+                  maxWidth: "100%",
+                  overflow: "hidden",
+                  textOverflow: "ellipsis",
+                  display: "-webkit-box",
+                  WebkitLineClamp: 2,
+                  WebkitBoxOrient: "vertical",
+                }}
+              >
+                {topTrack.track_name}
+              </button>
+
+              <div style={{ fontSize: 14.5, color: "rgba(250,246,239,0.7)", marginTop: 4 }}>
+                {topTrack.artist_name}
+                {topTrack.album_name ? (
+                  <>
+                    {" "}
+                    — <span style={{ fontStyle: "italic" }}>{topTrack.album_name}</span>
+                  </>
+                ) : null}
+              </div>
+            </div>
+
+            <div style={{ display: "flex", alignItems: "center", gap: 22 }}>
+              <div>
+                <div style={{ fontSize: 10, textTransform: "uppercase", letterSpacing: "0.08em", color: "rgba(250,246,239,0.45)" }}>
+                  Time
+                </div>
+                <div className="mono" style={{ fontSize: 17, fontWeight: 700 }}>
+                  {topTrack.hours.toFixed(1)} hrs
+                </div>
+              </div>
+              <div>
+                <div style={{ fontSize: 10, textTransform: "uppercase", letterSpacing: "0.08em", color: "rgba(250,246,239,0.45)" }}>
+                  Plays
+                </div>
+                <div className="mono" style={{ fontSize: 17, fontWeight: 700 }}>
+                  {topTrack.plays}
+                </div>
+              </div>
+              <div>
+                <div style={{ fontSize: 10, textTransform: "uppercase", letterSpacing: "0.08em", color: "rgba(250,246,239,0.45)" }}>
+                  Era Share
+                </div>
+                <div className="mono" style={{ fontSize: 17, fontWeight: 700, color: accent }}>
+                  {topTrack.share_pct}%
+                </div>
+              </div>
+            </div>
+
+            {/* Inline Audio Preview Strip */}
+            <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+              {audioState.status === "blocked" ? (
+                <button
+                  type="button"
+                  onClick={unlockAndPlay}
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: 6,
+                    padding: "5px 12px",
+                    borderRadius: 999,
+                    border: `1px solid ${accent}`,
+                    background: `${accent}28`,
+                    color: "#faf6ef",
+                    fontSize: 11.5,
+                    fontWeight: 600,
+                    cursor: "pointer",
+                  }}
+                >
+                  <Volume2 size={13} />
+                  Enable Audio Preview
+                </button>
+              ) : audioState.status === "unavailable" ? (
+                <span
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: 6,
+                    padding: "5px 11px",
+                    borderRadius: 999,
+                    border: "1px solid rgba(250,246,239,0.14)",
+                    color: "rgba(250,246,239,0.48)",
+                    fontSize: 11.5,
+                  }}
+                >
+                  <VolumeX size={13} />
+                  No preview available
+                </span>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    onClick={togglePlayPause}
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: 6,
+                      padding: "5px 11px",
+                      borderRadius: 999,
+                      border: `1px solid ${accent}66`,
+                      background: muted || audioState.status === "paused" ? "transparent" : `${accent}24`,
+                      color: "#faf6ef",
+                      fontSize: 11.5,
+                      cursor: "pointer",
+                    }}
+                  >
+                    {audioState.status === "playing" ? <Pause size={12} /> : <Play size={12} />}
+                    {audioState.status === "loading"
+                      ? "Loading..."
+                      : audioState.status === "playing"
+                      ? "30s Preview"
+                      : "Play Preview"}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={toggleMute}
+                    title={muted ? "Unmute Audio Preview" : "Mute Audio Preview"}
+                    style={{
+                      background: "transparent",
+                      border: "1px solid rgba(250,246,239,0.14)",
+                      borderRadius: "50%",
+                      width: 28,
+                      height: 28,
+                      display: "grid",
+                      placeItems: "center",
+                      color: muted ? "rgba(250,246,239,0.45)" : "#faf6ef",
+                      cursor: "pointer",
+                    }}
+                  >
+                    {muted ? <VolumeX size={13} /> : <Volume2 size={13} />}
+                  </button>
+
+                  <div
+                    onClick={(e) => {
+                      const rect = e.currentTarget.getBoundingClientRect();
+                      if (rect.width > 0) {
+                        seekToFraction((e.clientX - rect.left) / rect.width);
+                      }
+                    }}
+                    title="Click to seek preview"
+                    style={{
+                      flex: 1,
+                      minWidth: 100,
+                      height: 6,
+                      padding: "2px 0",
+                      cursor: "pointer",
+                    }}
+                  >
+                    <div style={{ width: "100%", height: 3, background: "rgba(250,246,239,0.12)", borderRadius: 99, overflow: "hidden" }}>
+                      <div
+                        style={{
+                          width: muted ? "0%" : `${audioState.progress}%`,
+                          height: "100%",
+                          background: accent,
+                          transition: "width 120ms linear",
+                        }}
+                      />
+                    </div>
+                  </div>
+                </>
+              )}
+
+              {audioState.spotifyUrl && (
+                <a
+                  href={audioState.spotifyUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  title="Open in Spotify"
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: 4,
+                    fontSize: 11,
+                    color: "rgba(250,246,239,0.55)",
+                    textDecoration: "none",
+                  }}
+                >
+                  <ExternalLink size={12} />
+                  Spotify
+                </a>
+              )}
+            </div>
+          </div>
+
+          {/* Right: Always-Visible Liner-Note #2-#5 Runners-Up */}
+          <div style={{ minWidth: 0 }}>
+            <div
+              style={{
+                fontSize: 10.5,
+                textTransform: "uppercase",
+                letterSpacing: "0.1em",
+                color: "rgba(250,246,239,0.48)",
+                marginBottom: 8,
+              }}
+            >
+              Also Defining {current.short_label}
+            </div>
+            {current.runners_up.length === 0 ? (
+              <div style={{ fontSize: 12.5, color: "rgba(250,246,239,0.45)", fontStyle: "italic" }}>
+                Only one qualifying track in this period.
+              </div>
+            ) : (
+              <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                {current.runners_up.map((r) => (
+                  <button
+                    key={r.track_key}
+                    type="button"
+                    onClick={() =>
+                      onInspect({
+                        type: "track",
+                        key: r.track_key,
+                      })
+                    }
+                    style={{
+                      width: "100%",
+                      background: "transparent",
+                      border: "none",
+                      borderBottom: "1px dashed rgba(250,246,239,0.08)",
+                      display: "flex",
+                      alignItems: "baseline",
+                      justifyContent: "space-between",
+                      gap: 12,
+                      fontSize: 13,
+                      padding: "5px 4px",
+                      color: "#faf6ef",
+                      cursor: "pointer",
+                      textAlign: "left",
+                    }}
+                  >
+                    <div style={{ display: "flex", gap: 10, minWidth: 0, alignItems: "baseline" }}>
+                      <span className="mono" style={{ color: "rgba(250,246,239,0.4)", fontSize: 11.5 }}>
+                        0{r.rank}
+                      </span>
+                      <span style={{ fontWeight: 600, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                        {r.track_name}
+                      </span>
+                      <span style={{ color: "rgba(250,246,239,0.5)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                        {r.artist_name}
+                      </span>
+                    </div>
+                    <span className="mono" style={{ fontSize: 11.5, color: "rgba(250,246,239,0.6)", flexShrink: 0 }}>
+                      {metric === "hours" ? `${r.hours.toFixed(1)}h` : `${r.plays}×`}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Full-Width Bottom Scrubber + Subtle Period/Year Legend */}
+        <div
+          style={{
+            position: "relative",
+            zIndex: 2,
+            paddingTop: 14,
+            borderTop: "1px solid rgba(250,246,239,0.1)",
+            display: "flex",
+            alignItems: "center",
+            gap: 16,
+          }}
+        >
+          <div style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0 }}>
+            <button
+              type="button"
+              onClick={handleToggleJourney}
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: 7,
+                padding: "9px 15px",
+                borderRadius: 8,
+                border: "none",
+                background: "#faf6ef",
+                color: "#100e0d",
+                fontWeight: 700,
+                fontSize: 12.5,
+                cursor: "pointer",
+              }}
+            >
+              {journeyPlaying ? <Pause size={14} /> : <Play size={14} />}
+              {journeyPlaying ? "Pause Journey" : "Play Journey"}
+            </button>
+
+            <select
+              aria-label="Journey Mode snippet duration"
+              value={journeySpeedSec}
+              onChange={(e) => setJourneySpeedSec(Number(e.target.value) as JourneySpeedSec)}
+              title="Seconds per period in Journey Mode"
+              style={{
+                background: "rgba(250,246,239,0.06)",
+                border: "1px solid rgba(250,246,239,0.14)",
+                color: "#faf6ef",
+                borderRadius: 7,
+                padding: "7px 8px",
+                fontSize: 11.5,
+                fontFamily: "var(--font-mono)",
+                cursor: "pointer",
+              }}
+            >
+              {JOURNEY_SPEEDS.map((s) => (
+                <option key={s} value={s} style={{ background: "#181513", color: "#faf6ef" }}>
+                  {s === 30 ? "30s" : `${s}s`}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div style={{ flex: 1, display: "flex", flexDirection: "column", gap: 5, minWidth: 0 }}>
+            <input
+              type="range"
+              aria-label="Timeline period scrubber"
+              min={0}
+              max={Math.max(0, periods.length - 1)}
+              value={clampedIdx}
+              onChange={(e) => {
+                setJourneyPlaying(false);
+                setActiveIdx(Number(e.target.value));
+              }}
+              style={{ width: "100%", accentColor: accent, cursor: "pointer", margin: 0 }}
+            />
+
+            {/* Subtle Period / Year Legend */}
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                gap: 4,
+                fontFamily: "var(--font-mono)",
+                fontSize: 10.5,
+                color: "rgba(250,246,239,0.42)",
+              }}
+            >
+              {legendIndices.map((idx) => {
+                const p = periods[idx];
+                const isCurrent = idx === clampedIdx;
+                const isYearBoundary = idx === 0 || p.year !== periods[idx - 1].year;
+                return (
+                  <button
+                    key={p.period}
+                    type="button"
+                    onClick={() => {
+                      setJourneyPlaying(false);
+                      setActiveIdx(idx);
+                    }}
+                    style={{
+                      background: "transparent",
+                      border: "none",
+                      padding: "2px 3px",
+                      cursor: "pointer",
+                      fontFamily: "inherit",
+                      fontSize: "inherit",
+                      color: isCurrent
+                        ? "#faf6ef"
+                        : isYearBoundary
+                        ? "rgba(250,246,239,0.68)"
+                        : "rgba(250,246,239,0.36)",
+                      fontWeight: isCurrent ? 700 : isYearBoundary ? 600 : 400,
+                      borderBottom: isCurrent ? `2px solid ${accent}` : "2px solid transparent",
+                      whiteSpace: "nowrap",
+                    }}
+                  >
+                    {p.short_label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div style={{ textAlign: "right", flexShrink: 0, minWidth: 88 }}>
+            <div className="mono" style={{ fontSize: 12, color: "rgba(250,246,239,0.78)", fontWeight: 600 }}>
+              {clampedIdx + 1} / {periods.length}
+            </div>
+            <div style={{ fontSize: 10, color: "rgba(250,246,239,0.4)", marginTop: 2 }}>
+              Oldest → Newest
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};

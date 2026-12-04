@@ -1,8 +1,38 @@
-# SoundWeave — Relationship Graph
+# SoundWeave
 
-The Relationship Graph explores how a listener's favorite artists, tracks, and genres connect through shared sessions, overlapping listening eras, and common genre tags across both archived exports and live Spotify activity.
+SoundWeave analyzes a listener's Spotify history across archived exports and live Spotify activity, surfacing relationship patterns, listening eras, and taste evolution.
 
 ## Language
+
+### Shared
+
+**Listening Scope**:
+Whether a view reflects the listener's imported Static Export history or their Live Spotify (Last 12 Months) snapshot.
+_Avoid_: Data mode, source toggle
+
+**Audio Preview**:
+A 30-second audio snippet tied to a track, artist, or genre—played on node hover and **Focus View** in the Relationship Graph, or on the active **Period Card** in **Time Machine**.
+_Avoid_: Hover sound, hover clip, autoplay snippet
+
+### Time Machine
+
+**Time Machine**:
+A chronological carousel view that lets the listener travel through their listening history one time period at a time, pairing each period's **Period Top Track** with its **Audio Preview** and era atmosphere.
+_Avoid_: Timeline carousel, era carousel, song slider
+
+**Period Card**:
+A single time-bucket item in **Time Machine** (covering one month, quarter, or year with listening activity) displaying the period label, its **Period Top Track**, listening stats, and period context.
+_Avoid_: Era card, time bucket, timeline slide
+
+**Period Top Track**:
+The #1 most listened-to track within a given **Period Card**, ranked by either total listening time or play count.
+_Avoid_: Era anthem, top song, period winner
+
+**Journey Mode**:
+An optional auto-advancing playback state in **Time Machine** that glides sequentially from one **Period Card** to the next while playing each card's **Audio Preview**.
+_Avoid_: Slideshow, autoplay cruise, reel mode
+
+### Relationship Graph
 
 **Entity**:
 A single artist, track, or genre represented as a node in the **Full Graph** or **Focus View**.
@@ -47,11 +77,3 @@ _Avoid_: Side panel, detail card, right drawer
 **Node Artwork**:
 Circular imagery rendered inside each **Entity** node—artist portrait, track album cover, or top-artist genre mosaic—framed by a colored ring and falling back to monogram initials when unavailable.
 _Avoid_: Avatar, thumbnail, node icon
-
-**Listening Scope**:
-Whether the graph reflects the listener's imported Static Export history or their Live Spotify (Last 12 Months) snapshot.
-_Avoid_: Data mode, source toggle
-
-**Audio Preview**:
-A 30-second audio snippet tied to an **Entity**—an artist's top track, the track itself, or a canonical example of a genre—that plays on node hover in **Full Graph** and continuously during **Focus View** with seamless handoff between them.
-_Avoid_: Hover sound, hover clip, autoplay snippet

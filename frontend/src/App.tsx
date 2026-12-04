@@ -11,6 +11,7 @@ import { HomeView } from "./components/HomeView";
 import { OverviewView } from "./components/OverviewView";
 import { RecommendationsView } from "./components/RecommendationsView";
 import { Sidebar, type TabId } from "./components/Sidebar";
+import { TimeMachineView } from "./components/TimeMachineView";
 import type { SpotifyAuthNotice } from "./components/SpotifyConnectCard";
 import type {
   Dataset,
@@ -23,7 +24,15 @@ import type {
 } from "./types";
 
 const DEFAULT_MEDIA = ["music"];
-const KEEP_ALIVE_TABS: TabId[] = ["home", "recommendations", "overview", "genres", "graph", "habits"];
+const KEEP_ALIVE_TABS: TabId[] = [
+  "home",
+  "recommendations",
+  "time_machine",
+  "overview",
+  "genres",
+  "graph",
+  "habits",
+];
 const ANALYTICS_FILTER_TABS: TabId[] = ["overview", "genres", "graph", "habits"];
 
 export default function App() {
@@ -293,6 +302,18 @@ export default function App() {
                 cacheEpoch={cacheEpoch}
                 onInspect={setSelectedEntity}
                 onGoToConnect={() => handleSelectTab("datasets")}
+              />
+            </div>
+          )}
+
+          {mountedTabs.has("time_machine") && (
+            <div style={{ display: activeTab === "time_machine" ? "block" : "none" }}>
+              <TimeMachineView
+                activeDataset={activeDataset}
+                isActive={activeTab === "time_machine"}
+                cacheEpoch={cacheEpoch}
+                onInspect={setSelectedEntity}
+                onGoToDatasets={() => handleSelectTab("datasets")}
               />
             </div>
           )}

@@ -761,3 +761,53 @@ export interface RecommendationsResponse {
   };
   warnings: string[];
 }
+
+export type TimeMachineGranularity = "month" | "quarter" | "year";
+export type TimeMachineMetric = "hours" | "plays";
+
+export interface TimeMachineTopTrack {
+  track_key: string;
+  track_id: string | null;
+  track_name: string;
+  artist_name: string;
+  artist_key: string | null;
+  album_name: string;
+  hours: number;
+  plays: number;
+  share_pct: number;
+  image_url: string | null;
+  primary_genre: string;
+}
+
+export interface TimeMachineRunnerUp {
+  rank: number;
+  track_key: string;
+  track_id: string | null;
+  track_name: string;
+  artist_name: string;
+  artist_key: string | null;
+  album_name: string;
+  hours: number;
+  plays: number;
+  image_url: string | null;
+}
+
+export interface TimeMachinePeriod {
+  period: string;
+  label: string;
+  short_label: string;
+  year: number;
+  period_total_hours: number;
+  period_total_plays: number;
+  top_genre: string | null;
+  streak_count: number;
+  top_track: TimeMachineTopTrack;
+  runners_up: TimeMachineRunnerUp[];
+}
+
+export interface TimeMachineResponse {
+  granularity: TimeMachineGranularity;
+  metric: TimeMachineMetric;
+  total_periods: number;
+  periods: TimeMachinePeriod[];
+}

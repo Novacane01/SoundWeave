@@ -2,6 +2,7 @@ import React from "react";
 import {
   Activity,
   BarChart3,
+  Clock,
   Compass,
   Database,
   Flame,
@@ -18,6 +19,7 @@ import type { Dataset, EnrichmentStatus, SpotifyConnectionStatus } from "../type
 export type TabId =
   | "home"
   | "recommendations"
+  | "time_machine"
   | "overview"
   | "genres"
   | "graph"
@@ -44,6 +46,7 @@ const NAV_GROUPS: {
     items: [
       { id: "home", label: "Home / Recent", icon: Home },
       { id: "recommendations", label: "Recommendations", icon: Compass },
+      { id: "time_machine", label: "Time Machine", icon: Clock },
     ],
   },
   {
