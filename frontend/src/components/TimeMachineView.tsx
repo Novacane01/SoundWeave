@@ -140,6 +140,87 @@ function formatStreakLabel(streak: number, granularity: TimeMachineGranularity):
   return `${unit} ${streak} at #1`;
 }
 
+/** Single-line track title that smoothly marquee-scrolls only when it overflows its container. */
+const MarqueeTitle: React.FC<{
+  text: string;
+  onClick: () => void;
+}> = ({ text, onClick }) => {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const textRef = useRef<HTMLSpanElement | null>(null);
+  const [overflowPx, setOverflowPx] = useState<number>(0);
+
+  useEffect(() => {
+    const measure = () => {
+      const container = containerRef.current;
+      const span = textRef.current;
+      if (!container || !span) return;
+      const diff = Math.ceil(span.scrollWidth - container.clientWidth);
+      setOverflowPx(diff > 2 ? diff + 16 : 0);
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    if (containerRef.current) ro.observe(containerRef.current);
+    return () => ro.disconnect();
+  }, [text]);
+
+  const isOverflowing = overflowPx > 0;
+  const durationSec = Math.max(7, Math.round(overflowPx / 32) + 5);
+
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      title={`${text} — click to inspect track details`}
+      style={{
+        display: "block",
+        width: "100%",
+        background: "transparent",
+        border: "none",
+        padding: 0,
+        textAlign: "left",
+        color: "#faf6ef",
+        fontFamily: "Georgia, serif",
+        fontSize: 32,
+        fontWeight: 700,
+        lineHeight: 1.15,
+        cursor: "pointer",
+      }}
+    >
+      <div
+        ref={containerRef}
+        style={{
+          width: "100%",
+          overflow: "hidden",
+          whiteSpace: "nowrap",
+          maskImage: isOverflowing
+            ? "linear-gradient(90deg, #000 0%, #000 90%, transparent 100%)"
+            : undefined,
+          WebkitMaskImage: isOverflowing
+            ? "linear-gradient(90deg, #000 0%, #000 90%, transparent 100%)"
+            : undefined,
+        }}
+      >
+        <span
+          key={text}
+          ref={textRef}
+          className={isOverflowing ? "tm-marquee-active" : undefined}
+          style={
+            isOverflowing
+              ? ({
+                  display: "inline-block",
+                  "--tm-marquee-shift": `-${overflowPx}px`,
+                  "--tm-marquee-duration": `${durationSec}s`,
+                } as React.CSSProperties)
+              : { display: "inline-block" }
+          }
+        >
+          {text}
+        </span>
+      </div>
+    </button>
+  );
+};
+
 const SleeveCover: React.FC<{
   imageUrl: string | null;
   trackName: string;
@@ -813,8 +894,8 @@ export const TimeMachineView: React.FC<TimeMachineViewProps> = ({
                 )}
               </div>
 
-              <button
-                type="button"
+              <MarqueeTitle
+                text={topTrack.track_name}
                 onClick={() => {
                   setJourneyPlaying(false);
                   onInspect({
@@ -822,30 +903,19 @@ export const TimeMachineView: React.FC<TimeMachineViewProps> = ({
                     key: topTrack.track_key,
                   });
                 }}
-                title="Inspect track details"
+              />
+
+              <div
+                title={`${topTrack.artist_name}${topTrack.album_name ? ` — ${topTrack.album_name}` : ""}`}
                 style={{
-                  background: "transparent",
-                  border: "none",
-                  padding: 0,
-                  textAlign: "left",
-                  color: "#faf6ef",
-                  fontFamily: "Georgia, serif",
-                  fontSize: 32,
-                  fontWeight: 700,
-                  lineHeight: 1.08,
-                  cursor: "pointer",
-                  maxWidth: "100%",
+                  fontSize: 14.5,
+                  color: "rgba(250,246,239,0.7)",
+                  marginTop: 4,
+                  whiteSpace: "nowrap",
                   overflow: "hidden",
                   textOverflow: "ellipsis",
-                  display: "-webkit-box",
-                  WebkitLineClamp: 2,
-                  WebkitBoxOrient: "vertical",
                 }}
               >
-                {topTrack.track_name}
-              </button>
-
-              <div style={{ fontSize: 14.5, color: "rgba(250,246,239,0.7)", marginTop: 4 }}>
                 {topTrack.artist_name}
                 {topTrack.album_name ? (
                   <>

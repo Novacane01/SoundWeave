@@ -980,3 +980,35 @@ input[type="range"] {
     grid-template-columns: 1fr;
   }
 }
+
+/* Time Machine single-line marquee scroll for overflowing track titles */
+@keyframes tm-marquee-scroll {
+  0%,
+  16% {
+    transform: translateX(0);
+  }
+  52%,
+  68% {
+    transform: translateX(var(--tm-marquee-shift, 0px));
+  }
+  94%,
+  100% {
+    transform: translateX(0);
+  }
+}
+
+.tm-marquee-active {
+  display: inline-block;
+  will-change: transform;
+  animation: tm-marquee-scroll var(--tm-marquee-duration, 10s) ease-in-out infinite;
+}
+
+.tm-marquee-active:hover {
+  animation-play-state: paused;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tm-marquee-active {
+    animation: none;
+  }
+}
