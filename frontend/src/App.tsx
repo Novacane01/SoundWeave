@@ -274,7 +274,7 @@ export default function App() {
           />
         )}
 
-        <main className="main-scroll">
+        <main className={`main-scroll${activeTab === "time_machine" ? " main-scroll-fit" : ""}`}>
           {mountedTabs.has("home") && (
             <div style={{ display: activeTab === "home" ? "block" : "none" }}>
               <HomeView
@@ -307,7 +307,14 @@ export default function App() {
           )}
 
           {mountedTabs.has("time_machine") && (
-            <div style={{ display: activeTab === "time_machine" ? "block" : "none" }}>
+            <div
+              style={{
+                display: activeTab === "time_machine" ? "flex" : "none",
+                flex: 1,
+                minHeight: 0,
+                flexDirection: "column",
+              }}
+            >
               <TimeMachineView
                 activeDataset={activeDataset}
                 isActive={activeTab === "time_machine"}

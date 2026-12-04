@@ -554,46 +554,45 @@ export const TimeMachineView: React.FC<TimeMachineViewProps> = ({
   // Empty / Loading / Error States
   if (!activeDataset || activeDataset.music_rows === 0) {
     return (
-      <div style={{ padding: "24px 28px" }}>
-        <div
-          style={{
-            minHeight: "calc(100vh - 80px)",
-            borderRadius: 20,
-            background: "#100e0d",
-            border: "1px solid rgba(255,245,230,0.09)",
-            display: "flex",
-            flexDirection: "column",
-            alignItems: "center",
-            justifyContent: "center",
-            gap: 14,
-            padding: 36,
-            textAlign: "center",
-            color: "#faf6ef",
-          }}
-        >
-          <div style={{ fontFamily: "Georgia, serif", fontSize: 28, fontStyle: "italic" }}>
-            Time Machine
-          </div>
-          <p style={{ maxWidth: 440, color: "rgba(250,246,239,0.65)", margin: 0, lineHeight: 1.5 }}>
-            Time Machine travels through your timestamped Spotify Extended Streaming History export.
-            Import a Static Export dataset to explore your top tracks by month, quarter, or year.
-          </p>
-          <button
-            className="btn btn-primary"
-            onClick={onGoToDatasets}
-            style={{ display: "inline-flex", alignItems: "center", gap: 8, marginTop: 6 }}
-          >
-            <Database size={15} />
-            Import Static Export
-          </button>
+      <div
+        style={{
+          flex: 1,
+          minHeight: 0,
+          borderRadius: 20,
+          background: "#100e0d",
+          border: "1px solid rgba(255,245,230,0.09)",
+          display: "flex",
+          flexDirection: "column",
+          alignItems: "center",
+          justifyContent: "center",
+          gap: 14,
+          padding: 36,
+          textAlign: "center",
+          color: "#faf6ef",
+        }}
+      >
+        <div style={{ fontFamily: "Georgia, serif", fontSize: 28, fontStyle: "italic" }}>
+          Time Machine
         </div>
+        <p style={{ maxWidth: 440, color: "rgba(250,246,239,0.65)", margin: 0, lineHeight: 1.5 }}>
+          Time Machine travels through your timestamped Spotify Extended Streaming History export.
+          Import a Static Export dataset to explore your top tracks by month, quarter, or year.
+        </p>
+        <button
+          className="btn btn-primary"
+          onClick={onGoToDatasets}
+          style={{ display: "inline-flex", alignItems: "center", gap: 8, marginTop: 6 }}
+        >
+          <Database size={15} />
+          Import Static Export
+        </button>
       </div>
     );
   }
 
   if (loading && !data) {
     return (
-      <div className="loading-state" style={{ height: "calc(100vh - 60px)" }}>
+      <div className="loading-state" style={{ flex: 1, minHeight: 0 }}>
         Loading your listening eras...
       </div>
     );
@@ -601,7 +600,7 @@ export const TimeMachineView: React.FC<TimeMachineViewProps> = ({
 
   if (error) {
     return (
-      <div className="loading-state" style={{ height: "calc(100vh - 60px)", flexDirection: "column", gap: 10 }}>
+      <div className="loading-state" style={{ flex: 1, minHeight: 0, flexDirection: "column", gap: 10 }}>
         <div style={{ fontWeight: 600 }}>Could not load Time Machine</div>
         <div style={{ color: "var(--text-muted)", fontSize: 13 }}>{error}</div>
       </div>
@@ -610,27 +609,26 @@ export const TimeMachineView: React.FC<TimeMachineViewProps> = ({
 
   if (!current) {
     return (
-      <div style={{ padding: "24px 28px" }}>
-        <div
-          style={{
-            minHeight: "calc(100vh - 80px)",
-            borderRadius: 20,
-            background: "#100e0d",
-            border: "1px solid rgba(255,245,230,0.09)",
-            display: "flex",
-            flexDirection: "column",
-            alignItems: "center",
-            justifyContent: "center",
-            gap: 12,
-            color: "#faf6ef",
-          }}
-        >
-          <div style={{ fontFamily: "Georgia, serif", fontSize: 24, fontStyle: "italic" }}>
-            No qualifying music plays found
-          </div>
-          <div style={{ color: "rgba(250,246,239,0.6)", fontSize: 13.5 }}>
-            This dataset has no non-skipped music plays of at least 30 seconds.
-          </div>
+      <div
+        style={{
+          flex: 1,
+          minHeight: 0,
+          borderRadius: 20,
+          background: "#100e0d",
+          border: "1px solid rgba(255,245,230,0.09)",
+          display: "flex",
+          flexDirection: "column",
+          alignItems: "center",
+          justifyContent: "center",
+          gap: 12,
+          color: "#faf6ef",
+        }}
+      >
+        <div style={{ fontFamily: "Georgia, serif", fontSize: 24, fontStyle: "italic" }}>
+          No qualifying music plays found
+        </div>
+        <div style={{ color: "rgba(250,246,239,0.6)", fontSize: 13.5 }}>
+          This dataset has no non-skipped music plays of at least 30 seconds.
         </div>
       </div>
     );
@@ -639,22 +637,23 @@ export const TimeMachineView: React.FC<TimeMachineViewProps> = ({
   const topTrack = current.top_track;
 
   return (
-    <div style={{ padding: "12px 16px 20px" }}>
-      <div
-        style={{
-          position: "relative",
-          minHeight: "calc(100vh - 34px)",
-          borderRadius: 20,
-          overflow: "hidden",
-          background: "#100e0d",
-          border: "1px solid rgba(255,245,230,0.09)",
-          display: "flex",
-          flexDirection: "column",
-          justifyContent: "space-between",
-          padding: "22px 32px 22px",
-          color: "#faf6ef",
-        }}
-      >
+    <div
+      style={{
+        position: "relative",
+        flex: 1,
+        minHeight: 0,
+        height: "100%",
+        borderRadius: 20,
+        overflow: "hidden",
+        background: "#100e0d",
+        border: "1px solid rgba(255,245,230,0.09)",
+        display: "flex",
+        flexDirection: "column",
+        justifyContent: "space-between",
+        padding: "20px 30px 18px",
+        color: "#faf6ef",
+      }}
+    >
         {/* Dynamic album-art ambient glow */}
         <div
           style={{
@@ -767,12 +766,13 @@ export const TimeMachineView: React.FC<TimeMachineViewProps> = ({
           style={{
             position: "relative",
             zIndex: 2,
-            height: 274,
+            flex: 1,
+            minHeight: 220,
             display: "flex",
             alignItems: "center",
             justifyContent: "center",
             perspective: 1100,
-            margin: "12px 0 6px",
+            margin: "8px 0 4px",
             cursor: "ew-resize",
           }}
         >
@@ -1314,6 +1314,5 @@ export const TimeMachineView: React.FC<TimeMachineViewProps> = ({
           </div>
         </div>
       </div>
-    </div>
   );
 };

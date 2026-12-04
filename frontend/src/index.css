@@ -211,6 +211,13 @@ body {
   padding: 22px 26px 40px;
 }
 
+.main-scroll.main-scroll-fit {
+  padding: 20px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
 /* Cards & Surfaces */
 .card {
   background: var(--bg-card);
