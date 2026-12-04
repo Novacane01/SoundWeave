@@ -211,6 +211,13 @@ body {
   padding: 22px 26px 40px;
 }
 
+.main-scroll.main-scroll-fit {
+  padding: 20px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
 /* Cards & Surfaces */
 .card {
   background: var(--bg-card);
@@ -979,4 +986,41 @@ input[type="range"] {
   .grid-3 {
     grid-template-columns: 1fr;
   }
+}
+
+/* Time Machine single-line continuous 360° marquee scroll for overflowing track titles */
+@keyframes tm-marquee-loop {
+  0% {
+    transform: translateX(0);
+  }
+  100% {
+    transform: translateX(-50%);
+  }
+}
+
+.tm-marquee-active {
+  display: inline-flex;
+  align-items: baseline;
+  will-change: transform;
+  animation: tm-marquee-loop var(--tm-marquee-duration, 10s) linear 0.6s infinite;
+}
+
+.tm-marquee-active:hover {
+  animation-play-state: paused;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tm-marquee-active {
+    animation: none;
+  }
+}
+
+@keyframes tm-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.tm-spin {
+  animation: tm-spin 0.9s linear infinite;
 }

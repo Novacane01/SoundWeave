@@ -3,6 +3,7 @@ import {
   Database,
   ExternalLink,
   Flame,
+  Loader2,
   Pause,
   Play,
   Volume2,
@@ -14,6 +15,7 @@ import type { SelectedEntity } from "./EntityDrawer";
 import { useTimeMachineAudio } from "./useTimeMachineAudio";
 import type {
   Dataset,
+  TimeMachineEntity,
   TimeMachineGranularity,
   TimeMachineMetric,
   TimeMachinePeriod,
@@ -140,6 +142,106 @@ function formatStreakLabel(streak: number, granularity: TimeMachineGranularity):
   return `${unit} ${streak} at #1`;
 }
 
+/** Single-line track title with continuous 360° wrapping marquee when it overflows its container. */
+const MarqueeTitle: React.FC<{
+  text: string;
+  onClick: () => void;
+}> = ({ text, onClick }) => {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const measureRef = useRef<HTMLSpanElement | null>(null);
+  const [isOverflowing, setIsOverflowing] = useState<boolean>(false);
+  const [textWidth, setTextWidth] = useState<number>(0);
+
+  useEffect(() => {
+    const measure = () => {
+      const container = containerRef.current;
+      const span = measureRef.current;
+      if (!container || !span) return;
+      const w = span.scrollWidth;
+      setTextWidth(w);
+      setIsOverflowing(w > container.clientWidth + 2);
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    if (containerRef.current) ro.observe(containerRef.current);
+    return () => ro.disconnect();
+  }, [text]);
+
+  const gapPx = 48;
+  const durationSec = Math.max(5.5, Number(((textWidth + gapPx) / 55).toFixed(1)));
+
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      title={`${text} — click to inspect track details`}
+      style={{
+        display: "block",
+        width: "100%",
+        background: "transparent",
+        border: "none",
+        padding: 0,
+        textAlign: "left",
+        color: "#faf6ef",
+        fontFamily: "Georgia, serif",
+        fontSize: 32,
+        fontWeight: 700,
+        lineHeight: 1.15,
+        cursor: "pointer",
+      }}
+    >
+      <div
+        ref={containerRef}
+        style={{
+          position: "relative",
+          width: "100%",
+          overflow: "hidden",
+          whiteSpace: "nowrap",
+          maskImage: isOverflowing
+            ? "linear-gradient(90deg, transparent 0%, #000 3%, #000 92%, transparent 100%)"
+            : undefined,
+          WebkitMaskImage: isOverflowing
+            ? "linear-gradient(90deg, transparent 0%, #000 3%, #000 92%, transparent 100%)"
+            : undefined,
+        }}
+      >
+        {/* Hidden single-copy span used purely to measure true unwrapped text width */}
+        <span
+          ref={measureRef}
+          aria-hidden="true"
+          style={{
+            position: "absolute",
+            visibility: "hidden",
+            pointerEvents: "none",
+            whiteSpace: "nowrap",
+          }}
+        >
+          {text}
+        </span>
+
+        {isOverflowing ? (
+          <span
+            key={text}
+            className="tm-marquee-active"
+            style={
+              {
+                "--tm-marquee-duration": `${durationSec}s`,
+              } as React.CSSProperties
+            }
+          >
+            <span style={{ paddingRight: gapPx }}>{text}</span>
+            <span aria-hidden="true" style={{ paddingRight: gapPx }}>
+              {text}
+            </span>
+          </span>
+        ) : (
+          <span style={{ display: "inline-block" }}>{text}</span>
+        )}
+      </div>
+    </button>
+  );
+};
+
 const SleeveCover: React.FC<{
   imageUrl: string | null;
   trackName: string;
@@ -147,14 +249,23 @@ const SleeveCover: React.FC<{
   albumName: string;
   accent: string;
   size: number;
-}> = ({ imageUrl, trackName, artistName, albumName, accent, size }) => {
+  isLoading?: boolean;
+}> = ({ imageUrl, trackName, artistName, albumName, accent, size, isLoading = false }) => {
   const [imgFailed, setImgFailed] = useState(false);
+  const [imgLoaded, setImgLoaded] = useState(false);
+  const imgRef = useRef<HTMLImageElement | null>(null);
 
   useEffect(() => {
     setImgFailed(false);
+    if (imageUrl && imgRef.current && imgRef.current.complete && imgRef.current.naturalWidth > 0) {
+      setImgLoaded(true);
+    } else {
+      setImgLoaded(false);
+    }
   }, [imageUrl]);
 
-  const showImage = Boolean(imageUrl && !imgFailed);
+  const showImage = Boolean(!isLoading && imageUrl && !imgFailed);
+  const showSpinner = isLoading || (showImage && !imgLoaded);
   const initial = (trackName || artistName || "?").slice(0, 1).toUpperCase();
 
   return (
@@ -165,7 +276,9 @@ const SleeveCover: React.FC<{
         borderRadius: 10,
         position: "relative",
         overflow: "hidden",
-        background: `linear-gradient(135deg, ${accent} 0%, #1c1917 75%, #0c0a09 100%)`,
+        background: isLoading
+          ? "linear-gradient(135deg, #1b1817 0%, #110f0e 100%)"
+          : `linear-gradient(135deg, ${accent} 0%, #1c1917 75%, #0c0a09 100%)`,
         boxShadow: `0 22px 50px rgba(0,0,0,0.65), 0 0 38px ${accent}2e`,
         flexShrink: 0,
         userSelect: "none",
@@ -173,18 +286,26 @@ const SleeveCover: React.FC<{
     >
       {showImage ? (
         <img
+          key={imageUrl}
+          ref={imgRef}
           src={imageUrl!}
           alt={`${trackName} by ${artistName}`}
-          onError={() => setImgFailed(true)}
+          onLoad={() => setImgLoaded(true)}
+          onError={() => {
+            setImgFailed(true);
+            setImgLoaded(false);
+          }}
           draggable={false}
           style={{
             width: "100%",
             height: "100%",
             objectFit: "cover",
             display: "block",
+            opacity: imgLoaded ? 1 : 0,
+            transition: "opacity 280ms ease",
           }}
         />
-      ) : (
+      ) : !isLoading ? (
         <>
           <div
             style={{
@@ -229,6 +350,22 @@ const SleeveCover: React.FC<{
             </span>
           </div>
         </>
+      ) : null}
+
+      {/* Dark frosted loading overlay while tab switches, Deezer resolves, or image decodes */}
+      {showSpinner && (
+        <div
+          style={{
+            position: "absolute",
+            inset: 0,
+            background: "rgba(16, 14, 13, 0.82)",
+            display: "grid",
+            placeItems: "center",
+            color: "rgba(250, 246, 239, 0.52)",
+          }}
+        >
+          <Loader2 size={24} className="tm-spin" />
+        </div>
       )}
     </div>
   );
@@ -241,6 +378,7 @@ export const TimeMachineView: React.FC<TimeMachineViewProps> = ({
   onInspect,
   onGoToDatasets,
 }) => {
+  const [entity, setEntity] = useState<TimeMachineEntity>("track");
   const [granularity, setGranularity] = useState<TimeMachineGranularity>("month");
   const [metric, setMetric] = useState<TimeMachineMetric>("hours");
   const [data, setData] = useState<TimeMachineResponse | null>(null);
@@ -254,6 +392,9 @@ export const TimeMachineView: React.FC<TimeMachineViewProps> = ({
   const [extractedAccent, setExtractedAccent] = useState<string | null>(null);
 
   const lastWheelRef = useRef<number>(0);
+  const activePeriodRef = useRef<string | null>(null);
+  const lastGranularityRef = useRef<TimeMachineGranularity>(granularity);
+  const lastDatasetIdRef = useRef<number | undefined>(activeDataset?.id);
   const datasetId = activeDataset?.id;
 
   // Fetch Time Machine periods from Static Export
@@ -265,12 +406,26 @@ export const TimeMachineView: React.FC<TimeMachineViewProps> = ({
     let cancelled = false;
     setLoading(true);
     setError(null);
+    const sameAxis =
+      lastGranularityRef.current === granularity && lastDatasetIdRef.current === datasetId;
+    const prevPeriodId = activePeriodRef.current;
     api
-      .getTimeMachine(datasetId, { granularity, metric })
+      .getTimeMachine(datasetId, { entity, granularity, metric })
       .then((res) => {
         if (cancelled) return;
         setData(res);
-        setActiveIdx(0);
+        lastGranularityRef.current = granularity;
+        lastDatasetIdRef.current = datasetId;
+        if (sameAxis && prevPeriodId) {
+          const preservedIdx = res.periods.findIndex((p) => p.period === prevPeriodId);
+          if (preservedIdx >= 0) {
+            setActiveIdx(preservedIdx);
+          } else {
+            setActiveIdx((prev) => Math.min(prev, Math.max(0, res.periods.length - 1)));
+          }
+        } else {
+          setActiveIdx(0);
+        }
         setJourneyPlaying(false);
       })
       .catch((err: unknown) => {
@@ -283,11 +438,15 @@ export const TimeMachineView: React.FC<TimeMachineViewProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [datasetId, granularity, metric, cacheEpoch]);
+  }, [datasetId, entity, granularity, metric, cacheEpoch]);
 
   const periods = useMemo(() => data?.periods ?? [], [data]);
   const clampedIdx = Math.min(activeIdx, Math.max(0, periods.length - 1));
   const current = periods[clampedIdx] ?? null;
+
+  useEffect(() => {
+    activePeriodRef.current = current?.period ?? null;
+  }, [current?.period]);
 
   // Pause Journey Mode when leaving the tab
   useEffect(() => {
@@ -300,9 +459,11 @@ export const TimeMachineView: React.FC<TimeMachineViewProps> = ({
     muted,
     audioState,
     deezerCovers,
+    resolvedPreviewKeys,
     toggleMute,
     togglePlayPause,
     unlockAndPlay,
+    prepareForJourney,
     seekToFraction,
   } = useTimeMachineAudio({
     periods,
@@ -311,17 +472,42 @@ export const TimeMachineView: React.FC<TimeMachineViewProps> = ({
     isActive,
   });
 
-  // Artwork fallback chain: track_metadata.album_image_url -> Deezer album_image_url -> artist portrait -> monogram
+  // Artwork fallback chain:
+  // - Artists: artist portrait -> top track album cover -> Deezer cover -> monogram
+  // - Tracks / Genres: track_metadata.album_image_url -> Deezer album_image_url -> artist portrait -> monogram
   const resolveCover = useCallback(
     (period: TimeMachinePeriod): string | null => {
+      const item = period.top_item || period.top_track;
+      if (entity === "artist") {
+        return (
+          item.artist_image_url ||
+          item.album_image_url ||
+          deezerCovers[item.track_key] ||
+          null
+        );
+      }
       return (
-        period.top_track.album_image_url ||
-        deezerCovers[period.top_track.track_key] ||
-        period.top_track.artist_image_url ||
+        item.album_image_url ||
+        deezerCovers[item.track_key] ||
+        item.artist_image_url ||
         null
       );
     },
-    [deezerCovers]
+    [deezerCovers, entity]
+  );
+
+  const isCoverPending = useCallback(
+    (period: TimeMachinePeriod, offset: number): boolean => {
+      if (loading) return true;
+      // Wait for Deezer cover resolution on active + ±2 prefetched cards when local primary art is missing
+      if (Math.abs(offset) > 2) return false;
+      const item = period.top_item || period.top_track;
+      if (entity === "artist") {
+        return !item.artist_image_url && !item.album_image_url && !resolvedPreviewKeys[item.track_key];
+      }
+      return !item.album_image_url && !deezerCovers[item.track_key] && !resolvedPreviewKeys[item.track_key];
+    },
+    [loading, entity, deezerCovers, resolvedPreviewKeys]
   );
 
   const activeCoverUrl = current ? resolveCover(current) : null;
@@ -367,17 +553,17 @@ export const TimeMachineView: React.FC<TimeMachineViewProps> = ({
     setJourneyPlaying((prev) => {
       const next = !prev;
       if (next) {
-        // If already on the final period, wrap to the earliest period and cruise forward
+        // Always restart Audio Preview from 0:00 when starting Journey Mode
         if (clampedIdx >= periods.length - 1) {
+          prepareForJourney();
           setActiveIdx(0);
-        }
-        if (muted || audioState.status === "blocked") {
+        } else {
           unlockAndPlay();
         }
       }
       return next;
     });
-  }, [clampedIdx, periods.length, muted, audioState.status, unlockAndPlay]);
+  }, [clampedIdx, periods.length, prepareForJourney, unlockAndPlay]);
 
   // Keyboard navigation: Left/Right step cards, Space toggles Journey Mode
   useEffect(() => {
@@ -427,51 +613,50 @@ export const TimeMachineView: React.FC<TimeMachineViewProps> = ({
     }
   };
 
-  const legendIndices = useMemo(() => pickLegendIndices(periods, 11), [periods]);
+  const legendIndices = useMemo(() => pickLegendIndices(periods, 8), [periods]);
 
   // Empty / Loading / Error States
   if (!activeDataset || activeDataset.music_rows === 0) {
     return (
-      <div style={{ padding: "24px 28px" }}>
-        <div
-          style={{
-            minHeight: "calc(100vh - 80px)",
-            borderRadius: 20,
-            background: "#100e0d",
-            border: "1px solid rgba(255,245,230,0.09)",
-            display: "flex",
-            flexDirection: "column",
-            alignItems: "center",
-            justifyContent: "center",
-            gap: 14,
-            padding: 36,
-            textAlign: "center",
-            color: "#faf6ef",
-          }}
-        >
-          <div style={{ fontFamily: "Georgia, serif", fontSize: 28, fontStyle: "italic" }}>
-            Time Machine
-          </div>
-          <p style={{ maxWidth: 440, color: "rgba(250,246,239,0.65)", margin: 0, lineHeight: 1.5 }}>
-            Time Machine travels through your timestamped Spotify Extended Streaming History export.
-            Import a Static Export dataset to explore your top tracks by month, quarter, or year.
-          </p>
-          <button
-            className="btn btn-primary"
-            onClick={onGoToDatasets}
-            style={{ display: "inline-flex", alignItems: "center", gap: 8, marginTop: 6 }}
-          >
-            <Database size={15} />
-            Import Static Export
-          </button>
+      <div
+        style={{
+          flex: 1,
+          minHeight: 0,
+          borderRadius: 20,
+          background: "#100e0d",
+          border: "1px solid rgba(255,245,230,0.09)",
+          display: "flex",
+          flexDirection: "column",
+          alignItems: "center",
+          justifyContent: "center",
+          gap: 14,
+          padding: 36,
+          textAlign: "center",
+          color: "#faf6ef",
+        }}
+      >
+        <div style={{ fontFamily: "Georgia, serif", fontSize: 28, fontStyle: "italic" }}>
+          Time Machine
         </div>
+        <p style={{ maxWidth: 440, color: "rgba(250,246,239,0.65)", margin: 0, lineHeight: 1.5 }}>
+          Time Machine travels through your timestamped Spotify Extended Streaming History export.
+          Import a Static Export dataset to explore your top tracks by month, quarter, or year.
+        </p>
+        <button
+          className="btn btn-primary"
+          onClick={onGoToDatasets}
+          style={{ display: "inline-flex", alignItems: "center", gap: 8, marginTop: 6 }}
+        >
+          <Database size={15} />
+          Import Static Export
+        </button>
       </div>
     );
   }
 
   if (loading && !data) {
     return (
-      <div className="loading-state" style={{ height: "calc(100vh - 60px)" }}>
+      <div className="loading-state" style={{ flex: 1, minHeight: 0 }}>
         Loading your listening eras...
       </div>
     );
@@ -479,7 +664,7 @@ export const TimeMachineView: React.FC<TimeMachineViewProps> = ({
 
   if (error) {
     return (
-      <div className="loading-state" style={{ height: "calc(100vh - 60px)", flexDirection: "column", gap: 10 }}>
+      <div className="loading-state" style={{ flex: 1, minHeight: 0, flexDirection: "column", gap: 10 }}>
         <div style={{ fontWeight: 600 }}>Could not load Time Machine</div>
         <div style={{ color: "var(--text-muted)", fontSize: 13 }}>{error}</div>
       </div>
@@ -488,51 +673,51 @@ export const TimeMachineView: React.FC<TimeMachineViewProps> = ({
 
   if (!current) {
     return (
-      <div style={{ padding: "24px 28px" }}>
-        <div
-          style={{
-            minHeight: "calc(100vh - 80px)",
-            borderRadius: 20,
-            background: "#100e0d",
-            border: "1px solid rgba(255,245,230,0.09)",
-            display: "flex",
-            flexDirection: "column",
-            alignItems: "center",
-            justifyContent: "center",
-            gap: 12,
-            color: "#faf6ef",
-          }}
-        >
-          <div style={{ fontFamily: "Georgia, serif", fontSize: 24, fontStyle: "italic" }}>
-            No qualifying music plays found
-          </div>
-          <div style={{ color: "rgba(250,246,239,0.6)", fontSize: 13.5 }}>
-            This dataset has no non-skipped music plays of at least 30 seconds.
-          </div>
+      <div
+        style={{
+          flex: 1,
+          minHeight: 0,
+          borderRadius: 20,
+          background: "#100e0d",
+          border: "1px solid rgba(255,245,230,0.09)",
+          display: "flex",
+          flexDirection: "column",
+          alignItems: "center",
+          justifyContent: "center",
+          gap: 12,
+          color: "#faf6ef",
+        }}
+      >
+        <div style={{ fontFamily: "Georgia, serif", fontSize: 24, fontStyle: "italic" }}>
+          No qualifying music plays found
+        </div>
+        <div style={{ color: "rgba(250,246,239,0.6)", fontSize: 13.5 }}>
+          This dataset has no non-skipped music plays of at least 30 seconds.
         </div>
       </div>
     );
   }
 
-  const topTrack = current.top_track;
+  const topTrack = current.top_item || current.top_track;
 
   return (
-    <div style={{ padding: "12px 16px 20px" }}>
-      <div
-        style={{
-          position: "relative",
-          minHeight: "calc(100vh - 34px)",
-          borderRadius: 20,
-          overflow: "hidden",
-          background: "#100e0d",
-          border: "1px solid rgba(255,245,230,0.09)",
-          display: "flex",
-          flexDirection: "column",
-          justifyContent: "space-between",
-          padding: "22px 32px 22px",
-          color: "#faf6ef",
-        }}
-      >
+    <div
+      style={{
+        position: "relative",
+        flex: 1,
+        minHeight: 0,
+        height: "100%",
+        borderRadius: 20,
+        overflow: "hidden",
+        background: "#100e0d",
+        border: "1px solid rgba(255,245,230,0.09)",
+        display: "flex",
+        flexDirection: "column",
+        justifyContent: "space-between",
+        padding: "20px 30px 18px",
+        color: "#faf6ef",
+      }}
+    >
         {/* Dynamic album-art ambient glow */}
         <div
           style={{
@@ -577,23 +762,56 @@ export const TimeMachineView: React.FC<TimeMachineViewProps> = ({
           }}
         >
           <div style={{ display: "flex", alignItems: "baseline", gap: 12 }}>
-            <span style={{ fontFamily: "Georgia, serif", fontSize: 21, fontStyle: "italic", color: "#faf6ef" }}>
+            <span style={{ fontFamily: "Georgia, serif", fontSize: 21, fontStyle: "italic", color: "#faf6ef", whiteSpace: "nowrap" }}>
               Time Machine
-            </span>
-            <span
-              className="mono"
-              style={{
-                fontSize: 11,
-                letterSpacing: "0.06em",
-                textTransform: "uppercase",
-                color: "rgba(250,246,239,0.48)",
-              }}
-            >
-              {activeDataset.name} · {periods[0]?.year}–{periods[periods.length - 1]?.year}
             </span>
           </div>
 
           <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+            {/* Entity Mode Tabs: Tracks | Artists | Genres */}
+            <div
+              style={{
+                display: "inline-flex",
+                padding: 3,
+                borderRadius: 8,
+                background: "rgba(250,246,239,0.05)",
+                border: "1px solid rgba(250,246,239,0.1)",
+                gap: 2,
+              }}
+            >
+              {(
+                [
+                  { id: "track", label: "Tracks" },
+                  { id: "artist", label: "Artists" },
+                  { id: "genre", label: "Genres" },
+                ] as { id: TimeMachineEntity; label: string }[]
+              ).map((tab) => {
+                const active = entity === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setEntity(tab.id)}
+                    style={{
+                      background: active ? `${accent}2c` : "transparent",
+                      border: active ? `1px solid ${accent}66` : "1px solid transparent",
+                      color: active ? "#faf6ef" : "rgba(250,246,239,0.55)",
+                      borderRadius: 6,
+                      padding: "4px 10px",
+                      fontSize: 11.5,
+                      fontWeight: active ? 700 : 500,
+                      cursor: "pointer",
+                      transition: "all 150ms ease",
+                    }}
+                  >
+                    {tab.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            <span style={{ color: "rgba(250,246,239,0.2)" }}>|</span>
+
             <div style={{ display: "flex", gap: 6 }}>
               {(["month", "quarter", "year"] as TimeMachineGranularity[]).map((g) => (
                 <button
@@ -645,12 +863,13 @@ export const TimeMachineView: React.FC<TimeMachineViewProps> = ({
           style={{
             position: "relative",
             zIndex: 2,
-            height: 274,
+            flex: 1,
+            minHeight: 220,
             display: "flex",
             alignItems: "center",
             justifyContent: "center",
             perspective: 1100,
-            margin: "12px 0 6px",
+            margin: "8px 0 4px",
             cursor: "ew-resize",
           }}
         >
@@ -671,10 +890,11 @@ export const TimeMachineView: React.FC<TimeMachineViewProps> = ({
                 key={p.period}
                 onClick={() => {
                   setJourneyPlaying(false);
+                  const item = p.top_item || p.top_track;
                   if (isCenter) {
                     onInspect({
-                      type: "track",
-                      key: p.top_track.track_key,
+                      type: item.entity_type,
+                      key: item.key,
                     });
                   } else {
                     setActiveIdx(idx);
@@ -694,11 +914,12 @@ export const TimeMachineView: React.FC<TimeMachineViewProps> = ({
               >
                 <SleeveCover
                   imageUrl={resolveCover(p)}
-                  trackName={p.top_track.track_name}
-                  artistName={p.top_track.artist_name}
-                  albumName={p.top_track.album_name}
+                  trackName={(p.top_item || p.top_track).name}
+                  artistName={(p.top_item || p.top_track).subtitle}
+                  albumName={(p.top_item || p.top_track).secondary_label}
                   accent={cardAccent}
                   size={220}
+                  isLoading={isCoverPending(p, offset)}
                 />
                 {!isCenter && (
                   <div
@@ -757,7 +978,7 @@ export const TimeMachineView: React.FC<TimeMachineViewProps> = ({
                 >
                   {current.label}
                 </span>
-                {current.top_genre && (
+                {current.top_genre && entity !== "genre" && (
                   <span
                     style={{
                       fontSize: 11,
@@ -791,44 +1012,33 @@ export const TimeMachineView: React.FC<TimeMachineViewProps> = ({
                 )}
               </div>
 
-              <button
-                type="button"
+              <MarqueeTitle
+                text={topTrack.name}
                 onClick={() => {
                   setJourneyPlaying(false);
                   onInspect({
-                    type: "track",
-                    key: topTrack.track_key,
+                    type: topTrack.entity_type,
+                    key: topTrack.key,
                   });
                 }}
-                title="Inspect track details"
+              />
+
+              <div
+                title={`${topTrack.subtitle}${topTrack.secondary_label ? ` — ${topTrack.secondary_label}` : ""}`}
                 style={{
-                  background: "transparent",
-                  border: "none",
-                  padding: 0,
-                  textAlign: "left",
-                  color: "#faf6ef",
-                  fontFamily: "Georgia, serif",
-                  fontSize: 32,
-                  fontWeight: 700,
-                  lineHeight: 1.08,
-                  cursor: "pointer",
-                  maxWidth: "100%",
+                  fontSize: 14.5,
+                  color: "rgba(250,246,239,0.7)",
+                  marginTop: 4,
+                  whiteSpace: "nowrap",
                   overflow: "hidden",
                   textOverflow: "ellipsis",
-                  display: "-webkit-box",
-                  WebkitLineClamp: 2,
-                  WebkitBoxOrient: "vertical",
                 }}
               >
-                {topTrack.track_name}
-              </button>
-
-              <div style={{ fontSize: 14.5, color: "rgba(250,246,239,0.7)", marginTop: 4 }}>
-                {topTrack.artist_name}
-                {topTrack.album_name ? (
+                {topTrack.subtitle}
+                {topTrack.secondary_label ? (
                   <>
                     {" "}
-                    — <span style={{ fontStyle: "italic" }}>{topTrack.album_name}</span>
+                    — <span style={{ fontStyle: "italic" }}>{topTrack.secondary_label}</span>
                   </>
                 ) : null}
               </div>
@@ -1019,19 +1229,19 @@ export const TimeMachineView: React.FC<TimeMachineViewProps> = ({
             </div>
             {current.runners_up.length === 0 ? (
               <div style={{ fontSize: 12.5, color: "rgba(250,246,239,0.45)", fontStyle: "italic" }}>
-                Only one qualifying track in this period.
+                Only one qualifying {entity} in this period.
               </div>
             ) : (
               <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
                 {current.runners_up.map((r) => (
                   <button
-                    key={r.track_key}
+                    key={r.key}
                     type="button"
                     onClick={() => {
                       setJourneyPlaying(false);
                       onInspect({
-                        type: "track",
-                        key: r.track_key,
+                        type: r.entity_type,
+                        key: r.key,
                       });
                     }}
                     style={{
@@ -1055,10 +1265,10 @@ export const TimeMachineView: React.FC<TimeMachineViewProps> = ({
                         0{r.rank}
                       </span>
                       <span style={{ fontWeight: 600, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-                        {r.track_name}
+                        {r.name}
                       </span>
                       <span style={{ color: "rgba(250,246,239,0.5)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-                        {r.artist_name}
+                        {r.subtitle}
                       </span>
                     </div>
                     <span className="mono" style={{ fontSize: 11.5, color: "rgba(250,246,239,0.6)", flexShrink: 0 }}>
@@ -1129,7 +1339,7 @@ export const TimeMachineView: React.FC<TimeMachineViewProps> = ({
             </select>
           </div>
 
-          <div style={{ flex: 1, display: "flex", flexDirection: "column", gap: 5, minWidth: 0 }}>
+          <div style={{ flex: 1, display: "flex", flexDirection: "column", gap: 5, minWidth: 0, overflow: "hidden" }}>
             <input
               type="range"
               aria-label="Timeline period scrubber"
@@ -1149,7 +1359,8 @@ export const TimeMachineView: React.FC<TimeMachineViewProps> = ({
                 display: "flex",
                 justifyContent: "space-between",
                 alignItems: "center",
-                gap: 4,
+                gap: 6,
+                overflow: "hidden",
                 fontFamily: "var(--font-mono)",
                 fontSize: 10.5,
                 color: "rgba(250,246,239,0.42)",
@@ -1170,7 +1381,7 @@ export const TimeMachineView: React.FC<TimeMachineViewProps> = ({
                     style={{
                       background: "transparent",
                       border: "none",
-                      padding: "2px 3px",
+                      padding: "2px 2px",
                       cursor: "pointer",
                       fontFamily: "inherit",
                       fontSize: "inherit",
@@ -1182,6 +1393,7 @@ export const TimeMachineView: React.FC<TimeMachineViewProps> = ({
                       fontWeight: isCurrent ? 700 : isYearBoundary ? 600 : 400,
                       borderBottom: isCurrent ? `2px solid ${accent}` : "2px solid transparent",
                       whiteSpace: "nowrap",
+                      flexShrink: 0,
                     }}
                   >
                     {p.short_label}
@@ -1191,7 +1403,7 @@ export const TimeMachineView: React.FC<TimeMachineViewProps> = ({
             </div>
           </div>
 
-          <div style={{ textAlign: "right", flexShrink: 0, minWidth: 88 }}>
+          <div style={{ textAlign: "right", flexShrink: 0, minWidth: 104, paddingLeft: 10, whiteSpace: "nowrap" }}>
             <div className="mono" style={{ fontSize: 12, color: "rgba(250,246,239,0.78)", fontWeight: 600 }}>
               {clampedIdx + 1} / {periods.length}
             </div>
@@ -1201,6 +1413,5 @@ export const TimeMachineView: React.FC<TimeMachineViewProps> = ({
           </div>
         </div>
       </div>
-    </div>
   );
 };

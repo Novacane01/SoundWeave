@@ -24,6 +24,7 @@ import type {
   SpotifyLiveOverview,
   SpotifyTimeRange,
   TaxonomyResponse,
+  TimeMachineEntity,
   TimeMachineGranularity,
   TimeMachineMetric,
   TimeMachineResponse,
@@ -373,6 +374,7 @@ export const api = {
   getTimeMachine: (
     datasetId: number,
     opts: {
+      entity: TimeMachineEntity;
       granularity: TimeMachineGranularity;
       metric: TimeMachineMetric;
     },
@@ -380,6 +382,7 @@ export const api = {
   ) => {
     const params = new URLSearchParams();
     params.set("dataset_id", String(datasetId));
+    params.set("entity", opts.entity);
     params.set("granularity", opts.granularity);
     params.set("metric", opts.metric);
     return cachedFetchJson<TimeMachineResponse>(

@@ -304,6 +304,7 @@ def api_genre_timeline(
 def api_time_machine(
     response: Response,
     dataset_id: int = Query(...),
+    entity: Literal["track", "artist", "genre"] = Query("track"),
     granularity: Literal["month", "quarter", "year"] = Query("month"),
     metric: Literal["hours", "plays"] = Query("hours"),
     min_seconds: int = 30,
@@ -319,6 +320,7 @@ def api_time_machine(
     )
     params = {
         **_filter_cache_dict(f),
+        "entity": entity,
         "granularity": granularity,
         "metric": metric,
     }
@@ -327,7 +329,7 @@ def api_time_machine(
         endpoint="time-machine",
         dataset_id=dataset_id,
         params=params,
-        compute_fn=lambda: get_time_machine(f, granularity=granularity, metric=metric),
+        compute_fn=lambda: get_time_machine(f, granularity=granularity, metric=metric, entity=entity),
         refresh=refresh,
     )
 
