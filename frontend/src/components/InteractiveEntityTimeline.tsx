@@ -50,6 +50,65 @@ interface UseEntityTimelineSliceArgs {
   cacheEpoch: number;
 }
 
+function sliceToMetrics(slice: EntityTimelineSlice): EffectiveEntitySliceMetrics {
+  return {
+    plays: slice.plays,
+    hours: slice.hours,
+    skip_rate: slice.skip_rate,
+    shuffle_rate: slice.shuffle_rate,
+    peak_label: slice.peak_label,
+    peak_plays: slice.peak_plays,
+    children_type: slice.children_type,
+    top_children: slice.top_children,
+  };
+}
+
+function useTimelineSliceQuery(opts: {
+  entityType: "artist" | "track" | "album" | "genre" | null;
+  entityKey: string | null;
+  filters: GlobalFilters;
+  sliceStart: string | null;
+  sliceEnd: string | null;
+  includeTimeline: boolean;
+  cacheEpoch: number;
+}): { data: EntityTimelineSlice | null; loading: boolean } {
+  const { entityType, entityKey, filters, sliceStart, sliceEnd, includeTimeline, cacheEpoch } = opts;
+  const [data, setData] = useState<EntityTimelineSlice | null>(null);
+  const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    if (!entityType || !entityKey || !sliceStart || !sliceEnd) {
+      setData(null);
+      setLoading(false);
+      return;
+    }
+    let active = true;
+    setLoading(true);
+    api
+      .getEntityTimelineSlice(filters, {
+        entityType,
+        key: entityKey,
+        sliceStart,
+        sliceEnd,
+        includeTimeline,
+      })
+      .then((res) => {
+        if (active) setData(res);
+      })
+      .catch(() => {
+        if (active) setData(null);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [entityType, entityKey, filters, sliceStart, sliceEnd, includeTimeline, cacheEpoch]);
+
+  return { data, loading };
+}
+
 export function useEntityTimelineSlice({
   entityType,
   entityKey,
@@ -64,75 +123,25 @@ export function useEntityTimelineSlice({
   isSliceLoading: boolean;
   metrics: EffectiveEntitySliceMetrics | null;
 } {
-  const [viewportSlice, setViewportSlice] = useState<EntityTimelineSlice | null>(null);
-  const [viewportLoading, setViewportLoading] = useState(false);
-  const [bucketSlice, setBucketSlice] = useState<EntityTimelineSlice | null>(null);
-  const [bucketLoading, setBucketLoading] = useState(false);
+  const { data: viewportSlice, loading: viewportLoading } = useTimelineSliceQuery({
+    entityType,
+    entityKey,
+    filters,
+    sliceStart: sliceState.zoomRange?.startDate ?? null,
+    sliceEnd: sliceState.zoomRange?.endDate ?? null,
+    includeTimeline: true,
+    cacheEpoch,
+  });
 
-  const zoomStart = sliceState.zoomRange?.startDate ?? null;
-  const zoomEnd = sliceState.zoomRange?.endDate ?? null;
-  const bucketStart = sliceState.selectedBucket?.start_date ?? null;
-  const bucketEnd = sliceState.selectedBucket?.end_date ?? null;
-
-  useEffect(() => {
-    if (!entityType || !entityKey || !zoomStart || !zoomEnd) {
-      setViewportSlice(null);
-      setViewportLoading(false);
-      return;
-    }
-    let active = true;
-    setViewportLoading(true);
-    api
-      .getEntityTimelineSlice(filters, {
-        entityType,
-        key: entityKey,
-        sliceStart: zoomStart,
-        sliceEnd: zoomEnd,
-        includeTimeline: true,
-      })
-      .then((res) => {
-        if (active) setViewportSlice(res);
-      })
-      .catch(() => {
-        if (active) setViewportSlice(null);
-      })
-      .finally(() => {
-        if (active) setViewportLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [entityType, entityKey, filters, zoomStart, zoomEnd, cacheEpoch]);
-
-  useEffect(() => {
-    if (!entityType || !entityKey || !bucketStart || !bucketEnd) {
-      setBucketSlice(null);
-      setBucketLoading(false);
-      return;
-    }
-    let active = true;
-    setBucketLoading(true);
-    api
-      .getEntityTimelineSlice(filters, {
-        entityType,
-        key: entityKey,
-        sliceStart: bucketStart,
-        sliceEnd: bucketEnd,
-        includeTimeline: false,
-      })
-      .then((res) => {
-        if (active) setBucketSlice(res);
-      })
-      .catch(() => {
-        if (active) setBucketSlice(null);
-      })
-      .finally(() => {
-        if (active) setBucketLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [entityType, entityKey, filters, bucketStart, bucketEnd, cacheEpoch]);
+  const { data: bucketSlice, loading: bucketLoading } = useTimelineSliceQuery({
+    entityType,
+    entityKey,
+    filters,
+    sliceStart: sliceState.selectedBucket?.start_date ?? null,
+    sliceEnd: sliceState.selectedBucket?.end_date ?? null,
+    includeTimeline: false,
+    cacheEpoch,
+  });
 
   const activeFilter = useMemo(() => getActiveFilterRange(sliceState), [sliceState]);
 
@@ -162,28 +171,10 @@ export function useEntityTimelineSlice({
   const metrics: EffectiveEntitySliceMetrics | null = useMemo(() => {
     if (!detail) return null;
     if (sliceState.selectedBucket && bucketMatchesEntity) {
-      return {
-        plays: bucketSlice.plays,
-        hours: bucketSlice.hours,
-        skip_rate: bucketSlice.skip_rate,
-        shuffle_rate: bucketSlice.shuffle_rate,
-        peak_label: bucketSlice.peak_label,
-        peak_plays: bucketSlice.peak_plays,
-        children_type: bucketSlice.children_type,
-        top_children: bucketSlice.top_children,
-      };
+      return sliceToMetrics(bucketSlice);
     }
     if (sliceState.zoomRange && viewportMatchesEntity) {
-      return {
-        plays: viewportSlice.plays,
-        hours: viewportSlice.hours,
-        skip_rate: viewportSlice.skip_rate,
-        shuffle_rate: viewportSlice.shuffle_rate,
-        peak_label: viewportSlice.peak_label,
-        peak_plays: viewportSlice.peak_plays,
-        children_type: viewportSlice.children_type,
-        top_children: viewportSlice.top_children,
-      };
+      return sliceToMetrics(viewportSlice);
     }
     return {
       plays: detail.plays,

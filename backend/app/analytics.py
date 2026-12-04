@@ -1181,6 +1181,93 @@ def _build_linear_entity_timeline(
     return granularity, buckets
 
 
+def _query_entity_skip_rate(conn, *, skip_where: str, join_sql: str, cond: str, params: List[Any]) -> float:
+    skip_row = conn.execute(
+        f"""
+        SELECT COUNT(*) AS attempts, SUM(s.skipped) AS skips
+        FROM streams s {join_sql}
+        WHERE {skip_where} AND {cond}
+        """,
+        params,
+    ).fetchone()
+    attempts = skip_row["attempts"] or 0
+    return round((skip_row["skips"] or 0) / attempts, 3) if attempts else 0.0
+
+
+def _query_entity_top_children(
+    conn,
+    *,
+    entity_type: str,
+    where_sql: str,
+    join_sql: str,
+    cond: str,
+    params: List[Any],
+) -> Tuple[str, List[Dict[str, Any]]]:
+    if entity_type == "genre":
+        rows = conn.execute(
+            f"""
+            SELECT s.artist_key AS key, MAX(s.artist_name) AS name, COUNT(*) AS plays, SUM(s.ms_played)/3600000.0 AS hours
+            FROM streams s {join_sql}
+            WHERE {where_sql} AND {cond} AND s.artist_key IS NOT NULL
+            GROUP BY s.artist_key ORDER BY plays DESC LIMIT 12
+            """,
+            params,
+        ).fetchall()
+        children_type = "artist"
+    elif entity_type in ("artist", "album"):
+        rows = conn.execute(
+            f"""
+            SELECT s.track_key AS key, MAX(s.track_name) AS name, COUNT(*) AS plays, SUM(s.ms_played)/3600000.0 AS hours
+            FROM streams s {join_sql}
+            WHERE {where_sql} AND {cond} AND s.track_key IS NOT NULL
+            GROUP BY s.track_key ORDER BY plays DESC LIMIT 12
+            """,
+            params,
+        ).fetchall()
+        children_type = "track"
+    else:
+        rows = []
+        children_type = "track"
+
+    return children_type, [
+        {"key": r["key"], "name": r["name"], "plays": r["plays"], "hours": round(r["hours"], 2)}
+        for r in rows
+    ]
+
+
+def _find_peak_bucket(timeline: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    if not timeline:
+        return None
+    peak = max(timeline, key=lambda r: r["plays"])
+    return peak if peak["plays"] > 0 else None
+
+
+def _empty_timeline_slice(
+    entity_type: str,
+    key: str,
+    slice_start: str,
+    slice_end: str,
+    granularity: str,
+) -> Dict[str, Any]:
+    return {
+        "entity_type": entity_type,
+        "key": key,
+        "slice_start": slice_start,
+        "slice_end": slice_end,
+        "granularity": granularity,
+        "plays": 0,
+        "hours": 0.0,
+        "skip_rate": 0.0,
+        "shuffle_rate": 0.0,
+        "peak_key": None,
+        "peak_label": None,
+        "peak_plays": 0,
+        "children_type": "artist" if entity_type == "genre" else "track",
+        "top_children": [],
+        "timeline": [],
+    }
+
+
 def get_entity_detail(f: FilterParams, entity_type: str, key: str) -> Dict[str, Any]:
     where_sql, params, _ = build_where_clause(f, include_genre_filter=False)
     skip_where, skip_params, _ = build_where_clause(f, include_skip_filter=False, include_min_ms=False, include_genre_filter=False)
@@ -1217,14 +1304,13 @@ def get_entity_detail(f: FilterParams, entity_type: str, key: str) -> Dict[str, 
             [entity_type] + params + cond_params,
         ).fetchone()
 
-        skip_row = conn.execute(
-            f"""
-            SELECT COUNT(*) AS attempts, SUM(s.skipped) AS skips
-            FROM streams s {join_sql}
-            WHERE {skip_where} AND {cond}
-            """,
-            skip_params + cond_params,
-        ).fetchone()
+        skip_rate = _query_entity_skip_rate(
+            conn,
+            skip_where=skip_where,
+            join_sql=join_sql,
+            cond=cond,
+            params=skip_params + cond_params,
+        )
 
         first_d = _parse_iso_date(summary["first_played"])
         last_d = _parse_iso_date(summary["last_played"])
@@ -1242,31 +1328,14 @@ def get_entity_detail(f: FilterParams, entity_type: str, key: str) -> Dict[str, 
             clip_end=filter_end_d,
         )
 
-        if entity_type == "genre":
-            top_children = conn.execute(
-                f"""
-                SELECT s.artist_key AS key, MAX(s.artist_name) AS name, COUNT(*) AS plays, SUM(s.ms_played)/3600000.0 AS hours
-                FROM streams s {join_sql}
-                WHERE {where_sql} AND {cond} AND s.artist_key IS NOT NULL
-                GROUP BY s.artist_key ORDER BY plays DESC LIMIT 12
-                """,
-                params + cond_params,
-            ).fetchall()
-            children_type = "artist"
-        elif entity_type in ("artist", "album"):
-            top_children = conn.execute(
-                f"""
-                SELECT s.track_key AS key, MAX(s.track_name) AS name, COUNT(*) AS plays, SUM(s.ms_played)/3600000.0 AS hours
-                FROM streams s {join_sql}
-                WHERE {where_sql} AND {cond} AND s.track_key IS NOT NULL
-                GROUP BY s.track_key ORDER BY plays DESC LIMIT 12
-                """,
-                params + cond_params,
-            ).fetchall()
-            children_type = "track"
-        else:
-            top_children = []
-            children_type = "track"
+        children_type, top_children = _query_entity_top_children(
+            conn,
+            entity_type=entity_type,
+            where_sql=where_sql,
+            join_sql=join_sql,
+            cond=cond,
+            params=params + cond_params,
+        )
 
         # Strongest session co-listening companions (within +/- 20 minutes)
         neighbors: List[Dict[str, Any]] = []
@@ -1328,10 +1397,7 @@ def get_entity_detail(f: FilterParams, entity_type: str, key: str) -> Dict[str, 
         title = key
         subtitle = "Genre"
 
-    peak = max(timeline, key=lambda r: r["plays"]) if timeline else None
-    if peak and peak["plays"] == 0:
-        peak = None
-    attempts = skip_row["attempts"] or 0
+    peak = _find_peak_bucket(timeline)
 
     return {
         "entity_type": entity_type,
@@ -1348,18 +1414,16 @@ def get_entity_detail(f: FilterParams, entity_type: str, key: str) -> Dict[str, 
         "hours": round(float(summary["hours"] or 0.0), 2),
         "first_played": summary["first_played"][:10] if summary["first_played"] else None,
         "last_played": summary["last_played"][:10] if summary["last_played"] else None,
+        # Kept as peak_month for backward compatibility; peak_label carries the formatted bucket label
         "peak_month": peak["bucket_key"] if peak else None,
         "peak_label": peak["label"] if peak else None,
         "peak_month_plays": peak["plays"] if peak else 0,
-        "skip_rate": round((skip_row["skips"] or 0) / attempts, 3) if attempts else 0.0,
+        "skip_rate": skip_rate,
         "shuffle_rate": round(float(summary["shuffle_rate"] or 0.0), 3),
         "timeline_granularity": timeline_granularity,
         "timeline": timeline,
         "children_type": children_type,
-        "top_children": [
-            {"key": r["key"], "name": r["name"], "plays": r["plays"], "hours": round(r["hours"], 2)}
-            for r in top_children
-        ],
+        "top_children": top_children,
         "neighbors": neighbors,
     }
 
@@ -1374,28 +1438,11 @@ def get_entity_timeline_slice(
 ) -> Dict[str, Any]:
     """Compute KPIs, top children, and auto-refined linear timeline for a local Timeline Slice."""
     entity_type, cond, cond_params = _entity_sql_condition(entity_type, key)
-    children_type = "artist" if entity_type == "genre" else "track"
 
     s_start = _parse_iso_date(slice_start)
     s_end = _parse_iso_date(slice_end)
     if not s_start or not s_end:
-        return {
-            "entity_type": entity_type,
-            "key": key,
-            "slice_start": slice_start,
-            "slice_end": slice_end,
-            "granularity": "month",
-            "plays": 0,
-            "hours": 0.0,
-            "skip_rate": 0.0,
-            "shuffle_rate": 0.0,
-            "peak_key": None,
-            "peak_label": None,
-            "peak_plays": 0,
-            "children_type": children_type,
-            "top_children": [],
-            "timeline": [],
-        }
+        return _empty_timeline_slice(entity_type, key, slice_start, slice_end, "month")
 
     if s_start > s_end:
         s_start, s_end = s_end, s_start
@@ -1407,23 +1454,7 @@ def get_entity_timeline_slice(
     eff_end = min(s_end, f_end) if f_end else s_end
 
     if eff_start > eff_end:
-        return {
-            "entity_type": entity_type,
-            "key": key,
-            "slice_start": eff_start.isoformat(),
-            "slice_end": eff_end.isoformat(),
-            "granularity": "day",
-            "plays": 0,
-            "hours": 0.0,
-            "skip_rate": 0.0,
-            "shuffle_rate": 0.0,
-            "peak_key": None,
-            "peak_label": None,
-            "peak_plays": 0,
-            "children_type": children_type,
-            "top_children": [],
-            "timeline": [],
-        }
+        return _empty_timeline_slice(entity_type, key, eff_start.isoformat(), eff_end.isoformat(), "day")
 
     scoped_f = FilterParams(
         dataset_id=f.dataset_id,
@@ -1454,14 +1485,13 @@ def get_entity_timeline_slice(
             params + cond_params,
         ).fetchone()
 
-        skip_row = conn.execute(
-            f"""
-            SELECT COUNT(*) AS attempts, SUM(s.skipped) AS skips
-            FROM streams s {join_sql}
-            WHERE {skip_where} AND {cond}
-            """,
-            skip_params + cond_params,
-        ).fetchone()
+        skip_rate = _query_entity_skip_rate(
+            conn,
+            skip_where=skip_where,
+            join_sql=join_sql,
+            cond=cond,
+            params=skip_params + cond_params,
+        )
 
         granularity, timeline = _build_linear_entity_timeline(
             conn,
@@ -1475,33 +1505,16 @@ def get_entity_timeline_slice(
             clip_end=eff_end,
         )
 
-        if entity_type == "genre":
-            top_children_rows = conn.execute(
-                f"""
-                SELECT s.artist_key AS key, MAX(s.artist_name) AS name, COUNT(*) AS plays, SUM(s.ms_played)/3600000.0 AS hours
-                FROM streams s {join_sql}
-                WHERE {where_sql} AND {cond} AND s.artist_key IS NOT NULL
-                GROUP BY s.artist_key ORDER BY plays DESC LIMIT 12
-                """,
-                params + cond_params,
-            ).fetchall()
-        elif entity_type in ("artist", "album"):
-            top_children_rows = conn.execute(
-                f"""
-                SELECT s.track_key AS key, MAX(s.track_name) AS name, COUNT(*) AS plays, SUM(s.ms_played)/3600000.0 AS hours
-                FROM streams s {join_sql}
-                WHERE {where_sql} AND {cond} AND s.track_key IS NOT NULL
-                GROUP BY s.track_key ORDER BY plays DESC LIMIT 12
-                """,
-                params + cond_params,
-            ).fetchall()
-        else:
-            top_children_rows = []
+        children_type, top_children = _query_entity_top_children(
+            conn,
+            entity_type=entity_type,
+            where_sql=where_sql,
+            join_sql=join_sql,
+            cond=cond,
+            params=params + cond_params,
+        )
 
-    peak = max(timeline, key=lambda r: r["plays"]) if timeline else None
-    if peak and peak["plays"] == 0:
-        peak = None
-    attempts = skip_row["attempts"] or 0
+    peak = _find_peak_bucket(timeline)
 
     return {
         "entity_type": entity_type,
@@ -1511,16 +1524,13 @@ def get_entity_timeline_slice(
         "granularity": granularity,
         "plays": summary["plays"] or 0,
         "hours": round(float(summary["hours"] or 0.0), 2),
-        "skip_rate": round((skip_row["skips"] or 0) / attempts, 3) if attempts else 0.0,
+        "skip_rate": skip_rate,
         "shuffle_rate": round(float(summary["shuffle_rate"] or 0.0), 3),
         "peak_key": peak["bucket_key"] if peak else None,
         "peak_label": peak["label"] if peak else None,
         "peak_plays": peak["plays"] if peak else 0,
         "children_type": children_type,
-        "top_children": [
-            {"key": r["key"], "name": r["name"], "plays": r["plays"], "hours": round(r["hours"], 2)}
-            for r in top_children_rows
-        ],
+        "top_children": top_children,
         "timeline": timeline if include_timeline else [],
     }
 

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { BookOpen, Calendar, Link2, Music2, RotateCcw, TrendingUp, X } from "lucide-react";
 import { api } from "../api";
 import { colorForGenre } from "../colors";
@@ -38,6 +38,7 @@ export const EntityDrawer: React.FC<EntityDrawerProps> = ({
   const [loading, setLoading] = useState(false);
   const [activeTab, setActiveTab] = useState<"timeline" | "info">("timeline");
   const [sliceState, setSliceState] = useState<TimelineSliceState>(EMPTY_TIMELINE_SLICE_STATE);
+  const prevFiltersRef = useRef<GlobalFilters>(filters);
 
   useEffect(() => {
     if (!entity) {
@@ -49,7 +50,14 @@ export const EntityDrawer: React.FC<EntityDrawerProps> = ({
         ? cloneSliceState(entity.initialTimelineSlice)
         : resetTimelineSlice()
     );
-  }, [entity, filters]);
+  }, [entity]);
+
+  useEffect(() => {
+    if (prevFiltersRef.current !== filters) {
+      prevFiltersRef.current = filters;
+      setSliceState(resetTimelineSlice());
+    }
+  }, [filters]);
 
   useEffect(() => {
     if (!entity) return;
@@ -248,30 +256,10 @@ export const EntityDrawer: React.FC<EntityDrawerProps> = ({
             </div>
 
             {entity.type === "track" && activeFilter && metrics.plays === 0 && (
-              <div
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                  gap: 8,
-                  padding: "8px 10px",
-                  borderRadius: 8,
-                  background: "rgba(255,255,255,0.03)",
-                  border: "1px solid var(--border-subtle)",
-                  fontSize: 12,
-                  color: "var(--text-secondary)",
-                }}
-              >
-                <span>No plays during {activeFilter.label}.</span>
-                <button
-                  type="button"
-                  className="btn"
-                  style={{ padding: "3px 8px", fontSize: 11, display: "inline-flex", alignItems: "center", gap: 4 }}
-                  onClick={() => setSliceState(resetTimelineSlice())}
-                >
-                  <RotateCcw size={11} /> Reset
-                </button>
-              </div>
+              <ZeroPlaySliceBanner
+                label={activeFilter.label}
+                onReset={() => setSliceState(resetTimelineSlice())}
+              />
             )}
 
             {entity.type !== "track" && (metrics.top_children.length > 0 || activeFilter !== null) && (
@@ -317,30 +305,10 @@ export const EntityDrawer: React.FC<EntityDrawerProps> = ({
                     ))}
                   </div>
                 ) : (
-                  <div
-                    style={{
-                      display: "flex",
-                      alignItems: "center",
-                      justifyContent: "space-between",
-                      gap: 8,
-                      padding: "8px 10px",
-                      borderRadius: 8,
-                      background: "rgba(255,255,255,0.03)",
-                      border: "1px solid var(--border-subtle)",
-                      fontSize: 12,
-                      color: "var(--text-secondary)",
-                    }}
-                  >
-                    <span>No plays during {activeFilter?.label}.</span>
-                    <button
-                      type="button"
-                      className="btn"
-                      style={{ padding: "3px 8px", fontSize: 11, display: "inline-flex", alignItems: "center", gap: 4 }}
-                      onClick={() => setSliceState(resetTimelineSlice())}
-                    >
-                      <RotateCcw size={11} /> Reset
-                    </button>
-                  </div>
+                  <ZeroPlaySliceBanner
+                    label={activeFilter?.label ?? ""}
+                    onReset={() => setSliceState(resetTimelineSlice())}
+                  />
                 )}
               </div>
             )}
@@ -385,3 +353,30 @@ export const EntityDrawer: React.FC<EntityDrawerProps> = ({
     </div>
   );
 };
+
+const ZeroPlaySliceBanner: React.FC<{ label: string; onReset: () => void }> = ({ label, onReset }) => (
+  <div
+    style={{
+      display: "flex",
+      alignItems: "center",
+      justifyContent: "space-between",
+      gap: 8,
+      padding: "8px 10px",
+      borderRadius: 8,
+      background: "rgba(255,255,255,0.03)",
+      border: "1px solid var(--border-subtle)",
+      fontSize: 12,
+      color: "var(--text-secondary)",
+    }}
+  >
+    <span>No plays during {label}.</span>
+    <button
+      type="button"
+      className="btn"
+      style={{ padding: "3px 8px", fontSize: 11, display: "inline-flex", alignItems: "center", gap: 4 }}
+      onClick={onReset}
+    >
+      <RotateCcw size={11} /> Reset
+    </button>
+  </div>
+);

@@ -2851,13 +2851,22 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
                         <button
                           className="btn"
                           style={{ padding: "3px 8px", fontSize: 11 }}
-                          onClick={() =>
+                          onClick={() => {
+                            const scopeDiffersFromGlobal =
+                              effectiveStaticFilters.startDate !== filters.startDate ||
+                              effectiveStaticFilters.endDate !== filters.endDate;
+                            const handoffSlice =
+                              scopeDiffersFromGlobal &&
+                              timelineSliceState.zoomRange === null &&
+                              timelineSliceState.selectedBucket !== null
+                                ? createInheritedSliceState(timelineSliceState)
+                                : cloneSliceState(timelineSliceState);
                             onInspect({
                               type: nodeType,
                               key: focusedNode.id,
-                              initialTimelineSlice: cloneSliceState(timelineSliceState),
-                            })
-                          }
+                              initialTimelineSlice: handoffSlice,
+                            });
+                          }}
                         >
                           Full Drawer →
                         </button>

@@ -245,7 +245,9 @@ export interface HabitsResponse {
   }[];
 }
 
-export type EntityTimelineGranularity = "month" | "week" | "day";
+import type { TimelineGranularity } from "./components/timelineSliceState";
+
+export type EntityTimelineGranularity = TimelineGranularity;
 
 export interface EntityTimelineBucket {
   bucket_key: string;
