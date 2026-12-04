@@ -254,6 +254,9 @@ export const TimeMachineView: React.FC<TimeMachineViewProps> = ({
   const [extractedAccent, setExtractedAccent] = useState<string | null>(null);
 
   const lastWheelRef = useRef<number>(0);
+  const activePeriodRef = useRef<string | null>(null);
+  const lastGranularityRef = useRef<TimeMachineGranularity>(granularity);
+  const lastDatasetIdRef = useRef<number | undefined>(activeDataset?.id);
   const datasetId = activeDataset?.id;
 
   // Fetch Time Machine periods from Static Export
@@ -265,12 +268,26 @@ export const TimeMachineView: React.FC<TimeMachineViewProps> = ({
     let cancelled = false;
     setLoading(true);
     setError(null);
+    const sameAxis =
+      lastGranularityRef.current === granularity && lastDatasetIdRef.current === datasetId;
+    const prevPeriodId = activePeriodRef.current;
     api
       .getTimeMachine(datasetId, { granularity, metric })
       .then((res) => {
         if (cancelled) return;
         setData(res);
-        setActiveIdx(0);
+        lastGranularityRef.current = granularity;
+        lastDatasetIdRef.current = datasetId;
+        if (sameAxis && prevPeriodId) {
+          const preservedIdx = res.periods.findIndex((p) => p.period === prevPeriodId);
+          if (preservedIdx >= 0) {
+            setActiveIdx(preservedIdx);
+          } else {
+            setActiveIdx((prev) => Math.min(prev, Math.max(0, res.periods.length - 1)));
+          }
+        } else {
+          setActiveIdx(0);
+        }
         setJourneyPlaying(false);
       })
       .catch((err: unknown) => {
@@ -289,6 +306,10 @@ export const TimeMachineView: React.FC<TimeMachineViewProps> = ({
   const clampedIdx = Math.min(activeIdx, Math.max(0, periods.length - 1));
   const current = periods[clampedIdx] ?? null;
 
+  useEffect(() => {
+    activePeriodRef.current = current?.period ?? null;
+  }, [current?.period]);
+
   // Pause Journey Mode when leaving the tab
   useEffect(() => {
     if (!isActive) {
@@ -303,6 +324,7 @@ export const TimeMachineView: React.FC<TimeMachineViewProps> = ({
     toggleMute,
     togglePlayPause,
     unlockAndPlay,
+    prepareForJourney,
     seekToFraction,
   } = useTimeMachineAudio({
     periods,
@@ -367,17 +389,17 @@ export const TimeMachineView: React.FC<TimeMachineViewProps> = ({
     setJourneyPlaying((prev) => {
       const next = !prev;
       if (next) {
-        // If already on the final period, wrap to the earliest period and cruise forward
+        // Always restart Audio Preview from 0:00 when starting Journey Mode
         if (clampedIdx >= periods.length - 1) {
+          prepareForJourney();
           setActiveIdx(0);
-        }
-        if (muted || audioState.status === "blocked") {
+        } else {
           unlockAndPlay();
         }
       }
       return next;
     });
-  }, [clampedIdx, periods.length, muted, audioState.status, unlockAndPlay]);
+  }, [clampedIdx, periods.length, prepareForJourney, unlockAndPlay]);
 
   // Keyboard navigation: Left/Right step cards, Space toggles Journey Mode
   useEffect(() => {
@@ -427,7 +449,7 @@ export const TimeMachineView: React.FC<TimeMachineViewProps> = ({
     }
   };
 
-  const legendIndices = useMemo(() => pickLegendIndices(periods, 11), [periods]);
+  const legendIndices = useMemo(() => pickLegendIndices(periods, 8), [periods]);
 
   // Empty / Loading / Error States
   if (!activeDataset || activeDataset.music_rows === 0) {
@@ -1129,7 +1151,7 @@ export const TimeMachineView: React.FC<TimeMachineViewProps> = ({
             </select>
           </div>
 
-          <div style={{ flex: 1, display: "flex", flexDirection: "column", gap: 5, minWidth: 0 }}>
+          <div style={{ flex: 1, display: "flex", flexDirection: "column", gap: 5, minWidth: 0, overflow: "hidden" }}>
             <input
               type="range"
               aria-label="Timeline period scrubber"
@@ -1149,7 +1171,8 @@ export const TimeMachineView: React.FC<TimeMachineViewProps> = ({
                 display: "flex",
                 justifyContent: "space-between",
                 alignItems: "center",
-                gap: 4,
+                gap: 6,
+                overflow: "hidden",
                 fontFamily: "var(--font-mono)",
                 fontSize: 10.5,
                 color: "rgba(250,246,239,0.42)",
@@ -1170,7 +1193,7 @@ export const TimeMachineView: React.FC<TimeMachineViewProps> = ({
                     style={{
                       background: "transparent",
                       border: "none",
-                      padding: "2px 3px",
+                      padding: "2px 2px",
                       cursor: "pointer",
                       fontFamily: "inherit",
                       fontSize: "inherit",
@@ -1182,6 +1205,7 @@ export const TimeMachineView: React.FC<TimeMachineViewProps> = ({
                       fontWeight: isCurrent ? 700 : isYearBoundary ? 600 : 400,
                       borderBottom: isCurrent ? `2px solid ${accent}` : "2px solid transparent",
                       whiteSpace: "nowrap",
+                      flexShrink: 0,
                     }}
                   >
                     {p.short_label}
@@ -1191,7 +1215,7 @@ export const TimeMachineView: React.FC<TimeMachineViewProps> = ({
             </div>
           </div>
 
-          <div style={{ textAlign: "right", flexShrink: 0, minWidth: 88 }}>
+          <div style={{ textAlign: "right", flexShrink: 0, minWidth: 104, paddingLeft: 10, whiteSpace: "nowrap" }}>
             <div className="mono" style={{ fontSize: 12, color: "rgba(250,246,239,0.78)", fontWeight: 600 }}>
               {clampedIdx + 1} / {periods.length}
             </div>

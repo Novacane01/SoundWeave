@@ -60,6 +60,7 @@ export function useTimeMachineAudio(opts: {
   const debounceTimerRef = useRef<number | null>(null);
   const seqRef = useRef<number>(0);
   const activePlayingKeyRef = useRef<string | null>(null);
+  const loadingKeyRef = useRef<string | null>(null);
   const previewCacheRef = useRef<Map<string, { fetchedAt: number; data: GraphAudioPreview }>>(
     new Map()
   );
@@ -105,6 +106,7 @@ export function useTimeMachineAudio(opts: {
   const stopImmediately = useCallback(() => {
     seqRef.current += 1;
     activePlayingKeyRef.current = null;
+    loadingKeyRef.current = null;
     cancelDebounce();
     cancelFade();
     setAudioState(INITIAL_AUDIO_STATE);
@@ -240,6 +242,7 @@ export function useTimeMachineAudio(opts: {
       const audio = audioRef.current;
       if (!audio) return;
 
+      loadingKeyRef.current = track.track_key;
       setAudioState({
         status: "loading",
         trackKey: track.track_key,
@@ -254,6 +257,7 @@ export function useTimeMachineAudio(opts: {
 
       if (!data || !data.preview_url) {
         activePlayingKeyRef.current = null;
+        loadingKeyRef.current = null;
         audio.pause();
         setAudioState({
           status: "unavailable",
@@ -282,6 +286,7 @@ export function useTimeMachineAudio(opts: {
         if (allowRetry) {
           void startPlaybackForTrack(track, seq, false);
         } else {
+          loadingKeyRef.current = null;
           setAudioState((prev) => ({ ...prev, status: "unavailable" }));
         }
       };
@@ -297,6 +302,7 @@ export function useTimeMachineAudio(opts: {
           return;
         }
         activePlayingKeyRef.current = track.track_key;
+        loadingKeyRef.current = null;
         setAudioState({
           status: "playing",
           trackKey: track.track_key,
@@ -308,6 +314,7 @@ export function useTimeMachineAudio(opts: {
         fadeVolume(audio, 0, TARGET_VOLUME, FADE_IN_MS);
       } catch (err: unknown) {
         if (seq !== seqRef.current) return;
+        loadingKeyRef.current = null;
         const name = err instanceof DOMException ? err.name : "";
         if (name === "NotAllowedError") {
           activePlayingKeyRef.current = null;
@@ -345,6 +352,11 @@ export function useTimeMachineAudio(opts: {
         trackKey: currentTrack.track_key,
         status: prev.status === "unavailable" ? "unavailable" : "paused",
       }));
+      return;
+    }
+
+    // If already loading this exact track (e.g. from unlockAndPlay), don't cancel or restart it
+    if (loadingKeyRef.current === currentTrack.track_key) {
       return;
     }
 
@@ -389,6 +401,16 @@ export function useTimeMachineAudio(opts: {
       }
       return next;
     });
+  }, []);
+
+  const prepareForJourney = useCallback(() => {
+    setMuted(false);
+    setUserPaused(false);
+    try {
+      window.localStorage.setItem(MUTED_PREF_KEY, "false");
+    } catch {
+      // ignore storage errors
+    }
   }, []);
 
   const unlockAndPlay = useCallback(() => {
@@ -461,6 +483,7 @@ export function useTimeMachineAudio(opts: {
     toggleMute,
     togglePlayPause,
     unlockAndPlay,
+    prepareForJourney,
     seekToFraction,
   };
 }
