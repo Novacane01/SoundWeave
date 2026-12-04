@@ -108,7 +108,8 @@ def _resolve_artist_art(client: httpx.Client, name: str) -> Tuple[Optional[str],
             thumb = (wdata.get("thumbnail") or {}).get("source")
             if thumb:
                 return str(thumb), True
-        return None, ok or True
+            return None, True
+        return None, ok or (wresp.status_code == 404)
     except Exception:
         return None, ok
 
@@ -126,15 +127,20 @@ def _resolve_album_art(client: httpx.Client, album: str, artist: str) -> Tuple[O
         if cover:
             return str(cover), True
 
-    # Fallback: Cover Art Archive via MusicBrainz release-group search
+    # Fallback: Cover Art Archive via MusicBrainz release-group search (verify cover exists)
     try:
         mb_q = f'releasegroup:"{album}" AND artist:"{artist}"' if artist else f'releasegroup:"{album}"'
         mb_resp = client.get(MUSICBRAINZ_RG_API, params={"query": mb_q, "fmt": "json", "limit": 1})
         if mb_resp.status_code == 200:
             rgs = mb_resp.json().get("release-groups") or []
             if rgs and rgs[0].get("id"):
-                return f"https://coverartarchive.org/release-group/{rgs[0]['id']}/front-250", True
-        return None, ok or True
+                caa_url = f"https://coverartarchive.org/release-group/{rgs[0]['id']}/front-250"
+                head_resp = client.head(caa_url)
+                if head_resp.status_code in (200, 302, 307):
+                    return caa_url, True
+                return None, ok or (head_resp.status_code == 404)
+            return None, True
+        return None, ok or (mb_resp.status_code == 404)
     except Exception:
         return None, ok
 

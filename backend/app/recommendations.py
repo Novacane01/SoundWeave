@@ -1,8 +1,9 @@
 import json
 import random
 import re
+import threading
 import time
-from collections import Counter, defaultdict
+from collections import Counter, OrderedDict, defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Set, Tuple
@@ -26,7 +27,32 @@ from .taxonomy import load_overrides
 
 DEEZER_API = "https://api.deezer.com"
 LASTFM_API = "https://ws.audioscrobbler.com/2.0/"
-REC_CACHE_TTL_SECONDS = 300  # 5 minutes
+REC_CACHE_TTL_SECONDS = 300  # 5 minutes (strictly in-memory; never persisted to SQLite)
+REC_CACHE_MAX_ENTRIES = 64
+
+_rec_cache_lock = threading.Lock()
+_rec_mem_cache: "OrderedDict[str, Tuple[int, str]]" = OrderedDict()
+
+
+def _rec_cache_get(key: str, now_ts: int) -> Optional[Tuple[int, str]]:
+    with _rec_cache_lock:
+        entry = _rec_mem_cache.get(key)
+        if entry is None:
+            return None
+        fetched_at, payload_str = entry
+        if (now_ts - fetched_at) >= REC_CACHE_TTL_SECONDS:
+            _rec_mem_cache.pop(key, None)
+            return None
+        _rec_mem_cache.move_to_end(key)
+        return fetched_at, payload_str
+
+
+def _rec_cache_set(key: str, fetched_at: int, payload_str: str) -> None:
+    with _rec_cache_lock:
+        _rec_mem_cache[key] = (fetched_at, payload_str)
+        _rec_mem_cache.move_to_end(key)
+        while len(_rec_mem_cache) > REC_CACHE_MAX_ENTRIES:
+            _rec_mem_cache.popitem(last=False)
 
 # Curated Deezer genre IDs & Last.fm tags mapped to SoundWeave broad genres.
 # Deezer genre IDs are stable public taxonomy IDs.
@@ -1256,6 +1282,8 @@ def _fetch_vault_throwbacks(
             preview_url = dz_hits[0].get("preview")
             if not img_url:
                 img_url = (dz_hits[0].get("album") or {}).get("cover_medium")
+        if not img_url:
+            img_url = build_artwork_url("track", r["track_name"], r["artist_name"])
         spotify_url = (
             f"https://open.spotify.com/track/{r['track_id']}"
             if r["track_id"]
@@ -1294,6 +1322,8 @@ def _fetch_vault_throwbacks(
             preview_track = dz_hits[0].get("title_short") or dz_hits[0].get("title")
             if not img_url:
                 img_url = (dz_hits[0].get("album") or {}).get("cover_medium")
+        if not img_url:
+            img_url = build_artwork_url("album", album_row["album_name"], album_row["artist_name"])
         vault_cards.append({
             "item_key": _make_item_key("album", album_row["artist_name"], album_row["album_name"]),
             "entity_type": "album",
@@ -1437,18 +1467,14 @@ def get_recommendations(
 
     now_ts = _now_epoch()
     if not refresh:
-        with db_session() as conn:
-            row = conn.execute(
-                "SELECT payload_json, fetched_at FROM recommendation_cache WHERE cache_key = ?",
-                (request_cache_key,),
-            ).fetchone()
-            if row and (now_ts - int(row["fetched_at"])) < REC_CACHE_TTL_SECONDS:
-                try:
-                    cached = json.loads(row["payload_json"])
-                    cached["from_cache"] = True
-                    return _apply_live_feedback(cached)
-                except Exception:
-                    pass
+        hit = _rec_cache_get(request_cache_key, now_ts)
+        if hit is not None:
+            try:
+                cached = json.loads(hit[1])
+                cached["from_cache"] = True
+                return _apply_live_feedback(cached)
+            except Exception:
+                pass
 
     profile = _build_taste_profile(dataset_id=resolved_ds_id, source=source)
     effective_source = profile["effective_source"]
@@ -1489,29 +1515,16 @@ def get_recommendations(
     )
 
     if not refresh:
-        with db_session() as conn:
-            row = conn.execute(
-                "SELECT payload_json, fetched_at FROM recommendation_cache WHERE cache_key = ?",
-                (cache_key,),
-            ).fetchone()
-            if row and (now_ts - int(row["fetched_at"])) < REC_CACHE_TTL_SECONDS:
-                try:
-                    cached = json.loads(row["payload_json"])
-                    cached["from_cache"] = True
-                    # Backfill request_cache_key so subsequent calls skip _build_taste_profile
-                    conn.execute(
-                        """
-                        INSERT INTO recommendation_cache (cache_key, payload_json, fetched_at)
-                        VALUES (?, ?, ?)
-                        ON CONFLICT(cache_key) DO UPDATE SET
-                            payload_json = excluded.payload_json,
-                            fetched_at = excluded.fetched_at
-                        """,
-                        (request_cache_key, row["payload_json"], int(row["fetched_at"])),
-                    )
-                    return _apply_live_feedback(cached)
-                except Exception:
-                    pass
+        hit = _rec_cache_get(cache_key, now_ts)
+        if hit is not None:
+            try:
+                fetched_at, payload_str = hit
+                cached = json.loads(payload_str)
+                cached["from_cache"] = True
+                _rec_cache_set(request_cache_key, fetched_at, payload_str)
+                return _apply_live_feedback(cached)
+            except Exception:
+                pass
 
     raw_settings = get_raw_settings()
     lastfm_key = (raw_settings.get("lastfm_api_key") or "").strip()
@@ -1620,17 +1633,7 @@ def get_recommendations(
     stored_ts = _now_epoch()
     payload["fetched_at"] = datetime.fromtimestamp(stored_ts, tz=timezone.utc).isoformat()
     payload_str = json.dumps(payload)
-    with db_session() as conn:
-        for ck in {cache_key, request_cache_key}:
-            conn.execute(
-                """
-                INSERT INTO recommendation_cache (cache_key, payload_json, fetched_at)
-                VALUES (?, ?, ?)
-                ON CONFLICT(cache_key) DO UPDATE SET
-                    payload_json = excluded.payload_json,
-                    fetched_at = excluded.fetched_at
-                """,
-                (ck, payload_str, stored_ts),
-            )
+    for ck in {cache_key, request_cache_key}:
+        _rec_cache_set(ck, stored_ts, payload_str)
 
     return _apply_live_feedback(payload)

@@ -766,7 +766,7 @@ def get_live_overview(
             "uniqueness_label": uniqueness_profile["uniqueness_label"],
             "obscurity_score": uniqueness_profile["obscurity_score"],
             "genre_diversity_score": uniqueness_profile["genre_diversity_score"],
-            "popularity_source": "spotify" if any(isinstance(a.get("popularity"), (int, float)) for a in raw_artists) else ("deezer" if avg_popularity is not None else None),
+            "popularity_source": "spotify" if any(isinstance(a.get("popularity"), (int, float)) for a in raw_artists) else ("listenbrainz" if avg_popularity is not None else None),
             "new_discoveries_count": new_discoveries,
             "median_release_year": median_year,
             "avg_release_year": avg_year,

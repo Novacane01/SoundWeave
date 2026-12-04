@@ -219,7 +219,7 @@ class EnrichmentManager:
                             {artist_meta_joins("a.artist_key")}
                             WHERE (({p_genre} IS NULL OR {p_genre} = '') OR {a_mbid} IS NULL)
                               AND (am_rt.source IS NULL OR am_rt.source NOT LIKE '%musicbrainz%')
-                              AND am_ca.artist_key IS NULL
+                              AND am_ca.artist_key IS NULL AND am_caf.artist_key IS NULL
                             ORDER BY a.plays DESC
                             LIMIT ?
                             """,

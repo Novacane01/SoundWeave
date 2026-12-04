@@ -238,13 +238,6 @@ CREATE TABLE IF NOT EXISTS analytics_cache (
 
 CREATE INDEX IF NOT EXISTS idx_analytics_cache_ver_time ON analytics_cache(data_version, updated_at);
 
--- Cached recommendation bundles (5-min TTL)
-CREATE TABLE IF NOT EXISTS recommendation_cache (
-    cache_key TEXT PRIMARY KEY,
-    payload_json TEXT NOT NULL,
-    fetched_at INTEGER NOT NULL
-);
-
 -- Cached external encyclopedic info for artists, tracks, albums & genres (30-day TTL)
 CREATE TABLE IF NOT EXISTS entity_external_info (
     cache_key TEXT PRIMARY KEY,
@@ -549,7 +542,8 @@ def artist_meta_joins(key_expr: str, prefix: str = "am") -> str:
         f"LEFT JOIN rtcache.rt_artist_metadata {p}_rt ON {p}_rt.artist_key = {key_expr}\n"
         f"LEFT JOIN catalog.catalog_artist_aliases {p}_al ON {p}_al.alias_key = {key_expr}\n"
         f"LEFT JOIN catalog.catalog_artist_aliases {p}_alf ON {p}_al.artist_key IS NULL AND {p}_alf.alias_key = fold_key({key_expr})\n"
-        f"LEFT JOIN catalog.catalog_artists {p}_ca ON {p}_ca.artist_key = COALESCE({p}_al.artist_key, {p}_alf.artist_key, {key_expr})"
+        f"LEFT JOIN catalog.catalog_artists {p}_ca ON {p}_ca.artist_key = COALESCE({p}_al.artist_key, {p}_alf.artist_key, {key_expr})\n"
+        f"LEFT JOIN catalog.catalog_artists {p}_caf ON {p}_ca.artist_key IS NULL AND {p}_caf.artist_key = fold_key({key_expr})"
     )
 
 
@@ -557,33 +551,51 @@ def am_expr(field: str, prefix: str = "am") -> str:
     """Return SQL COALESCE expression for a resolved artist metadata column."""
     p = prefix
     if field == "primary_broad_genre":
-        return f"COALESCE({p}_ov.primary_broad_genre, {p}_rt.primary_broad_genre, {p}_ca.primary_broad_genre)"
+        return (
+            f"COALESCE("
+            f"NULLIF({p}_ov.primary_broad_genre, ''), "
+            f"NULLIF({p}_rt.primary_broad_genre, ''), "
+            f"NULLIF({p}_ca.primary_broad_genre, ''), "
+            f"NULLIF({p}_caf.primary_broad_genre, ''))"
+        )
     if field == "broad_genres_json":
-        return f"COALESCE({p}_ov.broad_genres_json, {p}_rt.broad_genres_json, {p}_ca.broad_genres_json, '[]')"
+        return (
+            f"COALESCE("
+            f"NULLIF(NULLIF({p}_ov.broad_genres_json, ''), '[]'), "
+            f"NULLIF(NULLIF({p}_rt.broad_genres_json, ''), '[]'), "
+            f"NULLIF(NULLIF({p}_ca.broad_genres_json, ''), '[]'), "
+            f"NULLIF(NULLIF({p}_caf.broad_genres_json, ''), '[]'), '[]')"
+        )
     if field == "raw_genres_json":
-        return f"COALESCE({p}_ov.raw_genres_json, {p}_rt.raw_genres_json, {p}_ca.raw_genres_json, '[]')"
+        return (
+            f"COALESCE("
+            f"NULLIF(NULLIF({p}_ov.raw_genres_json, ''), '[]'), "
+            f"NULLIF(NULLIF({p}_rt.raw_genres_json, ''), '[]'), "
+            f"NULLIF(NULLIF({p}_ca.raw_genres_json, ''), '[]'), "
+            f"NULLIF(NULLIF({p}_caf.raw_genres_json, ''), '[]'), '[]')"
+        )
     if field == "popularity":
-        return f"COALESCE({p}_rt.popularity, {p}_ca.popularity)"
+        return f"COALESCE({p}_rt.popularity, {p}_ca.popularity, {p}_caf.popularity)"
     if field == "lb_listeners":
-        return f"COALESCE({p}_rt.lb_listeners, {p}_ca.lb_listeners)"
+        return f"COALESCE({p}_rt.lb_listeners, {p}_ca.lb_listeners, {p}_caf.lb_listeners)"
     if field == "mbid":
-        return f"COALESCE({p}_rt.mbid, {p}_ca.mbid)"
+        return f"COALESCE({p}_rt.mbid, {p}_ca.mbid, {p}_caf.mbid)"
     if field == "artist_name":
-        return f"COALESCE({p}_rt.artist_name, {p}_ca.artist_name)"
+        return f"COALESCE({p}_rt.artist_name, {p}_ca.artist_name, {p}_caf.artist_name)"
     if field == "artist_type":
-        return f"COALESCE({p}_rt.artist_type, {p}_ca.artist_type)"
+        return f"COALESCE({p}_rt.artist_type, {p}_ca.artist_type, {p}_caf.artist_type)"
     if field == "origin":
-        return f"COALESCE({p}_rt.origin, {p}_ca.origin)"
+        return f"COALESCE({p}_rt.origin, {p}_ca.origin, {p}_caf.origin)"
     if field == "active_years":
-        return f"COALESCE({p}_rt.active_years, {p}_ca.active_years)"
+        return f"COALESCE({p}_rt.active_years, {p}_ca.active_years, {p}_caf.active_years)"
     if field == "disambiguation":
-        return f"COALESCE({p}_rt.disambiguation, {p}_ca.disambiguation)"
+        return f"COALESCE({p}_rt.disambiguation, {p}_ca.disambiguation, {p}_caf.disambiguation)"
     if field == "source":
         return (
             f"CASE "
             f"WHEN {p}_ov.artist_key IS NOT NULL THEN 'override' "
             f"WHEN {p}_rt.artist_key IS NOT NULL THEN {p}_rt.source "
-            f"WHEN {p}_ca.artist_key IS NOT NULL THEN 'open_catalog' "
+            f"WHEN {p}_ca.artist_key IS NOT NULL OR {p}_caf.artist_key IS NOT NULL THEN 'open_catalog' "
             f"ELSE NULL END"
         )
     raise ValueError(f"Unsupported artist metadata field: {field}")
@@ -667,6 +679,12 @@ def resolve_artists(
             ).fetchall()
         }
 
+        def _non_empty_json(row: Optional[Dict[str, Any]], col: str) -> Optional[str]:
+            if not row:
+                return None
+            val = row.get(col)
+            return val if val and val != "[]" else None
+
         for k in chunk:
             ov = ov_rows.get(k)
             rt = rt_rows.get(k)
@@ -677,9 +695,13 @@ def resolve_artists(
             if not (ov or rt or ca):
                 continue
 
-            raw_json = (ov["raw_genres_json"] if ov else None) or (rt["raw_genres_json"] if rt else None) or (ca["raw_genres_json"] if ca else "[]")
-            broad_json = (ov["broad_genres_json"] if ov else None) or (rt["broad_genres_json"] if rt else None) or (ca["broad_genres_json"] if ca else "[]")
-            primary = (ov["primary_broad_genre"] if ov else None) or (rt["primary_broad_genre"] if rt else None) or (ca["primary_broad_genre"] if ca else None)
+            raw_json = _non_empty_json(ov, "raw_genres_json") or _non_empty_json(rt, "raw_genres_json") or _non_empty_json(ca, "raw_genres_json") or "[]"
+            broad_json = _non_empty_json(ov, "broad_genres_json") or _non_empty_json(rt, "broad_genres_json") or _non_empty_json(ca, "broad_genres_json") or "[]"
+            primary = (
+                ((ov["primary_broad_genre"] or None) if ov else None)
+                or ((rt["primary_broad_genre"] or None) if rt else None)
+                or ((ca["primary_broad_genre"] or None) if ca else None)
+            )
 
             source = (
                 "override"

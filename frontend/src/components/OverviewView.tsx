@@ -349,7 +349,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                   {k.uniqueness_label} · <span className="mono">{Math.round((k.popularity_coverage_ratio || 0) * 100)}%</span> hrs
                 </>
               ) : (
-                "Click to score via Deezer"
+                "Click to score via ListenBrainz"
               )}
             </div>
           </div>
@@ -479,7 +479,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
             <p className="card-sub">
               {overview?.decades && overview.decades.length > 0
                 ? "Listening distribution by track release era across your filtered history"
-                : "Enrich track metadata (iTunes / Spotify) to unlock release decade stats"}
+                : "Enrich track metadata (MusicBrainz + ListenBrainz) to unlock release decade stats"}
             </p>
           </div>
           {overview?.decades && overview.decades.length > 0 && (
@@ -538,7 +538,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
       <UniquenessCard
         profile={overview?.uniqueness}
         mode="static"
-        popularitySource="deezer"
+        popularitySource="listenbrainz"
         onInspect={onInspect}
         onGoToEnrichment={onGoToEnrichment}
       />

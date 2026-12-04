@@ -494,7 +494,7 @@ def _get_export_home(
                 artists_map[ak] = {
                     "artist_key": ak,
                     "artist_name": r["artist_name"],
-                    "image_url": artist_img or r["album_image_url"],
+                    "image_url": artist_img or cover_img,
                     "last_played_at": r["ts"],
                     "last_track_name": r["track_name"],
                     "recent_play_count": 0,

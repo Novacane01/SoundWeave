@@ -41,6 +41,8 @@ if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
 from app.db import OPEN_CATALOG_SCHEMA_SQL, fold_artist_key  # noqa: E402
+from app.enrichment import _extract_mb_bio  # noqa: E402
+from app.ingest import normalize_key as _normalize_key  # noqa: E402
 from app.popularity import listenbrainz_listeners_to_popularity  # noqa: E402
 from app.taxonomy import classify_artist_genres  # noqa: E402
 
@@ -48,37 +50,6 @@ MB_JSON_DUMPS_BASE = "https://data.metabrainz.org/pub/musicbrainz/data/json-dump
 LISTENBRAINZ_ARTIST_POP_URL = "https://api.listenbrainz.org/1/popularity/artist"
 USER_AGENT = "SoundWeaveCatalogBuilder/1.0 (CC0 open music catalog; https://github.com/soundweave)"
 EMPTY_OVERRIDES: Dict[str, object] = {"tag_to_broad": {}, "artist_overrides": {}, "ignored_tags": []}
-
-
-def _normalize_key(text: Optional[str]) -> Optional[str]:
-    if not text:
-        return None
-    cleaned = re.sub(r"\s+", " ", text.strip().lower())
-    return cleaned or None
-
-
-def _extract_mb_bio(rec: Dict[str, Any]) -> Tuple[Optional[str], Optional[str], Optional[str], Optional[str]]:
-    artist_type = rec.get("type") or None
-    area = ((rec.get("begin-area") or {}).get("name")) or ((rec.get("area") or {}).get("name"))
-    country = rec.get("country")
-    origin_parts = [p for p in (area, country) if p and p != area]
-    origin = ", ".join([area] + origin_parts) if area else (country or None)
-
-    life = rec.get("life-span") or {}
-    begin = (life.get("begin") or "")[:4]
-    end = (life.get("end") or "")[:4]
-    ended = bool(life.get("ended"))
-    active_years = None
-    if begin:
-        if ended and end:
-            active_years = f"{begin}–{end}"
-        elif ended:
-            active_years = f"{begin}–ended"
-        else:
-            active_years = f"{begin}–present"
-
-    disambiguation = rec.get("disambiguation") or None
-    return artist_type, origin, active_years, disambiguation
 
 
 def _extract_tags(rec: Dict[str, Any]) -> List[str]:

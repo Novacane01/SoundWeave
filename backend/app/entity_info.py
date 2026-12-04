@@ -287,7 +287,7 @@ def _fetch_lastfm_info(
         return None, False
 
 
-def _lookup_spotify_artist_url(entity_type: str, entity_key: str, title: str, subtitle: str) -> str:
+def _lookup_spotify_url(entity_type: str, entity_key: str, title: str, subtitle: str) -> str:
     if entity_type == "track" and entity_key:
         try:
             with db_session() as conn:
@@ -409,7 +409,7 @@ def get_entity_external_info(
     wiki_fallback_search = f"https://en.wikipedia.org/wiki/Special:Search?search={quote(title.strip())}"
     links = {
         "wikipedia": (wiki_data or {}).get("wikipedia_url") or wiki_fallback_search,
-        "spotify": _lookup_spotify_artist_url(etype, entity_key, title, subtitle),
+        "spotify": _lookup_spotify_url(etype, entity_key, title, subtitle),
         "musicbrainz": (mb_data or {}).get("musicbrainz_url"),
         "lastfm": (lfm_data or {}).get("lastfm_url"),
     }

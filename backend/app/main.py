@@ -48,13 +48,14 @@ from .spotify_live import (
     get_live_habits,
     get_live_overview,
 )
-from .taxonomy import BROAD_GENRES, load_overrides, save_overrides
+from .taxonomy import BROAD_GENRES, load_overrides, reapply_taxonomy_to_db, save_overrides
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     init_db()
     ensure_default_dataset()
+    reapply_taxonomy_to_db()
     yield
 
 

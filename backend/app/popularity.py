@@ -76,26 +76,23 @@ def uniqueness_tier_label(score: Optional[int]) -> str:
     return "Mainstream Pulse"
 
 
-def lookup_listenbrainz_artist_popularity(
+def _lookup_listenbrainz_popularity(
     client: httpx.Client,
-    artist_mbids: List[str],
+    url: str,
+    req_field: str,
+    id_field: str,
+    count_field: str,
+    scaler,
+    mbids: List[str],
 ) -> Dict[str, Tuple[int, int]]:
-    """Batch-query ListenBrainz CC0 artist popularity API.
-
-    Returns {artist_mbid: (popularity_1_to_100, total_user_count)}.
-    """
-    unique = [m for m in dict.fromkeys(artist_mbids) if m]
+    unique = [m for m in dict.fromkeys(mbids) if m]
     if not unique:
         return {}
     out: Dict[str, Tuple[int, int]] = {}
     for i in range(0, len(unique), 50):
         chunk = unique[i : i + 50]
         try:
-            resp = client.post(
-                LISTENBRAINZ_ARTIST_POP_URL,
-                json={"artist_mbids": chunk},
-                timeout=15.0,
-            )
+            resp = client.post(url, json={req_field: chunk}, timeout=15.0)
             if resp.status_code != 200:
                 continue
             payload = resp.json()
@@ -104,17 +101,34 @@ def lookup_listenbrainz_artist_popularity(
             for item in payload:
                 if not isinstance(item, dict):
                     continue
-                mbid = item.get("artist_mbid")
-                if not mbid:
+                mbid = item.get(id_field)
+                raw_cnt = item.get(count_field)
+                if not mbid or raw_cnt is None:
                     continue
-                users = item.get("total_user_count")
-                if users is None:
-                    continue
-                users_int = max(0, int(users))
-                out[mbid] = (listenbrainz_listeners_to_popularity(users_int), users_int)
+                cnt_int = max(0, int(raw_cnt))
+                out[mbid] = (scaler(cnt_int), cnt_int)
         except Exception:
             continue
     return out
+
+
+def lookup_listenbrainz_artist_popularity(
+    client: httpx.Client,
+    artist_mbids: List[str],
+) -> Dict[str, Tuple[int, int]]:
+    """Batch-query ListenBrainz CC0 artist popularity API.
+
+    Returns {artist_mbid: (popularity_1_to_100, total_user_count)}.
+    """
+    return _lookup_listenbrainz_popularity(
+        client,
+        LISTENBRAINZ_ARTIST_POP_URL,
+        "artist_mbids",
+        "artist_mbid",
+        "total_user_count",
+        listenbrainz_listeners_to_popularity,
+        artist_mbids,
+    )
 
 
 def lookup_listenbrainz_recording_popularity(
@@ -125,37 +139,15 @@ def lookup_listenbrainz_recording_popularity(
 
     Returns {recording_mbid: (popularity_1_to_100, total_listen_count)}.
     """
-    unique = [m for m in dict.fromkeys(recording_mbids) if m]
-    if not unique:
-        return {}
-    out: Dict[str, Tuple[int, int]] = {}
-    for i in range(0, len(unique), 50):
-        chunk = unique[i : i + 50]
-        try:
-            resp = client.post(
-                LISTENBRAINZ_RECORDING_POP_URL,
-                json={"recording_mbids": chunk},
-                timeout=15.0,
-            )
-            if resp.status_code != 200:
-                continue
-            payload = resp.json()
-            if not isinstance(payload, list):
-                continue
-            for item in payload:
-                if not isinstance(item, dict):
-                    continue
-                mbid = item.get("recording_mbid")
-                if not mbid:
-                    continue
-                listens = item.get("total_listen_count")
-                if listens is None:
-                    continue
-                listens_int = max(0, int(listens))
-                out[mbid] = (listenbrainz_recording_listens_to_popularity(listens_int), listens_int)
-        except Exception:
-            continue
-    return out
+    return _lookup_listenbrainz_popularity(
+        client,
+        LISTENBRAINZ_RECORDING_POP_URL,
+        "recording_mbids",
+        "recording_mbid",
+        "total_listen_count",
+        listenbrainz_recording_listens_to_popularity,
+        recording_mbids,
+    )
 
 
 def ensure_artists_popularity(

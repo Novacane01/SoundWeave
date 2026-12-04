@@ -462,7 +462,7 @@ export const SpotifyConnectCard: React.FC<SpotifyConnectCardProps> = ({
                   If your Spotify app is in <strong>Development Mode</strong>, make sure your Spotify account email is listed under <strong>User Management</strong> in the dashboard (and note Spotify requires an active Premium account for Dev Mode apps).
                 </li>
                 <li>
-                  This app uses OAuth 2.0 with PKCE (<code className="mono">S256</code>) and stores your tokens only in <code className="mono">data/spotify_stats.db</code> on your machine.
+                  This app uses OAuth 2.0 with PKCE (<code className="mono">S256</code>) and stores your tokens only in your local Personal Store (<code className="mono">data/personal.db</code>) on your machine.
                 </li>
               </ul>
             )}

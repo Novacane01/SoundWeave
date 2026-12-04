@@ -168,3 +168,71 @@ def test_ingest_does_not_write_stubs_and_save_overrides_layers_over_immutable_ca
             "SELECT primary_broad_genre FROM catalog.catalog_artists WHERE artist_key = 'radiohead'"
         ).fetchone()
         assert cat_rh["primary_broad_genre"] == "Punk & Post-Punk"
+
+
+def test_popularity_only_runtime_cache_row_does_not_shadow_open_catalog_genres_and_accent_folds_symmetrically(
+    tmp_path, monkeypatch
+):
+    seed_dir = tmp_path / "catalog"
+    seed_dir.mkdir(exist_ok=True)
+    seed_path = seed_dir / "open_catalog.db.gz"
+    _make_gzipped_catalog(
+        seed_path,
+        artists=[
+            {
+                "artist_key": "cafe tacvba",
+                "mbid": "mbid-cafe",
+                "artist_name": "Cafe Tacvba",
+                "raw_genres": ["latin rock", "alternative rock"],
+                "broad_genres": ["Latin & World", "Indie & Alternative"],
+                "primary_broad_genre": "Latin & World",
+                "popularity": None,
+            }
+        ],
+    )
+    _configure_three_tier_paths(tmp_path, monkeypatch, seed_path=seed_path)
+    db_mod.init_db()
+
+    ds = ingest_mod.ingest_json_streams(
+        "Export",
+        [
+            (
+                "Streaming_History_Audio_2025.json",
+                json.dumps(
+                    [
+                        {
+                            "ts": "2025-03-01T12:00:00Z",
+                            "ms_played": 200_000,
+                            "master_metadata_track_name": "Eres",
+                            "master_metadata_album_artist_name": "Café Tacvba",
+                            "master_metadata_album_album_name": "Cuatro Caminos",
+                            "spotify_track_uri": "spotify:track:ct1",
+                        }
+                    ]
+                ).encode("utf-8"),
+            )
+        ],
+    )
+
+    # Insert a popularity-only Runtime Cache row (default raw_genres_json='[]', primary_broad_genre=NULL)
+    with db_mod.db_session() as conn:
+        conn.execute(
+            """
+            INSERT INTO rtcache.rt_artist_metadata (
+                artist_key, artist_name, mbid, popularity, lb_listeners, source
+            ) VALUES ('café tacvba', 'Café Tacvba', 'mbid-cafe', 72, 3500, 'listenbrainz')
+            """
+        )
+        resolved = db_mod.resolve_artists(conn, ["café tacvba"])
+
+    # Open Catalog genres MUST NOT be shadowed by Runtime Cache's default '[]', and accent-folded SQL must match
+    assert resolved["café tacvba"]["primary_broad_genre"] == "Latin & World"
+    assert resolved["café tacvba"]["raw_genres"] == ["latin rock", "alternative rock"]
+    assert resolved["café tacvba"]["popularity"] == 72
+
+    f = analytics_mod.FilterParams(dataset_id=ds["id"])
+    rankings = analytics_mod.get_rankings(f, entity="artists", min_plays=1, limit=10)
+    assert rankings["items"][0]["primary_genre"] == "Latin & World"
+    assert rankings["items"][0]["raw_genres"] == ["latin rock", "alternative rock"]
+    assert rankings["items"][0]["popularity"] == 72
+
