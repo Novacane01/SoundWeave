@@ -42,7 +42,7 @@ export const HelpView: React.FC<HelpViewProps> = ({ onNavigateTab }) => {
   };
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 18, maxWidth: 1120 }}>
+    <div style={{ display: "flex", flexDirection: "column", gap: 18, maxWidth: 1200, width: "100%", margin: "0 auto" }}>
       {/* Hero / Intro */}
       <div
         className="card"

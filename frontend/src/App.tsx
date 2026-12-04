@@ -274,9 +274,13 @@ export default function App() {
           />
         )}
 
-        <main className={`main-scroll${activeTab === "time_machine" ? " main-scroll-fit" : ""}`}>
+        <main
+          className={`main-scroll${
+            activeTab === "time_machine" || activeTab === "graph" ? " main-scroll-fit" : ""
+          }`}
+        >
           {mountedTabs.has("home") && (
-            <div style={{ display: activeTab === "home" ? "block" : "none" }}>
+            <div className="page-container" style={{ display: activeTab === "home" ? "block" : "none" }}>
               <HomeView
                 activeDataset={activeDataset}
                 spotifyStatus={spotifyStatus}
@@ -292,7 +296,7 @@ export default function App() {
           )}
 
           {mountedTabs.has("recommendations") && (
-            <div style={{ display: activeTab === "recommendations" ? "block" : "none" }}>
+            <div className="page-container" style={{ display: activeTab === "recommendations" ? "block" : "none" }}>
               <RecommendationsView
                 activeDataset={activeDataset}
                 spotifyStatus={spotifyStatus}
@@ -326,7 +330,7 @@ export default function App() {
           )}
 
           {mountedTabs.has("overview") && (
-            <div style={{ display: activeTab === "overview" ? "block" : "none" }}>
+            <div className="page-container" style={{ display: activeTab === "overview" ? "block" : "none" }}>
               <OverviewView
                 filters={filters}
                 activeDataset={activeDataset}
@@ -347,7 +351,7 @@ export default function App() {
           )}
 
           {mountedTabs.has("genres") && (
-            <div style={{ display: activeTab === "genres" ? "block" : "none" }}>
+            <div className="page-container" style={{ display: activeTab === "genres" ? "block" : "none" }}>
               <GenreTimelineView
                 filters={filters}
                 activeDataset={activeDataset}
@@ -365,7 +369,14 @@ export default function App() {
           )}
 
           {mountedTabs.has("graph") && (
-            <div style={{ display: activeTab === "graph" ? "block" : "none" }}>
+            <div
+              style={{
+                display: activeTab === "graph" ? "flex" : "none",
+                flex: 1,
+                minHeight: 0,
+                flexDirection: "column",
+              }}
+            >
               <GraphLabView
                 filters={filters}
                 activeDataset={activeDataset}
@@ -383,7 +394,7 @@ export default function App() {
           )}
 
           {mountedTabs.has("habits") && (
-            <div style={{ display: activeTab === "habits" ? "block" : "none" }}>
+            <div className="page-container" style={{ display: activeTab === "habits" ? "block" : "none" }}>
               <HabitsView
                 filters={filters}
                 activeDataset={activeDataset}
@@ -401,22 +412,28 @@ export default function App() {
           )}
 
           {activeTab === "datasets" && (
-            <DatasetsView
-              datasets={datasets}
-              activeDatasetId={filters.datasetId}
-              enrichment={enrichment}
-              spotifyStatus={spotifyStatus}
-              spotifyAuthNotice={spotifyAuthNotice}
-              onDismissSpotifyNotice={() => setSpotifyAuthNotice(null)}
-              onSpotifyStatusChanged={setSpotifyStatus}
-              onRefreshSpotifyStatus={refreshSpotifyStatus}
-              onSelectDataset={handleSelectDataset}
-              onDatasetsChanged={loadDatasets}
-              onRefreshEnrichment={refreshEnrichment}
-            />
+            <div className="page-container">
+              <DatasetsView
+                datasets={datasets}
+                activeDatasetId={filters.datasetId}
+                enrichment={enrichment}
+                spotifyStatus={spotifyStatus}
+                spotifyAuthNotice={spotifyAuthNotice}
+                onDismissSpotifyNotice={() => setSpotifyAuthNotice(null)}
+                onSpotifyStatusChanged={setSpotifyStatus}
+                onRefreshSpotifyStatus={refreshSpotifyStatus}
+                onSelectDataset={handleSelectDataset}
+                onDatasetsChanged={loadDatasets}
+                onRefreshEnrichment={refreshEnrichment}
+              />
+            </div>
           )}
 
-          {activeTab === "help" && <HelpView onNavigateTab={handleSelectTab} />}
+          {activeTab === "help" && (
+            <div className="page-container">
+              <HelpView onNavigateTab={handleSelectTab} />
+            </div>
+          )}
         </main>
       </div>
 

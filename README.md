@@ -18,19 +18,22 @@ All data is stored locally in SQLite—no cloud backend, no tracking, and works 
     - **Outside Your Vibe** — contrasting genre wildcards with a *Try another genre* picker.
     - **Past Genre Throwback** — detects dormant genres from your earlier listening history, pairing fresh discoveries with badged *From your vault* rediscoveries.
   - Persists your **Saved Crate** bookmarks and **Dismissed** items locally in SQLite.
+- **Time Machine (Chronological Era Explorer)**
+  - Interactive 3D perspective sleeve carousel that lets you travel through your **Static Export** history one **Period Card** at a time across **Months, Quarters, or Years** for **Tracks, Artists, or Genres**.
+  - Pairs each period's **Period Top Track** (ranked by listening time or play count) with its 30-second **Audio Preview**, `#2–#5` runners-up liner notes, era-colored atmosphere, and auto-advancing **Journey Mode**.
 - **Rankings & Stats, Release Decades & Uniqueness Score (Analytics Workspace)**
-  - Analytics views default to **Last 12 Months** (Live Spotify when connected) with one-click switching to **All-Time Export**, paired with a global cross-filter bar (date range, min play duration, skipped/non-skipped, shuffle vs. intentional, media type, and broad genre).
+  - Analytics views default to **Last 12 Months** (Live Spotify **Listening Scope** when connected) with one-click switching to **All-Time Export**, paired with a global cross-filter bar (date range, min play duration, skipped/non-skipped, shuffle vs. intentional, media type, and broad genre).
   - Headline KPIs, monthly listening volume, broad genre breakdown, **Release Decade Spread** (in both Live and Static Export modes), and Top Artists / Tracks / Albums ranked by **Plays**, **Hours**, **Span-Weighted Intensity**, and **Album Depth**.
   - **Taste Uniqueness & Popularity Analysis** powered by Deezer (zero-key), Last.fm, or Spotify popularity data, classifying listening across Underground → Mainstream tiers.
-  - Click any artist, track, or album to open an **Entity Inspector Drawer** with full history, timeline, and co-listening connections.
+  - Click any artist, track, album, or genre to open the global **Entity Drawer** with interactive **Timeline Slice** filtering (click, drag-to-zoom, double-click drill-down), co-listening companions, and a hybrid **Entity Info** tab (local telemetry + Wikipedia/MusicBrainz/Last.fm summaries cached locally in SQLite).
 - **Local SQLite & Multi-Dataset Support**
   - Automatically ingests JSON files from `Spotify Extended Streaming History/` on first launch.
   - Drag-and-drop `.zip` or `.json` exports in the UI to add, compare, or switch between multiple profiles/datasets.
 - **Genre Evolution Timeline**
   - Streamgraph, Stacked Hours, and 100% Share views across Years, Quarters, or Months with two-tier **Broad Genre → Subgenre** drill-down.
 - **Relationship Graph Lab**
-  - Interactive force-directed HTML5 Canvas graph (`d3-force`) supporting **Artists / Tracks / Genres** nodes and **Session Co-listening / Era Co-occurrence / Shared Genres** edges.
-  - Configurable Top-N, Min-Plays, Edge-Threshold, and Session-Gap sliders, community clustering, search-to-focus, and year-by-year animated playback.
+  - Interactive force-directed HTML5 Canvas graph (`d3-force`) with circular **Node Artwork** rings supporting **Artists / Tracks / Genres** nodes and **Session Co-listening / Era Co-occurrence / Shared Genres** edges.
+  - Supports **Full Graph** exploration (Top-N, Min-Plays, Edge-Threshold, and Session-Gap tuning, **Cluster** isolation, search-to-focus, and year-by-year animated playback) plus an isolated **Focus View** with **Edge Traversal**, **Neighbor Cross-Links**, **Navigation Trail** breadcrumbs, a compact PiP **Minimap**, hover/focus **Audio Previews**, and the tabbed **Graph Inspector** (Connections, Timeline, and Entity Info).
 - **Listening Habits & Behavior**
   - 7×24 hour-by-weekday heatmap, listening streaks, session duration histogram, top binge days, zero-skip gems vs. most-skipped tracks, artist discovery rate, forgotten favorites, and platform/country history.
 - **Live Spotify Integration (Optional)**
@@ -46,6 +49,7 @@ All data is stored locally in SQLite—no cloud backend, no tracking, and works 
 
 - **Backend:** Python, FastAPI, Uvicorn, SQLite, `httpx`, Pydantic
 - **Frontend:** React 18, TypeScript, Vite, Recharts, `d3-force`, Lucide Icons
+- **Testing:** Playwright (`@playwright/test`, Chromium), `pytest`, Node test runner (`node:test`)
 
 ---
 
@@ -56,29 +60,39 @@ Soundweave/
 ├── backend/
 │   ├── app/
 │   │   ├── main.py            # FastAPI routes & startup ingestion
+│   │   ├── config.py          # Local data paths & app configuration
 │   │   ├── db.py              # SQLite schema & connection helpers
 │   │   ├── ingest.py          # Extended Streaming History JSON/ZIP parser
 │   │   ├── home.py            # Home / Recent listening service (Live + Export)
 │   │   ├── recommendations.py # Zero-key Deezer + Last.fm recommendation engine
-│   │   ├── analytics.py       # Overview, rankings, timelines, habits queries
+│   │   ├── analytics.py       # Overview, rankings, timelines, Time Machine & habits queries
 │   │   ├── graph.py           # Co-listening / co-occurrence graph builder
+│   │   ├── audio_preview.py   # 30s Audio Preview lookup & SQLite cache
+│   │   ├── entity_info.py     # Hybrid local + Wikipedia/MusicBrainz/Last.fm bio cache
 │   │   ├── enrichment.py      # MusicBrainz / Spotify / Last.fm / iTunes enrichment
 │   │   ├── popularity.py      # Deezer / Last.fm popularity & uniqueness scoring
 │   │   ├── taxonomy.py        # Broad genre → subgenre rollup & overrides
 │   │   ├── spotify_auth.py    # Spotify OAuth 2.0 PKCE authentication
 │   │   ├── spotify_live.py    # Live Spotify API views & caching
 │   │   └── cache.py           # Versioned in-memory analytics cache
+│   ├── tests/                 # Backend pytest unit tests
 │   └── requirements.txt
 ├── frontend/
 │   ├── src/
-│   │   ├── components/        # Views (Home, Recommendations, Rankings & Stats, Genres, Graph Lab, Habits, Datasets, Help)
-│   │   ├── api.ts           # Typed API client
+│   │   ├── components/        # Views (Home, Recommendations, Time Machine, Rankings & Stats, Genres, Graph Lab, Habits, Datasets, Help) & overlays
+│   │   ├── api.ts             # Typed API client
 │   │   └── App.tsx
+│   ├── e2e/                   # Multi-scale Playwright visual & layout integration tests + HTML gallery generator
+│   ├── tests/                 # Frontend unit tests (node:test)
+│   ├── playwright.config.ts   # 4 desktop viewport/DPR presets
 │   └── package.json
-├── data/                    # Local SQLite DB & genre_overrides.json (gitignored)
+├── docs/
+│   └── adr/                   # Architecture Decision Records
+├── GLOSSARY.md                # Canonical SoundWeave domain language
+├── data/                      # Local SQLite DB & genre_overrides.json (gitignored)
 ├── Spotify Extended Streaming History/  # Drop your Spotify export here (gitignored)
-├── spot.ipynb               # Exploratory Jupyter notebook
-└── start.ps1                # One-command Windows launcher (backend + frontend)
+├── spot.ipynb                 # Exploratory Jupyter notebook
+└── start.ps1                  # One-command Windows launcher (backend + frontend + worktree DB bootstrap)
 ```
 
 ---
@@ -128,6 +142,57 @@ npm run dev
 
 Open **http://localhost:5173** in your browser.
 
+> **Git worktrees:** When launching from a fresh git worktree, `start.ps1` automatically copies `data/spotify_stats.db` and `data/genre_overrides.json` from the main checkout so your local database is ready immediately without being tracked in git.
+
+---
+
+## Testing & Multi-Scale Visual Verification
+
+### Multi-Scale Playwright Integration Suite (Frontend)
+
+SoundWeave includes a Chromium Playwright suite in `frontend/e2e/` that tests all 9 views and key interactive states (**Entity Drawer** + **Timeline Slice**, **Time Machine** navigation, **Relationship Graph Lab** **Full Graph** / **Focus View** / **Graph Inspector** / popovers, Saved Crate + **Audio Preview** dock, and both **Static Export** & **Live Spotify** scopes) across four browser-chrome-adjusted desktop presets:
+
+- `1280×620 @ 1.5×` (1080p @ 150% display scaling)
+- `1536×750 @ 1.25×` (1080p @ 125% display scaling)
+- `1920×960 @ 1×` (1080p @ 100% display scaling)
+- `2560×1320 @ 1×` (1440p @ 100% display scaling)
+
+Default runs use self-contained offline `page.route` fixtures and synthetic SVG artwork—requiring **zero backend setup, zero internet access, and zero private data**. Each run enforces programmatic invariants (no horizontal overflow, no clipped controls or sidebar items, no overlapping HUDs/overlays, viewport-fit integrity on **Time Machine** and **Relationship Graph Lab**, valid Recharts/canvas DPR sizing, and zero console/page/network errors) and generates a gitignored side-by-side HTML screenshot gallery at `frontend/test-results/visual-audit/index.html`.
+
+**First-time browser install:**
+```powershell
+cd frontend
+npx playwright install chromium
+```
+
+**Run commands (from `frontend/`):**
+```powershell
+npm run test:visual        # Strict offline regression run (fails on any layout/runtime violation) + HTML gallery
+npm run test:visual:audit  # Captures all 84 checks without early-failing so you can inspect every issue in the gallery
+npm run test:visual:real   # Spot-check against your live local backend & data/spotify_stats.db (gitignored output)
+npm run test:visual:gallery # Regenerate index.html from existing capture manifests
+```
+
+### Unit Tests & Production Build
+
+```powershell
+# Backend unit tests
+pytest backend/tests
+
+# Frontend TypeScript + Vite build check
+cd frontend
+npm run build
+```
+
+---
+
+## Documentation & Architecture
+
+- **[GLOSSARY.md](GLOSSARY.md)** — Canonical SoundWeave domain terms (**Listening Scope**, **Entity Drawer**, **Timeline Slice**, **Time Machine**, **Focus View**, **Graph Inspector**, etc.).
+- **Architecture Decision Records (`docs/adr/`)**:
+  - [0001-hybrid-entity-info-cache.md](docs/adr/0001-hybrid-entity-info-cache.md) — Hybrid local-plus-external entity info with SQLite 30-day TTL cache.
+  - [0002-multi-scale-visual-testing.md](docs/adr/0002-multi-scale-visual-testing.md) — Multi-scale visual & layout integration testing with offline Playwright fixtures.
+
 ---
 
 ## Optional: Connecting Live Spotify OAuth
@@ -142,4 +207,4 @@ To enable the **Live Spotify** scope:
 
 ## Privacy
 
-Personal streaming exports (`Spotify Extended Streaming History/`), the local database (`data/spotify_stats.db`), and environment files (`.env`) are all excluded via `.gitignore` so your listening history and credentials stay strictly on your machine.
+Personal streaming exports (`Spotify Extended Streaming History/`), the local database (`data/spotify_stats.db`), environment files (`.env`), and visual test captures (`frontend/test-results/`) are all excluded via `.gitignore` so your listening history, screenshots, and credentials stay strictly on your machine.
