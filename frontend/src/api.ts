@@ -3,8 +3,10 @@ import type {
   Dataset,
   EnrichmentStatus,
   EntityDetail,
+  EntityExternalInfo,
   GenreTimelineResponse,
   GlobalFilters,
+  GraphAudioPreview,
   GraphResponse,
   HabitsResponse,
   HomeRecentResponse,
@@ -302,6 +304,42 @@ export const api = {
       `/api/analytics/entity?${buildQuery(filters, { entity_type: entityType, key })}`,
       bypassCache
     ),
+
+  getEntityExternalInfo: (opts: {
+    entityType: "artist" | "track" | "album" | "genre";
+    key: string;
+    title: string;
+    subtitle?: string;
+    refresh?: boolean;
+  }) => {
+    const params = new URLSearchParams();
+    params.set("entity_type", opts.entityType);
+    params.set("key", opts.key);
+    params.set("title", opts.title);
+    if (opts.subtitle) params.set("subtitle", opts.subtitle);
+    return cachedFetchJson<EntityExternalInfo>(
+      `/api/entity/info?${params.toString()}`,
+      Boolean(opts.refresh)
+    );
+  },
+
+  getGraphAudioPreview: (opts: {
+    entityType: "artist" | "track" | "genre";
+    key: string;
+    title: string;
+    subtitle?: string;
+    datasetId?: number;
+    refresh?: boolean;
+  }) => {
+    const params = new URLSearchParams();
+    params.set("entity_type", opts.entityType);
+    params.set("key", opts.key);
+    params.set("title", opts.title);
+    if (opts.subtitle) params.set("subtitle", opts.subtitle);
+    if (opts.datasetId !== undefined) params.set("dataset_id", String(opts.datasetId));
+    if (opts.refresh) params.set("refresh", "true");
+    return fetchJson<GraphAudioPreview>(`/api/graph/preview?${params.toString()}`);
+  },
 
   getSettings: () => fetchJson<{ settings: PublicSettings }>("/api/settings"),
 

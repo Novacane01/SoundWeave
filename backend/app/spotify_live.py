@@ -1117,6 +1117,8 @@ def get_live_graph(
                         node_meta[tk]["peak_window"] = wk
 
     else:  # node_type == "genre"
+        genre_artist_scores: Dict[str, Counter] = defaultdict(Counter)
+        artist_img_map: Dict[str, Optional[str]] = {}
         for tr in VALID_TIME_RANGES:
             items = (snapshot.get("top_artists") or {}).get(tr) or []
             n = max(len(items), 1)
@@ -1125,15 +1127,19 @@ def get_live_graph(
                 ak = normalize_key(a.get("name"))
                 if not ak:
                     continue
+                if ak not in artist_img_map or not artist_img_map[ak]:
+                    artist_img_map[ak] = _pick_image(a.get("images")) or (local_meta.get(ak) or {}).get("image_url")
                 primary, broads, raws = _resolve_artist_genres(
                     ak, list(a.get("genres") or []), local_meta, overrides
                 )
                 g_list = raws[:3] if raws else ([primary] if primary != "Unclassified" else [])
                 rank_w = float(n - idx + 1)
                 for g in g_list:
-                    node_scores[g] += (rank_w * window_weights[tr]) / max(len(g_list), 1)
+                    score_inc = (rank_w * window_weights[tr]) / max(len(g_list), 1)
+                    node_scores[g] += score_inc
                     node_window_vec[g][wk] += rank_w / max(len(g_list), 1)
                     genre_artist_sets[g].add(ak)
+                    genre_artist_scores[g][ak] += score_inc
                     if g not in node_meta:
                         node_meta[g] = {
                             "label": g,
@@ -1141,9 +1147,21 @@ def get_live_graph(
                             "primary_genre": primary if primary != "Unclassified" else g,
                             "genres": [g],
                             "image_url": None,
+                            "image_urls": [],
                             "peak_window": wk,
                             "best_rank_w": rank_w,
                         }
+
+        for g, meta in node_meta.items():
+            imgs: List[str] = []
+            for ak, _sc in genre_artist_scores[g].most_common(12):
+                url = artist_img_map.get(ak)
+                if url and url not in imgs:
+                    imgs.append(url)
+                    if len(imgs) >= 4:
+                        break
+            meta["image_urls"] = imgs
+            meta["image_url"] = imgs[0] if imgs else None
 
     # Select top_n nodes
     ranked_ids = [
@@ -1284,6 +1302,7 @@ def get_live_graph(
             "last_year": cur_year,
             "peak_month": meta.get("peak_window") or "12m",
             "image_url": meta.get("image_url"),
+            "image_urls": meta.get("image_urls") or ([meta["image_url"]] if meta.get("image_url") else []),
         })
 
     communities_out = []

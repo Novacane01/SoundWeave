@@ -12,20 +12,39 @@ import {
   type SimulationNodeDatum,
 } from "d3-force";
 import {
+  ArrowLeft,
+  ArrowRight,
+  BookOpen,
+  ChevronDown,
+  ChevronUp,
+  Compass,
+  Disc3,
+  ExternalLink,
+  GitBranch,
+  Layers,
+  Map as MapIcon,
   Maximize2,
-  Network,
+  Music2,
   Pause,
   Play,
   RefreshCw,
+  RotateCcw,
   Search,
+  SlidersHorizontal,
   Sparkles,
+  TrendingUp,
+  Volume2,
+  VolumeX,
+  X,
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
+import { Area, AreaChart, ResponsiveContainer, Tooltip as RTooltip, XAxis, YAxis } from "recharts";
 import { api } from "../api";
-import { colorForCommunity, colorForGenre } from "../colors";
+import { colorForCommunity } from "../colors";
 import type {
   Dataset,
+  EntityDetail,
   GlobalFilters,
   GraphNode,
   GraphResponse,
@@ -33,13 +52,23 @@ import type {
   SpotifyConnectionStatus,
 } from "../types";
 import type { SelectedEntity } from "./EntityDrawer";
+import { EntityInfoTab } from "./EntityInfoTab";
+import {
+  distToSegment,
+  drawEntityNode,
+  easeOutCubic,
+  getNodeRingColor,
+  quadPoint,
+  useGraphImageCache,
+} from "./graphArtwork";
 import {
   EmptyLast12mCard,
   ScopeToggleBar,
   StaticFallbackBanner,
   useResolvedScope,
 } from "./ScopeBar";
-import { InfoTip, Tooltip } from "./Tooltip";
+import { Tooltip } from "./Tooltip";
+import { useHoverAudioPreview } from "./useHoverAudioPreview";
 
 interface GraphLabViewProps {
   filters: GlobalFilters;
@@ -55,6 +84,9 @@ interface GraphLabViewProps {
   onGoToEnrichment: () => void;
 }
 
+type ViewMode = "full" | "focus" | "cluster";
+type InspectorTab = "connections" | "timeline" | "info";
+
 interface SimNode extends GraphNode, SimulationNodeDatum {
   radius: number;
   x: number;
@@ -68,6 +100,39 @@ interface SimLink extends SimulationLinkDatum<SimNode> {
   raw_count: number;
   context: string;
 }
+
+interface SpotlightNode {
+  node: GraphNode;
+  x: number;
+  y: number;
+  radius: number;
+  isFocus: boolean;
+  edgeWeight?: number;
+  edgeContext?: string;
+  ctrlX?: number;
+  ctrlY?: number;
+}
+
+interface CrossLinkGeom {
+  source: SpotlightNode;
+  target: SpotlightNode;
+  weight: number;
+  context: string;
+}
+
+interface HoveredEdgeInfo {
+  sourceId: string;
+  targetId: string;
+  sourceLabel: string;
+  targetLabel: string;
+  weight: number;
+  context: string;
+  isCrossLink?: boolean;
+  screenX: number;
+  screenY: number;
+}
+
+const MINIMAP_PREF_KEY = "soundweave_graph_show_minimap";
 
 export const GraphLabView: React.FC<GraphLabViewProps> = ({
   filters,
@@ -92,18 +157,45 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
   const [sessionGapMinutes, setSessionGapMinutes] = useState<number>(30);
   const [searchTerm, setSearchTerm] = useState<string>("");
 
-  // Timeline year scrubber & playback
+  // Timeline year scrubber & playback (Static Export mode)
   const [availableYears, setAvailableYears] = useState<number[]>([]);
   const [playbackYear, setPlaybackYear] = useState<number | null>(null);
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
 
+  // Graph data & loading state
   const [graphData, setGraphData] = useState<GraphResponse | null>(null);
   const [liveRecentPlaysCount, setLiveRecentPlaysCount] = useState<number>(0);
   const [liveRefreshNonce, setLiveRefreshNonce] = useState<number>(0);
   const [loading, setLoading] = useState<boolean>(true);
-  const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+
+  // Navigation & Focus View state
+  const [viewMode, setViewMode] = useState<ViewMode>("full");
+  const [focusedNodeId, setFocusedNodeId] = useState<string | null>(null);
+  const [activeClusterId, setActiveClusterId] = useState<number | null>(null);
+  const [trail, setTrail] = useState<string[]>([]);
+  const [trailIndex, setTrailIndex] = useState<number>(-1);
+  const [inspectorTab, setInspectorTab] = useState<InspectorTab>("connections");
+
+  // Interactive hover & UI popover state
   const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null);
-  const [activeCommunity, setActiveCommunity] = useState<number | null>(null);
+  const [hoveredEdge, setHoveredEdge] = useState<HoveredEdgeInfo | null>(null);
+  const [showTuningPopover, setShowTuningPopover] = useState<boolean>(false);
+  const [showClusterMenu, setShowClusterMenu] = useState<boolean>(false);
+  const [deckCollapsed, setDeckCollapsed] = useState<boolean>(false);
+  const [audioPillExpanded, setAudioPillExpanded] = useState<boolean>(false);
+  const [audioPillHovered, setAudioPillHovered] = useState<boolean>(false);
+  const [showMinimap, setShowMinimap] = useState<boolean>(() => {
+    try {
+      const saved = window.localStorage.getItem(MINIMAP_PREF_KEY);
+      return saved === null ? true : saved === "true";
+    } catch {
+      return true;
+    }
+  });
+
+  // Entity telemetry for Timeline & Info tabs
+  const [entityDetail, setEntityDetail] = useState<EntityDetail | null>(null);
+  const [detailLoading, setDetailLoading] = useState<boolean>(false);
 
   const resolved = useResolvedScope(
     filters,
@@ -122,12 +214,21 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
     }
   };
 
+  // Canvas & simulation refs
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const minimapRef = useRef<HTMLCanvasElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const simRef = useRef<Simulation<SimNode, SimLink> | null>(null);
   const nodesRef = useRef<SimNode[]>([]);
   const linksRef = useRef<SimLink[]>([]);
-  const transformRef = useRef<{ x: number; y: number; k: number }>({ x: 0, y: 0, k: 0.78 });
+  const spotlightRef = useRef<SpotlightNode[]>([]);
+  const crossLinksRef = useRef<CrossLinkGeom[]>([]);
+  const transformRef = useRef<{ x: number; y: number; k: number }>({ x: 0, y: 0, k: 0.82 });
+  const animRafRef = useRef<number | null>(null);
+  const pulseRafRef = useRef<number | null>(null);
+  const audioPulsePhaseRef = useRef<number>(0);
+  const focusProgressRef = useRef<number>(1);
+  const fullFadeRef = useRef<number>(1);
   const dragStateRef = useRef<{
     mode: "none" | "pan" | "node";
     node: SimNode | null;
@@ -138,12 +239,128 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
 
   const lastKeyRef = useRef<string>("");
 
+  const toggleMinimap = useCallback(() => {
+    setShowMinimap((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem(MINIMAP_PREF_KEY, String(next));
+      } catch {
+        // ignore storage restrictions
+      }
+      return next;
+    });
+  }, []);
+
+  // Navigation actions
+  const focusNode = useCallback(
+    (id: string) => {
+      setViewMode("focus");
+      setFocusedNodeId(id);
+      setActiveClusterId(null);
+      setShowClusterMenu(false);
+      setShowTuningPopover(false);
+      setHoveredEdge(null);
+      setTrail((prev) => {
+        if (prev[trailIndex] === id) return prev;
+        const next = [...prev.slice(0, trailIndex + 1), id];
+        setTrailIndex(next.length - 1);
+        return next;
+      });
+    },
+    [trailIndex]
+  );
+
+  const goBack = useCallback(() => {
+    if (trailIndex > 0) {
+      const nextIdx = trailIndex - 1;
+      setTrailIndex(nextIdx);
+      setFocusedNodeId(trail[nextIdx]);
+      setViewMode("focus");
+      setActiveClusterId(null);
+    } else {
+      setViewMode("full");
+      setFocusedNodeId(null);
+    }
+  }, [trail, trailIndex]);
+
+  const goForward = useCallback(() => {
+    if (trailIndex >= 0 && trailIndex < trail.length - 1) {
+      const nextIdx = trailIndex + 1;
+      setTrailIndex(nextIdx);
+      setFocusedNodeId(trail[nextIdx]);
+      setViewMode("focus");
+      setActiveClusterId(null);
+    }
+  }, [trail, trailIndex]);
+
+  const jumpToTrailIndex = useCallback(
+    (idx: number) => {
+      if (idx < 0 || idx >= trail.length) return;
+      setTrailIndex(idx);
+      setFocusedNodeId(trail[idx]);
+      setViewMode("focus");
+      setActiveClusterId(null);
+    },
+    [trail]
+  );
+
+  const focusCluster = useCallback((clusterId: number | null) => {
+    if (clusterId === null) {
+      setActiveClusterId(null);
+      setViewMode("full");
+      return;
+    }
+    setActiveClusterId(clusterId);
+    setFocusedNodeId(null);
+    setViewMode("cluster");
+  }, []);
+
+  const returnToFullGraph = useCallback(() => {
+    setViewMode("full");
+    setFocusedNodeId(null);
+    setActiveClusterId(null);
+    setHoveredEdge(null);
+  }, []);
+
   // Pause animated year playback when tab is hidden
   useEffect(() => {
     if (!isActive && isPlaying) {
       setIsPlaying(false);
     }
   }, [isActive, isPlaying]);
+
+  // Keyboard shortcuts (Escape exits Focus View/popovers; Alt+Left/Right walks Trail)
+  useEffect(() => {
+    if (!isActive) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const inInput =
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable);
+      if (e.key === "Escape") {
+        if (showTuningPopover || showClusterMenu || audioPillExpanded) {
+          setShowTuningPopover(false);
+          setShowClusterMenu(false);
+          setAudioPillExpanded(false);
+        } else if (viewMode !== "full") {
+          returnToFullGraph();
+        }
+        return;
+      }
+      if (!inInput && e.altKey && e.key === "ArrowLeft") {
+        e.preventDefault();
+        goBack();
+      } else if (!inInput && e.altKey && e.key === "ArrowRight") {
+        e.preventDefault();
+        goForward();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [isActive, showTuningPopover, showClusterMenu, audioPillExpanded, viewMode, returnToFullGraph, goBack, goForward]);
 
   // Fetch graph data (debounced lightly when dragging sliders)
   useEffect(() => {
@@ -179,8 +396,14 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
             lastKeyRef.current = reqKey;
             setGraphData(res);
             setLiveRecentPlaysCount(res.recent_plays_count || 0);
-            setSelectedNodeId((prev) => (res.nodes.some((n) => n.id === prev) ? prev : null));
-            setActiveCommunity(null);
+            setFocusedNodeId((prev) => {
+              if (prev && res.nodes.some((n) => n.id === prev)) return prev;
+              setViewMode("full");
+              setTrail([]);
+              setTrailIndex(-1);
+              return null;
+            });
+            setActiveClusterId(null);
           })
           .finally(() => {
             if (active) setLoading(false);
@@ -231,8 +454,14 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
           if (res.available_years.length > 0) {
             setAvailableYears(res.available_years);
           }
-          setSelectedNodeId((prev) => (res.nodes.some((n) => n.id === prev) ? prev : null));
-          setActiveCommunity(null);
+          setFocusedNodeId((prev) => {
+            if (prev && res.nodes.some((n) => n.id === prev)) return prev;
+            setViewMode("full");
+            setTrail([]);
+            setTrailIndex(-1);
+            return null;
+          });
+          setActiveClusterId(null);
         })
         .finally(() => {
           if (active) setLoading(false);
@@ -275,7 +504,7 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
     return () => clearInterval(interval);
   }, [isPlaying, availableYears]);
 
-  // Adjacency map for quick highlight & inspector
+  // Adjacency & node lookups
   const adjacency = useMemo(() => {
     const map = new Map<string, { neighborId: string; weight: number; raw_count: number; context: string }[]>();
     for (const e of graphData?.edges || []) {
@@ -296,7 +525,6 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
     return map;
   }, [graphData]);
 
-  // Matching search node IDs
   const searchMatches = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
     if (!q) return new Set<string>();
@@ -309,17 +537,367 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
     return set;
   }, [searchTerm, graphData]);
 
-  const getNodeColor = useCallback(
-    (n: GraphNode) => {
-      if (colorBy === "genre" && n.primary_genre && n.primary_genre !== "Unclassified") {
-        return colorForGenre(n.primary_genre);
+  const focusedNode = focusedNodeId ? nodeById.get(focusedNodeId) || null : null;
+  const focusedNeighbors = focusedNodeId ? adjacency.get(focusedNodeId) || [] : [];
+  const hoveredNode = hoveredNodeId ? nodeById.get(hoveredNodeId) || null : null;
+
+  const hoverAudio = useHoverAudioPreview({
+    hoveredNode,
+    focusedNode,
+    nodeType,
+    datasetId: activeDataset.id,
+    isActive,
+    keepAlive: audioPillExpanded || audioPillHovered,
+  });
+  const playingNodeId =
+    hoverAudio.previewState.status === "playing" ? hoverAudio.previewState.nodeId : null;
+
+  useEffect(() => {
+    if (hoverAudio.previewState.status === "idle") {
+      setAudioPillExpanded(false);
+    }
+  }, [hoverAudio.previewState.status]);
+
+  // Load entity detail telemetry lazily when Timeline or Info tab is active
+  useEffect(() => {
+    if (!focusedNodeId || (inspectorTab !== "timeline" && inspectorTab !== "info")) {
+      return;
+    }
+    let active = true;
+    setDetailLoading(true);
+    api
+      .getEntityDetail(effectiveStaticFilters, nodeType, focusedNodeId)
+      .then((res) => {
+        if (active) setEntityDetail(res);
+      })
+      .catch(() => {
+        if (active) setEntityDetail(null);
+      })
+      .finally(() => {
+        if (active) setDetailLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [focusedNodeId, inspectorTab, effectiveStaticFilters, nodeType, cacheEpoch]);
+
+  useEffect(() => {
+    if (!focusedNodeId) {
+      setEntityDetail(null);
+    }
+  }, [focusedNodeId]);
+
+  const drawRef = useRef<() => void>(() => {});
+  const drawMinimapRef = useRef<() => void>(() => {});
+  const imgCacheRef = useGraphImageCache(graphData?.nodes, () => drawRef.current());
+
+  // Lightweight audio ripple animation ONLY while a hover preview is actively playing
+  useEffect(() => {
+    if (!playingNodeId) {
+      if (pulseRafRef.current !== null) {
+        cancelAnimationFrame(pulseRafRef.current);
+        pulseRafRef.current = null;
       }
-      return colorForCommunity(n.community);
+      audioPulsePhaseRef.current = 0;
+      drawRef.current();
+      return;
+    }
+    const start = performance.now();
+    const tick = (now: number) => {
+      audioPulsePhaseRef.current = ((now - start) % 1200) / 1200;
+      drawRef.current();
+      pulseRafRef.current = requestAnimationFrame(tick);
+    };
+    pulseRafRef.current = requestAnimationFrame(tick);
+    return () => {
+      if (pulseRafRef.current !== null) {
+        cancelAnimationFrame(pulseRafRef.current);
+        pulseRafRef.current = null;
+      }
+    };
+  }, [playingNodeId]);
+
+  const cancelAnim = useCallback(() => {
+    if (animRafRef.current !== null) {
+      cancelAnimationFrame(animRafRef.current);
+      animRafRef.current = null;
+    }
+  }, []);
+
+  const animateCameraTo = useCallback(
+    (target: { x: number; y: number; k: number }, duration = 360, fadeFullIn = false) => {
+      cancelAnim();
+      const from = { ...transformRef.current };
+      const startTime = performance.now();
+      if (fadeFullIn) fullFadeRef.current = 0.2;
+
+      const step = (now: number) => {
+        const raw = Math.min(1, (now - startTime) / duration);
+        const ease = easeOutCubic(raw);
+        transformRef.current = {
+          x: from.x + (target.x - from.x) * ease,
+          y: from.y + (target.y - from.y) * ease,
+          k: from.k + (target.k - from.k) * ease,
+        };
+        if (fadeFullIn) {
+          fullFadeRef.current = 0.2 + 0.8 * ease;
+        }
+        drawRef.current();
+        if (raw < 1) {
+          animRafRef.current = requestAnimationFrame(step);
+        } else {
+          fullFadeRef.current = 1;
+          animRafRef.current = null;
+        }
+      };
+      animRafRef.current = requestAnimationFrame(step);
     },
-    [colorBy]
+    [cancelAnim]
   );
 
-  // Render function for Canvas
+  // Smoothly animate into Focus View (from Full Graph or via Edge Traversal)
+  useEffect(() => {
+    if (viewMode !== "focus" || !focusedNode || !graphData) {
+      const wasFocused = spotlightRef.current.length > 0;
+      spotlightRef.current = [];
+      crossLinksRef.current = [];
+      if (wasFocused && viewMode === "full") {
+        animateCameraTo({ x: 0, y: 0, k: 0.82 }, 360, true);
+      }
+      return;
+    }
+
+    cancelAnim();
+    setDeckCollapsed(false);
+
+    const prevSpotlight = spotlightRef.current;
+    const isEdgeTraversal = prevSpotlight.length > 0;
+    const startMap = new Map<string, { x: number; y: number; r: number }>();
+
+    if (isEdgeTraversal) {
+      for (const s of prevSpotlight) {
+        startMap.set(s.node.id, { x: s.x, y: s.y, r: s.radius });
+      }
+    } else {
+      for (const n of nodesRef.current) {
+        startMap.set(n.id, { x: n.x, y: n.y, r: n.radius });
+      }
+    }
+
+    const focusOrigin = startMap.get(focusedNode.id) ?? { x: 0, y: -55, r: 22 };
+    const nbrs = focusedNeighbors.slice(0, 12);
+
+    interface TweenItem {
+      ref: SpotlightNode;
+      sx: number;
+      sy: number;
+      sr: number;
+      tx: number;
+      ty: number;
+      tr: number;
+      side: number;
+    }
+
+    const targetCenter: SpotlightNode = {
+      node: focusedNode,
+      x: focusOrigin.x,
+      y: focusOrigin.y,
+      radius: focusOrigin.r,
+      isFocus: true,
+    };
+
+    const list: SpotlightNode[] = [targetCenter];
+    const tweens: TweenItem[] = [
+      {
+        ref: targetCenter,
+        sx: focusOrigin.x,
+        sy: focusOrigin.y,
+        sr: focusOrigin.r,
+        tx: 0,
+        ty: -55,
+        tr: 44,
+        side: 0,
+      },
+    ];
+    const byId = new Map<string, SpotlightNode>();
+
+    nbrs.forEach((nb, idx) => {
+      const target = nodeById.get(nb.neighborId);
+      if (!target) return;
+      const side = idx % 2 === 0 ? 1 : -1;
+      const rankOnSide = Math.floor(idx / 2);
+      const totalOnSide = Math.ceil(nbrs.length / 2);
+      const spreadY = totalOnSide <= 1 ? 0 : (rankOnSide / (totalOnSide - 1) - 0.5) * 280;
+      const distX = 235 + (1 - Math.min(1, nb.weight)) * 125 + (rankOnSide % 2) * 35;
+      const tx = side * distX;
+      const ty = -55 + spreadY;
+      const tr = 19 + Math.min(1, nb.weight) * 11;
+
+      const existing = startMap.get(target.id);
+      const sx = existing ? existing.x : focusOrigin.x + side * 42;
+      const sy = existing ? existing.y : focusOrigin.y + spreadY * 0.25;
+      const sr = existing ? existing.r : 6;
+
+      const item: SpotlightNode = {
+        node: target,
+        x: sx,
+        y: sy,
+        radius: sr,
+        isFocus: false,
+        edgeWeight: nb.weight,
+        edgeContext: nb.context,
+        ctrlX: (targetCenter.x + sx) / 2,
+        ctrlY: (targetCenter.y + sy) / 2,
+      };
+      list.push(item);
+      byId.set(target.id, item);
+      tweens.push({ ref: item, sx, sy, sr, tx, ty, tr, side });
+    });
+
+    const crosses: CrossLinkGeom[] = [];
+    for (const e of graphData.edges) {
+      if (e.source === focusedNode.id || e.target === focusedNode.id) continue;
+      const a = byId.get(e.source);
+      const b = byId.get(e.target);
+      if (a && b) {
+        crosses.push({ source: a, target: b, weight: e.weight, context: e.context });
+      }
+    }
+
+    spotlightRef.current = list;
+    crossLinksRef.current = crosses;
+
+    const fromCam = { ...transformRef.current };
+    const toCam = { x: 0, y: -40, k: 0.92 };
+    const duration = isEdgeTraversal ? 400 : 420;
+    const startTime = performance.now();
+    focusProgressRef.current = 0;
+
+    const tick = (now: number) => {
+      const raw = Math.min(1, (now - startTime) / duration);
+      const ease = easeOutCubic(raw);
+      focusProgressRef.current = ease;
+
+      transformRef.current = {
+        x: fromCam.x + (toCam.x - fromCam.x) * ease,
+        y: fromCam.y + (toCam.y - fromCam.y) * ease,
+        k: fromCam.k + (toCam.k - fromCam.k) * ease,
+      };
+
+      for (const tw of tweens) {
+        tw.ref.x = tw.sx + (tw.tx - tw.sx) * ease;
+        tw.ref.y = tw.sy + (tw.ty - tw.sy) * ease;
+        tw.ref.radius = tw.sr + (tw.tr - tw.sr) * ease;
+        if (!tw.ref.isFocus) {
+          tw.ref.ctrlX = targetCenter.x + (tw.ref.x - targetCenter.x) * 0.48;
+          tw.ref.ctrlY = targetCenter.y + (tw.ref.y - targetCenter.y) * 0.25 + tw.side * -24 * ease;
+        }
+      }
+
+      drawRef.current();
+      if (raw < 1) {
+        animRafRef.current = requestAnimationFrame(tick);
+      } else {
+        focusProgressRef.current = 1;
+        animRafRef.current = null;
+      }
+    };
+
+    animRafRef.current = requestAnimationFrame(tick);
+    return () => cancelAnim();
+  }, [viewMode, focusedNode, focusedNeighbors, nodeById, graphData, cancelAnim, animateCameraTo]);
+
+  // Smoothly zoom camera to cluster bounding box in Cluster Focus
+  useEffect(() => {
+    if (viewMode !== "cluster" || activeClusterId === null) return;
+    const members = nodesRef.current.filter((n) => n.community === activeClusterId);
+    if (members.length === 0) return;
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    for (const m of members) {
+      if (m.x < minX) minX = m.x;
+      if (m.x > maxX) maxX = m.x;
+      if (m.y < minY) minY = m.y;
+      if (m.y > maxY) maxY = m.y;
+    }
+    const cx = (minX + maxX) / 2;
+    const cy = (minY + maxY) / 2;
+    const span = Math.max(150, maxX - minX, maxY - minY);
+    const k = Math.max(0.72, Math.min(1.8, 420 / span));
+    animateCameraTo({ x: -cx * k, y: -cy * k, k }, 380);
+  }, [viewMode, activeClusterId, animateCameraTo]);
+
+  // Draw PiP Minimap
+  const drawMinimap = useCallback(() => {
+    const canvas = minimapRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+
+    const dpr = window.devicePixelRatio || 1;
+    const w = 148;
+    const h = 96;
+    if (canvas.width !== Math.floor(w * dpr)) {
+      canvas.width = Math.floor(w * dpr);
+      canvas.height = Math.floor(h * dpr);
+    }
+
+    ctx.save();
+    ctx.scale(dpr, dpr);
+    ctx.clearRect(0, 0, w, h);
+
+    const nodes = nodesRef.current;
+    if (nodes.length === 0) {
+      ctx.restore();
+      return;
+    }
+
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    for (const n of nodes) {
+      if (n.x < minX) minX = n.x;
+      if (n.x > maxX) maxX = n.x;
+      if (n.y < minY) minY = n.y;
+      if (n.y > maxY) maxY = n.y;
+    }
+    const pad = 10;
+    const scale = Math.min((w - pad * 2) / Math.max(1, maxX - minX), (h - pad * 2) / Math.max(1, maxY - minY));
+    const ox = w / 2 - ((minX + maxX) / 2) * scale;
+    const oy = h / 2 - ((minY + maxY) / 2) * scale;
+
+    const focusNbrSet = new Set<string>();
+    if (focusedNodeId) {
+      focusNbrSet.add(focusedNodeId);
+      for (const nb of adjacency.get(focusedNodeId) || []) focusNbrSet.add(nb.neighborId);
+    }
+
+    ctx.lineWidth = 0.7;
+    for (const link of linksRef.current) {
+      const s = link.source as SimNode;
+      const t = link.target as SimNode;
+      const hot =
+        (focusedNodeId && (s.id === focusedNodeId || t.id === focusedNodeId)) ||
+        (activeClusterId !== null && s.community === activeClusterId && t.community === activeClusterId);
+      ctx.strokeStyle = hot ? "rgba(30,215,96,0.78)" : "rgba(148,163,184,0.15)";
+      ctx.beginPath();
+      ctx.moveTo(s.x * scale + ox, s.y * scale + oy);
+      ctx.lineTo(t.x * scale + ox, t.y * scale + oy);
+      ctx.stroke();
+    }
+
+    for (const n of nodes) {
+      const isFocus = n.id === focusedNodeId;
+      const isHighlight = focusNbrSet.has(n.id) || (activeClusterId !== null && n.community === activeClusterId);
+      ctx.beginPath();
+      ctx.arc(n.x * scale + ox, n.y * scale + oy, isFocus ? 3.8 : isHighlight ? 2.4 : 1.5, 0, Math.PI * 2);
+      ctx.fillStyle = isFocus ? "#ffffff" : isHighlight ? "#1ed760" : "rgba(148,163,184,0.34)";
+      ctx.fill();
+    }
+
+    ctx.restore();
+  }, [adjacency, activeClusterId, focusedNodeId]);
+
+  drawMinimapRef.current = drawMinimap;
+
+  // Main canvas render
   const drawCanvas = useCallback(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -335,10 +913,10 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
     ctx.clearRect(0, 0, width, height);
 
     // Subtle studio dot grid in screen space
-    ctx.fillStyle = "rgba(148, 163, 184, 0.08)";
-    const gridStep = 34;
-    for (let gx = (transformRef.current.x % gridStep + gridStep) % gridStep; gx < width; gx += gridStep) {
-      for (let gy = (transformRef.current.y % gridStep + gridStep) % gridStep; gy < height; gy += gridStep) {
+    ctx.fillStyle = "rgba(148, 163, 184, 0.065)";
+    const gridStep = 36;
+    for (let gx = ((transformRef.current.x % gridStep) + gridStep) % gridStep; gx < width; gx += gridStep) {
+      for (let gy = ((transformRef.current.y % gridStep) + gridStep) % gridStep; gy < height; gy += gridStep) {
         ctx.fillRect(gx, gy, 1.2, 1.2);
       }
     }
@@ -347,113 +925,248 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
     ctx.translate(width / 2 + tx, height / 2 + ty);
     ctx.scale(k, k);
 
-    const focusId = hoveredNodeId || selectedNodeId;
-    const focusNeighbors = new Set<string>();
-    if (focusId) {
-      focusNeighbors.add(focusId);
-      for (const nb of adjacency.get(focusId) || []) {
-        focusNeighbors.add(nb.neighborId);
+    // ── FOCUS VIEW (Curved Wings + Midpoint Edge Pills + Subtle Dashed Neighbor Cross-Links) ──
+    if (viewMode === "focus" && focusedNode && spotlightRef.current.length > 0) {
+      const center = spotlightRef.current[0];
+      const wings = spotlightRef.current.slice(1);
+      const animP = focusProgressRef.current;
+      const pillAlpha = Math.max(0, Math.min(1, (animP - 0.25) / 0.75));
+
+      // Ambient spotlight halo
+      ctx.save();
+      ctx.globalAlpha = animP;
+      const glow = ctx.createRadialGradient(center.x, center.y, 12, center.x, center.y, 270);
+      glow.addColorStop(0, `${getNodeRingColor(center.node, colorBy)}24`);
+      glow.addColorStop(1, "rgba(0,0,0,0)");
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.arc(center.x, center.y, 270, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      // 1. Subtle dashed Neighbor Cross-Links (pill-free until hovered)
+      for (const cl of crossLinksRef.current) {
+        const isClHot =
+          hoveredEdge &&
+          hoveredEdge.isCrossLink &&
+          ((hoveredEdge.sourceId === cl.source.node.id && hoveredEdge.targetId === cl.target.node.id) ||
+            (hoveredEdge.targetId === cl.source.node.id && hoveredEdge.sourceId === cl.target.node.id));
+        const isNodeHot = hoveredNodeId === cl.source.node.id || hoveredNodeId === cl.target.node.id;
+        ctx.save();
+        ctx.globalAlpha = pillAlpha;
+        ctx.beginPath();
+        ctx.moveTo(cl.source.x, cl.source.y);
+        ctx.lineTo(cl.target.x, cl.target.y);
+        ctx.setLineDash([4, 5]);
+        ctx.strokeStyle = isClHot ? "#38bdf8" : isNodeHot ? "rgba(56, 189, 248, 0.55)" : "rgba(148, 163, 184, 0.22)";
+        ctx.lineWidth = (isClHot ? 2.4 : 1.1) / Math.sqrt(k);
+        ctx.stroke();
+        ctx.restore();
       }
+
+      // 2. Direct curved spokes + clickable midpoint edge pills
+      for (const sat of wings) {
+        const isEdgeHot =
+          hoveredEdge &&
+          !hoveredEdge.isCrossLink &&
+          ((hoveredEdge.sourceId === center.node.id && hoveredEdge.targetId === sat.node.id) ||
+            (hoveredEdge.targetId === center.node.id && hoveredEdge.sourceId === sat.node.id));
+        const hot = Boolean(isEdgeHot || hoveredNodeId === sat.node.id);
+        const cx = sat.ctrlX ?? (center.x + sat.x) / 2;
+        const cy = sat.ctrlY ?? (center.y + sat.y) / 2;
+        const w = sat.edgeWeight ?? 0.4;
+
+        ctx.save();
+        ctx.globalAlpha = Math.max(0.25, animP);
+        ctx.beginPath();
+        ctx.moveTo(center.x, center.y);
+        ctx.quadraticCurveTo(cx, cy, sat.x, sat.y);
+        ctx.strokeStyle = hot ? "#1ed760" : "rgba(148, 163, 184, 0.42)";
+        ctx.lineWidth = (hot ? 3.4 : 1.4 + w * 2.3) / Math.sqrt(k);
+        ctx.stroke();
+
+        if (pillAlpha > 0.05) {
+          ctx.globalAlpha = pillAlpha;
+          const mid = quadPoint(center.x, center.y, cx, cy, sat.x, sat.y, 0.52);
+          const rawCtx = sat.edgeContext || `${Math.round(w * 100)}%`;
+          const shortCtx = rawCtx.length > 18 ? `${rawCtx.slice(0, 16)}…` : rawCtx;
+          const pillText = hot ? `→ ${sat.node.label.slice(0, 15)}` : shortCtx;
+
+          ctx.font = `${hot ? "700" : "500"} ${10 / Math.pow(k, 0.28)}px Inter, sans-serif`;
+          const tw = ctx.measureText(pillText).width;
+          const ph = 18;
+          const pw = tw + 13;
+
+          ctx.fillStyle = hot ? "rgba(30, 215, 96, 0.96)" : "rgba(11, 17, 27, 0.92)";
+          ctx.strokeStyle = hot ? "#ffffff" : "rgba(148, 163, 184, 0.28)";
+          ctx.lineWidth = 1 / Math.sqrt(k);
+          ctx.beginPath();
+          ctx.roundRect(mid.x - pw / 2, mid.y - ph / 2, pw, ph, 9);
+          ctx.fill();
+          ctx.stroke();
+
+          ctx.fillStyle = hot ? "#041309" : "#cbd5e1";
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText(pillText, mid.x, mid.y + 0.5);
+        }
+        ctx.restore();
+      }
+
+      // 3. Satellite nodes + Center focused node
+      for (const sat of wings) {
+        if (playingNodeId === sat.node.id) {
+          const p = audioPulsePhaseRef.current;
+          ctx.save();
+          ctx.beginPath();
+          ctx.arc(sat.x, sat.y, sat.radius + (4 + p * 18) / Math.sqrt(Math.max(0.45, k)), 0, Math.PI * 2);
+          ctx.strokeStyle = `rgba(30, 215, 96, ${(1 - p) * 0.78})`;
+          ctx.lineWidth = 2.4 / Math.sqrt(Math.max(0.45, k));
+          ctx.stroke();
+          ctx.restore();
+        }
+        drawEntityNode(ctx, {
+          x: sat.x,
+          y: sat.y,
+          radius: sat.radius,
+          node: sat.node,
+          nodeType,
+          ringColor: getNodeRingColor(sat.node, colorBy),
+          imgCache: imgCacheRef.current,
+          isFocused: false,
+          isHovered: hoveredNodeId === sat.node.id,
+          isSearchHit: searchMatches.has(sat.node.id),
+          alpha: 0.98,
+          zoomK: k,
+          showLabel: true,
+        });
+      }
+
+      if (playingNodeId === center.node.id) {
+        const p = audioPulsePhaseRef.current;
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(center.x, center.y, center.radius + (6 + p * 22) / Math.sqrt(Math.max(0.45, k)), 0, Math.PI * 2);
+        ctx.strokeStyle = `rgba(30, 215, 96, ${(1 - p) * 0.8})`;
+        ctx.lineWidth = 2.6 / Math.sqrt(Math.max(0.45, k));
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      drawEntityNode(ctx, {
+        x: center.x,
+        y: center.y,
+        radius: center.radius,
+        node: center.node,
+        nodeType,
+        ringColor: getNodeRingColor(center.node, colorBy),
+        imgCache: imgCacheRef.current,
+        isFocused: true,
+        isHovered: hoveredNodeId === center.node.id,
+        isSearchHit: false,
+        alpha: 1,
+        zoomK: k,
+        showLabel: true,
+        labelMaxChars: 30,
+      });
+
+      ctx.restore();
+      if (showMinimap) drawMinimapRef.current();
+      return;
     }
 
+    // ── FULL GRAPH / CLUSTER FOCUS ──
+    const fullAlpha = fullFadeRef.current;
     const hasSearch = searchMatches.size > 0;
+    const isCluster = viewMode === "cluster" && activeClusterId !== null;
+    const hoverNbrs = new Set<string>();
+    if (hoveredNodeId) {
+      hoverNbrs.add(hoveredNodeId);
+      for (const nb of adjacency.get(hoveredNodeId) || []) hoverNbrs.add(nb.neighborId);
+    }
 
-    // Draw edges
     for (const link of linksRef.current) {
       const s = link.source as SimNode;
       const t = link.target as SimNode;
       if (s.x === undefined || t.x === undefined) continue;
+      if (isCluster && (s.community !== activeClusterId || t.community !== activeClusterId)) continue;
 
-      const isFocusEdge = focusId && (s.id === focusId || t.id === focusId);
-      const isCommDimmed =
-        activeCommunity !== null && s.community !== activeCommunity && t.community !== activeCommunity;
-      const isSearchDimmed = hasSearch && !searchMatches.has(s.id) && !searchMatches.has(t.id);
-
-      let alpha = 0.14 + link.weight * 0.34;
-      let stroke = "rgba(148, 163, 184, 1)";
-      if (focusId) {
-        if (isFocusEdge) {
-          alpha = 0.65 + link.weight * 0.35;
-          stroke = "#1ed760";
-        } else {
-          alpha = 0.035;
-        }
-      } else if (isCommDimmed || isSearchDimmed) {
-        alpha = 0.03;
-      }
+      const isHovEdge =
+        hoveredEdge &&
+        ((hoveredEdge.sourceId === s.id && hoveredEdge.targetId === t.id) ||
+          (hoveredEdge.targetId === s.id && hoveredEdge.sourceId === t.id));
+      const isHoverIncident = hoveredNodeId && (s.id === hoveredNodeId || t.id === hoveredNodeId);
+      const isDim = (hoveredNodeId && !isHoverIncident) || (hasSearch && !searchMatches.has(s.id) && !searchMatches.has(t.id));
 
       ctx.beginPath();
       ctx.moveTo(s.x, s.y);
       ctx.lineTo(t.x, t.y);
-      ctx.globalAlpha = alpha;
-      ctx.strokeStyle = stroke;
-      ctx.lineWidth = (isFocusEdge ? 1.4 + link.weight * 2.6 : 0.7 + link.weight * 1.8) / Math.sqrt(k);
+      ctx.globalAlpha = (isHovEdge ? 0.98 : isHoverIncident ? 0.78 : isDim ? 0.04 : 0.16 + link.weight * 0.3) * fullAlpha;
+      ctx.strokeStyle = isHovEdge || isHoverIncident ? "#1ed760" : "rgba(148, 163, 184, 1)";
+      ctx.lineWidth = (isHovEdge ? 3 : isHoverIncident ? 1.8 + link.weight * 2 : 0.8 + link.weight * 1.5) / Math.sqrt(k);
       ctx.stroke();
     }
-
     ctx.globalAlpha = 1;
 
-    // Draw nodes
     for (const node of nodesRef.current) {
-      const col = getNodeColor(node);
-      const isSelected = node.id === selectedNodeId;
-      const isHovered = node.id === hoveredNodeId;
-      const isSearchHit = searchMatches.has(node.id);
-      const isDimmed =
-        (focusId && !focusNeighbors.has(node.id)) ||
-        (activeCommunity !== null && node.community !== activeCommunity) ||
-        (hasSearch && !isSearchHit);
-
-      ctx.save();
-      ctx.globalAlpha = isDimmed ? 0.16 : 0.96;
-
-      // Glow ring for highlighted nodes
-      if (isSelected || isHovered || isSearchHit) {
-        ctx.beginPath();
-        ctx.arc(node.x, node.y, node.radius + 5 / Math.sqrt(k), 0, Math.PI * 2);
-        ctx.fillStyle = `${col}38`;
-        ctx.fill();
-      }
-
-      ctx.beginPath();
-      ctx.arc(node.x, node.y, node.radius, 0, Math.PI * 2);
-      ctx.fillStyle = col;
-      ctx.fill();
-
-      ctx.lineWidth = (isSelected || isHovered ? 2.4 : 1.1) / Math.sqrt(k);
-      ctx.strokeStyle = isSelected || isHovered || isSearchHit ? "#ffffff" : "rgba(8, 11, 15, 0.85)";
-      ctx.stroke();
-
-      // Label rendering (show labels for prominent nodes, hovered/selected/search hits, or when zoomed in)
+      if (isCluster && node.community !== activeClusterId) continue;
+      const isHov = node.id === hoveredNodeId;
+      const isHit = searchMatches.has(node.id);
+      const isDim = (hoveredNodeId !== null && !hoverNbrs.has(node.id)) || (hasSearch && !isHit);
       const showLabel =
-        isSelected ||
-        isHovered ||
-        isSearchHit ||
-        (focusId && focusNeighbors.has(node.id)) ||
-        node.radius >= 11.5 ||
-        k >= 1.35;
+        isHov ||
+        isHit ||
+        isCluster ||
+        (hoveredNodeId !== null && hoverNbrs.has(node.id)) ||
+        node.radius >= 15 ||
+        k >= 1.2;
 
-      if (showLabel && !isDimmed) {
-        const fontSize = Math.max(9.5, Math.min(13.5, 11 / Math.pow(k, 0.35)));
-        ctx.font = `${isSelected || isHovered ? "600" : "500"} ${fontSize}px Inter, sans-serif`;
-        ctx.textAlign = "center";
-        ctx.textBaseline = "top";
-        const labelText = node.label.length > 24 ? `${node.label.slice(0, 22)}…` : node.label;
-        const ly = node.y + node.radius + 4 / Math.sqrt(k);
-
-        ctx.fillStyle = "rgba(8, 11, 15, 0.82)";
-        const tw = ctx.measureText(labelText).width;
-        ctx.fillRect(node.x - tw / 2 - 3, ly - 1, tw + 6, fontSize + 3);
-
-        ctx.fillStyle = isSelected || isHovered ? "#ffffff" : "#e2e8f0";
-        ctx.fillText(labelText, node.x, ly);
+      if (playingNodeId === node.id) {
+        const p = audioPulsePhaseRef.current;
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(node.x, node.y, node.radius + (4 + p * 18) / Math.sqrt(Math.max(0.45, k)), 0, Math.PI * 2);
+        ctx.strokeStyle = `rgba(30, 215, 96, ${(1 - p) * 0.8})`;
+        ctx.lineWidth = 2.4 / Math.sqrt(Math.max(0.45, k));
+        ctx.stroke();
+        ctx.restore();
       }
 
-      ctx.restore();
+      drawEntityNode(ctx, {
+        x: node.x,
+        y: node.y,
+        radius: node.radius,
+        node,
+        nodeType,
+        ringColor: getNodeRingColor(node, colorBy),
+        imgCache: imgCacheRef.current,
+        isFocused: false,
+        isHovered: isHov,
+        isSearchHit: isHit,
+        alpha: (isDim ? 0.16 : 0.98) * fullAlpha,
+        zoomK: k,
+        showLabel,
+      });
     }
 
     ctx.restore();
-  }, [adjacency, activeCommunity, getNodeColor, hoveredNodeId, searchMatches, selectedNodeId]);
+    if (isCluster && showMinimap) drawMinimapRef.current();
+  }, [
+    adjacency,
+    activeClusterId,
+    colorBy,
+    focusedNode,
+    hoveredEdge,
+    hoveredNodeId,
+    imgCacheRef,
+    nodeType,
+    playingNodeId,
+    searchMatches,
+    showMinimap,
+    viewMode,
+  ]);
+
+  drawRef.current = drawCanvas;
 
   // Rebuild force simulation when graphData changes
   useEffect(() => {
@@ -471,10 +1184,10 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
     const simNodes: SimNode[] = graphData.nodes.map((n, i) => {
       const old = prevPos.get(n.id);
       const angle = (i / Math.max(1, graphData.nodes.length)) * Math.PI * 2;
-      const dist = 120 + (i % 5) * 28;
+      const dist = 150 + (i % 6) * 30;
       return {
         ...n,
-        radius: 5.5 + Math.sqrt(n.plays / maxPlays) * 16.5,
+        radius: 10.5 + Math.sqrt(n.plays / maxPlays) * 19,
         x: old ? old.x : Math.cos(angle) * dist,
         y: old ? old.y : Math.sin(angle) * dist,
       };
@@ -490,33 +1203,32 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
         "link",
         forceLink<SimNode, SimLink>(simLinks)
           .id((d) => d.id)
-          .distance((d) => 125 - d.weight * 65)
-          .strength((d) => 0.15 + d.weight * 0.55)
+          .distance((d) => 150 - d.weight * 65)
+          .strength((d) => 0.14 + d.weight * 0.5)
       )
-      .force("charge", forceManyBody<SimNode>().strength(-180))
+      .force("charge", forceManyBody<SimNode>().strength(-270))
       .force("center", forceCenter(0, 0))
-      .force("x", forceX<SimNode>(0).strength(0.06))
-      .force("y", forceY<SimNode>(0).strength(0.06))
-      .force("collide", forceCollide<SimNode>().radius((d) => d.radius + 9))
+      .force("x", forceX<SimNode>(0).strength(0.05))
+      .force("y", forceY<SimNode>(0).strength(0.05))
+      .force("collide", forceCollide<SimNode>().radius((d) => d.radius + 12))
       .alphaDecay(0.032)
       .on("tick", () => {
-        drawCanvas();
+        drawRef.current();
       });
 
     simRef.current = sim;
-    drawCanvas();
+    drawRef.current();
 
     return () => {
       sim.stop();
     };
-  }, [graphData]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [graphData]);
 
-  // Redraw when hover/selection/color/search changes
   useEffect(() => {
     drawCanvas();
   }, [drawCanvas]);
 
-  // Resize observer for high-DPI canvas (re-syncs cleanly when hidden tab becomes active)
+  // High-DPI canvas resize observer
   useEffect(() => {
     if (!isActive) return;
     const resize = () => {
@@ -527,10 +1239,10 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
       if (rect.width < 10 || rect.height < 10) return;
       const dpr = window.devicePixelRatio || 1;
       canvas.width = Math.max(300, Math.floor(rect.width * dpr));
-      canvas.height = Math.max(420, Math.floor(rect.height * dpr));
+      canvas.height = Math.max(460, Math.floor(rect.height * dpr));
       canvas.style.width = `${rect.width}px`;
       canvas.style.height = `${rect.height}px`;
-      drawCanvas();
+      drawRef.current();
     };
     const raf = requestAnimationFrame(resize);
     window.addEventListener("resize", resize);
@@ -538,9 +1250,8 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
       cancelAnimationFrame(raf);
       window.removeEventListener("resize", resize);
     };
-  }, [drawCanvas, isActive, showEmptyLast12mFallback, showLiveSpotify]);
+  }, [isActive, showEmptyLast12mFallback, showLiveSpotify]);
 
-  // Screen <-> World coordinate helpers
   const screenToWorld = (clientX: number, clientY: number) => {
     const canvas = canvasRef.current!;
     const rect = canvas.getBoundingClientRect();
@@ -548,30 +1259,105 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
     const sy = clientY - rect.top;
     const { x: tx, y: ty, k } = transformRef.current;
     return {
+      sx,
+      sy,
       wx: (sx - rect.width / 2 - tx) / k,
       wy: (sy - rect.height / 2 - ty) / k,
     };
   };
 
-  const findNodeAt = (wx: number, wy: number): SimNode | null => {
-    for (let i = nodesRef.current.length - 1; i >= 0; i--) {
-      const n = nodesRef.current[i];
-      const dx = wx - n.x;
-      const dy = wy - n.y;
-      const hitR = n.radius + 5 / Math.sqrt(transformRef.current.k);
-      if (dx * dx + dy * dy <= hitR * hitR) return n;
+  const hitTestSpotlight = (wx: number, wy: number) => {
+    const k = transformRef.current.k;
+    for (let i = spotlightRef.current.length - 1; i >= 0; i--) {
+      const item = spotlightRef.current[i];
+      if (Math.hypot(wx - item.x, wy - item.y) <= item.radius + 6 / Math.sqrt(k)) {
+        return { kind: "node" as const, node: item.node };
+      }
+    }
+    const center = spotlightRef.current[0];
+    if (!center) return null;
+    for (const sat of spotlightRef.current.slice(1)) {
+      const cx = sat.ctrlX ?? (center.x + sat.x) / 2;
+      const cy = sat.ctrlY ?? (center.y + sat.y) / 2;
+      const mid = quadPoint(center.x, center.y, cx, cy, sat.x, sat.y, 0.52);
+      const hitPill = Math.abs(wx - mid.x) <= 60 / Math.sqrt(k) && Math.abs(wy - mid.y) <= 13 / Math.sqrt(k);
+      if (hitPill) {
+        return {
+          kind: "edge" as const,
+          source: center.node,
+          target: sat.node,
+          weight: sat.edgeWeight ?? 0.5,
+          context: sat.edgeContext ?? "",
+          isCrossLink: false,
+        };
+      }
+      for (let step = 1; step <= 8; step++) {
+        const p = quadPoint(center.x, center.y, cx, cy, sat.x, sat.y, step / 9);
+        if (Math.hypot(wx - p.x, wy - p.y) <= 14 / Math.sqrt(k)) {
+          return {
+            kind: "edge" as const,
+            source: center.node,
+            target: sat.node,
+            weight: sat.edgeWeight ?? 0.5,
+            context: sat.edgeContext ?? "",
+            isCrossLink: false,
+          };
+        }
+      }
+    }
+    for (const cl of crossLinksRef.current) {
+      const d = distToSegment(wx, wy, cl.source.x, cl.source.y, cl.target.x, cl.target.y);
+      if (d <= 8 / Math.sqrt(k)) {
+        const dA = Math.hypot(wx - cl.source.x, wy - cl.source.y);
+        const dB = Math.hypot(wx - cl.target.x, wy - cl.target.y);
+        return {
+          kind: "edge" as const,
+          source: cl.source.node,
+          target: dA <= dB ? cl.source.node : cl.target.node,
+          otherLabel: cl.target.node.label,
+          weight: cl.weight,
+          context: cl.context,
+          isCrossLink: true,
+        };
+      }
     }
     return null;
   };
 
+  const hitTestFull = (wx: number, wy: number) => {
+    const k = transformRef.current.k;
+    const isCluster = viewMode === "cluster" && activeClusterId !== null;
+    for (let i = nodesRef.current.length - 1; i >= 0; i--) {
+      const n = nodesRef.current[i];
+      if (isCluster && n.community !== activeClusterId) continue;
+      if (Math.hypot(wx - n.x, wy - n.y) <= n.radius + 5 / Math.sqrt(k)) {
+        return { kind: "node" as const, simNode: n };
+      }
+    }
+    let best: { link: SimLink; s: SimNode; t: SimNode; d: number } | null = null;
+    for (const link of linksRef.current) {
+      const s = link.source as SimNode;
+      const t = link.target as SimNode;
+      if (isCluster && (s.community !== activeClusterId || t.community !== activeClusterId)) continue;
+      const d = distToSegment(wx, wy, s.x, s.y, t.x, t.y);
+      if (d <= 9 / Math.sqrt(k) && (!best || d < best.d)) best = { link, s, t, d };
+    }
+    return best ? { kind: "edge" as const, ...best } : null;
+  };
+
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const { wx, wy } = screenToWorld(e.clientX, e.clientY);
-    const hit = findNodeAt(wx, wy);
-    if (hit) {
-      dragStateRef.current = { mode: "node", node: hit, startX: e.clientX, startY: e.clientY, moved: false };
-      hit.fx = hit.x;
-      hit.fy = hit.y;
-      simRef.current?.alphaTarget(0.25).restart();
+    if (viewMode === "focus") {
+      dragStateRef.current = { mode: "pan", node: null, startX: e.clientX, startY: e.clientY, moved: false };
+      (e.target as HTMLElement).setPointerCapture(e.pointerId);
+      return;
+    }
+    const hit = hitTestFull(wx, wy);
+    if (hit?.kind === "node") {
+      dragStateRef.current = { mode: "node", node: hit.simNode, startX: e.clientX, startY: e.clientY, moved: false };
+      hit.simNode.fx = hit.simNode.x;
+      hit.simNode.fy = hit.simNode.y;
+      simRef.current?.alphaTarget(0.22).restart();
     } else {
       dragStateRef.current = { mode: "pan", node: null, startX: e.clientX, startY: e.clientY, moved: false };
     }
@@ -584,7 +1370,10 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
       const { wx, wy } = screenToWorld(e.clientX, e.clientY);
       ds.node.fx = wx;
       ds.node.fy = wy;
-      if (Math.hypot(e.clientX - ds.startX, e.clientY - ds.startY) > 4) ds.moved = true;
+      if (!ds.moved && Math.hypot(e.clientX - ds.startX, e.clientY - ds.startY) > 4) {
+        ds.moved = true;
+        hoverAudio.stopImmediately();
+      }
       drawCanvas();
       return;
     }
@@ -593,30 +1382,95 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
       const dy = e.clientY - ds.startY;
       ds.startX = e.clientX;
       ds.startY = e.clientY;
-      if (Math.abs(dx) > 1 || Math.abs(dy) > 1) ds.moved = true;
+      if (Math.abs(dx) > 1.5 || Math.abs(dy) > 1.5) ds.moved = true;
       transformRef.current.x += dx;
       transformRef.current.y += dy;
       drawCanvas();
       return;
     }
 
-    const { wx, wy } = screenToWorld(e.clientX, e.clientY);
-    const hit = findNodeAt(wx, wy);
-    setHoveredNodeId(hit ? hit.id : null);
+    const { sx, sy, wx, wy } = screenToWorld(e.clientX, e.clientY);
+    if (viewMode === "focus") {
+      const hit = hitTestSpotlight(wx, wy);
+      if (hit?.kind === "node") {
+        setHoveredNodeId(hit.node.id);
+        setHoveredEdge(null);
+      } else if (hit?.kind === "edge") {
+        setHoveredNodeId(null);
+        setHoveredEdge({
+          sourceId: hit.source.id,
+          targetId: hit.target.id,
+          sourceLabel: hit.source.label,
+          targetLabel: "otherLabel" in hit && hit.otherLabel ? hit.otherLabel : hit.target.label,
+          weight: hit.weight,
+          context: hit.context,
+          isCrossLink: hit.isCrossLink,
+          screenX: sx,
+          screenY: sy,
+        });
+      } else {
+        setHoveredNodeId(null);
+        setHoveredEdge(null);
+      }
+      return;
+    }
+
+    const hit = hitTestFull(wx, wy);
+    if (hit?.kind === "node") {
+      setHoveredNodeId(hit.simNode.id);
+      setHoveredEdge(null);
+    } else if (hit?.kind === "edge") {
+      setHoveredNodeId(null);
+      setHoveredEdge({
+        sourceId: hit.s.id,
+        targetId: hit.t.id,
+        sourceLabel: hit.s.label,
+        targetLabel: hit.t.label,
+        weight: hit.link.weight,
+        context: hit.link.context,
+        screenX: sx,
+        screenY: sy,
+      });
+    } else {
+      setHoveredNodeId(null);
+      setHoveredEdge(null);
+    }
   };
 
   const handlePointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const ds = dragStateRef.current;
+    const { wx, wy } = screenToWorld(e.clientX, e.clientY);
+
     if (ds.mode === "node" && ds.node) {
       if (!ds.moved) {
-        setSelectedNodeId(ds.node.id);
+        focusNode(ds.node.id);
       }
       ds.node.fx = null;
       ds.node.fy = null;
       simRef.current?.alphaTarget(0);
     } else if (ds.mode === "pan" && !ds.moved) {
-      setSelectedNodeId(null);
+      if (viewMode === "focus") {
+        const hit = hitTestSpotlight(wx, wy);
+        if (hit?.kind === "node") {
+          if (hit.node.id !== focusedNodeId) focusNode(hit.node.id);
+        } else if (hit?.kind === "edge") {
+          focusNode(hit.target.id);
+        } else {
+          returnToFullGraph();
+        }
+      } else {
+        const hit = hitTestFull(wx, wy);
+        if (hit?.kind === "edge") {
+          const dS = Math.hypot(wx - hit.s.x, wy - hit.s.y);
+          const dT = Math.hypot(wx - hit.t.x, wy - hit.t.y);
+          focusNode(dS <= dT ? hit.s.id : hit.t.id);
+        } else if (viewMode === "cluster") {
+          returnToFullGraph();
+          animateCameraTo({ x: 0, y: 0, k: 0.82 }, 340);
+        }
+      }
     }
+
     dragStateRef.current = { mode: "none", node: null, startX: 0, startY: 0, moved: false };
     try {
       (e.target as HTMLElement).releasePointerCapture(e.pointerId);
@@ -628,35 +1482,34 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
   const handleWheel = (e: React.WheelEvent<HTMLCanvasElement>) => {
     e.preventDefault();
     const factor = e.deltaY < 0 ? 1.14 : 0.88;
-    const nextK = Math.max(0.28, Math.min(4.2, transformRef.current.k * factor));
-    transformRef.current.k = nextK;
+    transformRef.current.k = Math.max(0.3, Math.min(4.0, transformRef.current.k * factor));
     drawCanvas();
   };
 
   const zoomBy = (factor: number) => {
-    transformRef.current.k = Math.max(0.28, Math.min(4.2, transformRef.current.k * factor));
+    transformRef.current.k = Math.max(0.3, Math.min(4.0, transformRef.current.k * factor));
     drawCanvas();
   };
 
   const resetCamera = () => {
-    transformRef.current = { x: 0, y: 0, k: 0.78 };
-    drawCanvas();
+    animateCameraTo(
+      { x: 0, y: viewMode === "focus" ? -40 : 0, k: viewMode === "focus" ? 0.92 : 0.82 },
+      300
+    );
   };
 
-  const focusNode = (id: string) => {
-    const simNode = nodesRef.current.find((n) => n.id === id);
-    if (!simNode) return;
-    setSelectedNodeId(id);
-    transformRef.current = {
-      x: -simNode.x * 1.45,
-      y: -simNode.y * 1.45,
-      k: 1.45,
-    };
-    drawCanvas();
-  };
-
-  const selectedNode = selectedNodeId ? nodeById.get(selectedNodeId) || null : null;
-  const selectedNeighbors = selectedNodeId ? adjacency.get(selectedNodeId) || [] : [];
+  const accent = focusedNode ? getNodeRingColor(focusedNode, colorBy) : "#1ed760";
+  const hasYears = !showLiveSpotify && availableYears.length > 1;
+  const minimapBottomOffset = focusedNode ? (deckCollapsed ? 82 : 262) : 14;
+  const canGoBack = trailIndex > 0;
+  const canGoForward = trailIndex >= 0 && trailIndex < trail.length - 1;
+  const focusedNeighborLabels = useMemo(
+    () =>
+      focusedNeighbors
+        .map((nb) => nodeById.get(nb.neighborId)?.label)
+        .filter((x): x is string => Boolean(x)),
+    [focusedNeighbors, nodeById]
+  );
 
   const modeSwitcherBar = (
     <ScopeToggleBar
@@ -686,7 +1539,7 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
   }
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+    <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
       {modeSwitcherBar}
 
       {scopeMode === "last12m" && !resolved.isSpotifyConnected && (
@@ -697,242 +1550,6 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
           onGoToConnect={onGoToEnrichment}
         />
       )}
-
-      {/* Control Toolbar */}
-      <div
-        className="card"
-        style={{
-          padding: "14px 18px",
-          borderColor: showLiveSpotify ? "rgba(30,215,96,0.28)" : undefined,
-        }}
-      >
-        <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
-          <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 10 }}>
-            <div style={{ display: "flex", alignItems: "center", gap: 6, marginRight: 4 }}>
-              <Network size={16} color="#1ed760" />
-              <strong style={{ fontFamily: "var(--font-display)", fontSize: 15 }}>
-                {showLiveSpotify ? "Live Relationship Graph" : "Relationship Graph Lab"}
-              </strong>
-            </div>
-
-            <div className="seg-control">
-              {(["artist", "track", "genre"] as const).map((nt) => (
-                <button
-                  key={nt}
-                  className={`seg-btn ${nodeType === nt ? "active" : ""}`}
-                  onClick={() => setNodeType(nt)}
-                  style={{ textTransform: "capitalize" }}
-                >
-                  {nt}s
-                </button>
-              ))}
-            </div>
-
-            <div className="seg-control">
-              <Tooltip
-                content={
-                  showLiveSpotify
-                    ? `Connects nodes co-played in your locally archived Spotify recent sessions (${liveRecentPlaysCount} plays archived).`
-                    : "Connects nodes played within 4 tracks of each other in the same listening session, normalized by geometric mean of plays."
-                }
-              >
-                <button
-                  className={`seg-btn ${activeEdgeMode === "session" ? "active" : ""}`}
-                  onClick={() => setActiveEdgeMode("session")}
-                >
-                  {showLiveSpotify ? "Recent Sessions" : "Session Co-listening"}
-                </button>
-              </Tooltip>
-              <Tooltip
-                content={
-                  showLiveSpotify
-                    ? "Connects nodes whose rank intensity peaks across the same Spotify windows (12m / 6m / 4w) plus genre affinity."
-                    : "Connects nodes whose monthly listening curves peak during the same eras (cosine similarity over monthly plays)."
-                }
-              >
-                <button
-                  className={`seg-btn ${activeEdgeMode === "era" ? "active" : ""}`}
-                  onClick={() => setActiveEdgeMode("era")}
-                >
-                  {showLiveSpotify ? "Window Momentum" : "Era Co-occurrence"}
-                </button>
-              </Tooltip>
-              <Tooltip content="Connects nodes sharing overlapping subgenre & broad genre tags (weighted cosine similarity, or shared-artist overlap in Genres mode).">
-                <button
-                  className={`seg-btn ${activeEdgeMode === "genre" ? "active" : ""}`}
-                  onClick={() => setActiveEdgeMode("genre")}
-                >
-                  Shared Genres
-                </button>
-              </Tooltip>
-            </div>
-
-            <div className="seg-control">
-              <Tooltip content="Color nodes by automatically detected communities (Weighted Label Propagation).">
-                <button
-                  className={`seg-btn ${colorBy === "community" ? "active" : ""}`}
-                  onClick={() => setColorBy("community")}
-                >
-                  Color: Cluster
-                </button>
-              </Tooltip>
-              <Tooltip content="Color nodes by their primary broad genre (falls back to cluster color if unclassified).">
-                <button
-                  className={`seg-btn ${colorBy === "genre" ? "active" : ""}`}
-                  onClick={() => setColorBy("genre")}
-                >
-                  Color: Genre
-                </button>
-              </Tooltip>
-            </div>
-          </div>
-
-          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-            {showLiveSpotify && (
-              <button
-                className="btn"
-                onClick={() => setLiveRefreshNonce((n) => n + 1)}
-                disabled={loading}
-                style={{ padding: "5px 10px", fontSize: 12 }}
-              >
-                <RefreshCw size={13} className={loading ? "spin-icon" : undefined} />
-                Sync
-              </button>
-            )}
-            <div style={{ position: "relative" }}>
-              <Search
-                size={13}
-                style={{ position: "absolute", left: 9, top: "50%", transform: "translateY(-50%)", color: "var(--text-muted)" }}
-              />
-              <input
-                className="input"
-                placeholder="Search node..."
-                value={searchTerm}
-                onChange={(e) => setSearchTerm(e.target.value)}
-                style={{ paddingLeft: 28, width: 170 }}
-              />
-            </div>
-          </div>
-        </div>
-
-        {/* Sliders Row */}
-        <div
-          style={{
-            display: "flex",
-            flexWrap: "wrap",
-            gap: 18,
-            alignItems: "center",
-            marginTop: 12,
-            paddingTop: 12,
-            borderTop: "1px solid var(--border-subtle)",
-            fontSize: 12,
-            color: "var(--text-secondary)",
-          }}
-        >
-          <div style={{ display: "flex", alignItems: "center", gap: 7 }}>
-            <span style={{ display: "inline-flex", alignItems: "center" }}>
-              Top Nodes
-              <InfoTip content="Maximum number of top nodes included in the graph (20–150). Fewer nodes = cleaner layout." />
-            </span>
-            <input type="range" min={20} max={150} step={5} value={topN} onChange={(e) => setTopN(Number(e.target.value))} style={{ width: 88 }} />
-            <span className="mono" style={{ color: "var(--text-primary)", minWidth: 26 }}>{topN}</span>
-          </div>
-
-          {!showLiveSpotify && (
-            <div style={{ display: "flex", alignItems: "center", gap: 7 }}>
-              <span style={{ display: "inline-flex", alignItems: "center" }}>
-                Min Plays
-                <InfoTip content="Minimum play count required for a node to enter the graph. Automatically halved (min 2) when viewing a single year." />
-              </span>
-              <input type="range" min={1} max={40} value={minPlays} onChange={(e) => setMinPlays(Number(e.target.value))} style={{ width: 78 }} />
-              <span className="mono" style={{ color: "var(--text-primary)", minWidth: 20 }}>{minPlays}</span>
-            </div>
-          )}
-
-          <div style={{ display: "flex", alignItems: "center", gap: 7 }}>
-            <span style={{ display: "inline-flex", alignItems: "center" }}>
-              Edge Threshold
-              <InfoTip content="Minimum normalized connection strength (0.04–0.75) needed to draw an edge. Raise to isolate tight clusters; lower to reveal looser bridges." />
-            </span>
-            <input
-              type="range"
-              min={0.04}
-              max={0.75}
-              step={0.02}
-              value={minEdgeWeight}
-              onChange={(e) => setMinEdgeWeight(Number(e.target.value))}
-              style={{ width: 88 }}
-            />
-            <span className="mono" style={{ color: "var(--text-primary)", minWidth: 32 }}>{minEdgeWeight.toFixed(2)}</span>
-          </div>
-
-          {activeEdgeMode === "session" && (
-            <div style={{ display: "flex", alignItems: "center", gap: 7 }}>
-              <span style={{ display: "inline-flex", alignItems: "center" }}>
-                Session Gap
-                <InfoTip content="Maximum minutes between plays to count them as part of the same listening session." />
-              </span>
-              <input
-                type="range"
-                min={5}
-                max={90}
-                step={5}
-                value={sessionGapMinutes}
-                onChange={(e) => setSessionGapMinutes(Number(e.target.value))}
-                style={{ width: 78 }}
-              />
-              <span className="mono" style={{ color: "var(--text-primary)", minWidth: 32 }}>{sessionGapMinutes}m</span>
-            </div>
-          )}
-
-          {/* Animated Year Playback Scrubber (static mode only) */}
-          {!showLiveSpotify && availableYears.length > 1 && (
-            <div
-              style={{
-                marginLeft: "auto",
-                display: "flex",
-                alignItems: "center",
-                gap: 8,
-                padding: "4px 10px",
-                borderRadius: 8,
-                background: "rgba(30,215,96,0.06)",
-                border: "1px solid rgba(30,215,96,0.18)",
-              }}
-            >
-              <Tooltip content="Step through your listening history year-by-year to watch clusters form and shift. Drag the slider to leftmost for All Years.">
-                <button
-                  className="btn btn-primary"
-                  style={{ padding: "4px 9px", fontSize: 11.5 }}
-                  onClick={() => {
-                    if (!isPlaying && playbackYear === null) {
-                      setPlaybackYear(availableYears[0]);
-                    }
-                    setIsPlaying((p) => !p);
-                  }}
-                >
-                  {isPlaying ? <Pause size={12} /> : <Play size={12} />}
-                  {isPlaying ? "Pause" : "Animate"}
-                </button>
-              </Tooltip>
-              <input
-                type="range"
-                min={0}
-                max={availableYears.length}
-                value={playbackYear === null ? 0 : availableYears.indexOf(playbackYear) + 1}
-                onChange={(e) => {
-                  const v = Number(e.target.value);
-                  setIsPlaying(false);
-                  setPlaybackYear(v === 0 ? null : availableYears[v - 1]);
-                }}
-                style={{ width: 105 }}
-              />
-              <span className="mono" style={{ color: "var(--accent-emerald)", fontWeight: 600, minWidth: 56 }}>
-                {playbackYear ?? "All Yrs"}
-              </span>
-            </div>
-          )}
-        </div>
-      </div>
 
       {showLiveSpotify && activeEdgeMode === "session" && (graphData?.stats.edge_count ?? 0) < 3 && (
         <div className="notice-banner" style={{ marginBottom: 0 }}>
@@ -963,240 +1580,1315 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
         </div>
       )}
 
-      {/* Main Graph Canvas + Inspector Panel */}
-      <div style={{ display: "grid", gridTemplateColumns: "1fr 320px", gap: 14, minHeight: 480, height: "calc(100vh - 290px)" }}>
-        <div
-          ref={containerRef}
-          className="card"
+      {/* Full-Bleed Graph Stage */}
+      <div
+        ref={containerRef}
+        className="card"
+        style={{
+          padding: 0,
+          position: "relative",
+          overflow: "hidden",
+          height: "calc(100vh - 200px)",
+          minHeight: 560,
+          borderColor: showLiveSpotify ? "rgba(30,215,96,0.28)" : undefined,
+          background: "radial-gradient(circle at 50% 38%, rgba(19, 30, 46, 0.96), rgba(6, 9, 14, 0.99))",
+        }}
+      >
+        <canvas
+          ref={canvasRef}
+          onPointerDown={handlePointerDown}
+          onPointerMove={handlePointerMove}
+          onPointerUp={handlePointerUp}
+          onPointerLeave={() => {
+            setHoveredNodeId(null);
+            setHoveredEdge(null);
+          }}
+          onWheel={handleWheel}
           style={{
-            padding: 0,
-            position: "relative",
-            overflow: "hidden",
-            minHeight: 480,
-            height: "100%",
-            background: "radial-gradient(circle at 50% 45%, rgba(20, 29, 43, 0.92), rgba(8, 11, 16, 0.98))",
+            display: "block",
+            cursor: hoveredNodeId || hoveredEdge ? "pointer" : "grab",
+            touchAction: "none",
+          }}
+        />
+
+        {/* Floating Top-Left Glass Controls */}
+        <div
+          style={{
+            position: "absolute",
+            top: 14,
+            left: 14,
+            display: "flex",
+            flexDirection: "column",
+            alignItems: "flex-start",
+            gap: 8,
+            zIndex: 22,
           }}
         >
-          <canvas
-            ref={canvasRef}
-            onPointerDown={handlePointerDown}
-            onPointerMove={handlePointerMove}
-            onPointerUp={handlePointerUp}
-            onWheel={handleWheel}
-            style={{ display: "block", cursor: hoveredNodeId ? "pointer" : "grab", touchAction: "none" }}
-          />
-
-          {/* Top-left telemetry badge */}
           <div
             style={{
-              position: "absolute",
-              top: 12,
-              left: 12,
               display: "flex",
-              gap: 6,
-              pointerEvents: "none",
+              flexWrap: "wrap",
+              alignItems: "center",
+              gap: 8,
+              background: "rgba(10, 15, 24, 0.86)",
+              backdropFilter: "blur(14px)",
+              border: "1px solid var(--border-subtle)",
+              borderRadius: 12,
+              padding: "6px 8px",
             }}
           >
-            <span className="pill" style={{ background: "rgba(8,11,15,0.82)" }}>
-              <span className="mono" style={{ color: "var(--accent-emerald)" }}>{graphData?.stats.node_count ?? 0}</span> nodes
-            </span>
-            <span className="pill" style={{ background: "rgba(8,11,15,0.82)" }}>
-              <span className="mono" style={{ color: "var(--accent-cyan)" }}>{graphData?.stats.edge_count ?? 0}</span> edges
-            </span>
-            <span className="pill" style={{ background: "rgba(8,11,15,0.82)" }}>
-              <span className="mono">{graphData?.stats.community_count ?? 0}</span> clusters
-            </span>
-            {loading && <span className="pill pill-emerald">Updating...</span>}
-          </div>
+            <div className="seg-control">
+              {(["artist", "track", "genre"] as const).map((nt) => (
+                <button
+                  key={nt}
+                  className={`seg-btn ${nodeType === nt ? "active" : ""}`}
+                  onClick={() => setNodeType(nt)}
+                  style={{ textTransform: "capitalize", fontSize: 11.5 }}
+                >
+                  {nt}s
+                </button>
+              ))}
+            </div>
 
-          {/* Bottom-right zoom controls */}
-          <div style={{ position: "absolute", bottom: 12, right: 12, display: "flex", gap: 6 }}>
-            <Tooltip content="Zoom in">
-              <button className="btn" onClick={() => zoomBy(1.25)} style={{ padding: 7 }}>
-                <ZoomIn size={14} />
-              </button>
-            </Tooltip>
-            <Tooltip content="Zoom out">
-              <button className="btn" onClick={() => zoomBy(0.8)} style={{ padding: 7 }}>
-                <ZoomOut size={14} />
-              </button>
-            </Tooltip>
-            <Tooltip content="Reset camera position & zoom">
-              <button className="btn" onClick={resetCamera} style={{ padding: 7 }}>
-                <Maximize2 size={14} />
-              </button>
-            </Tooltip>
-          </div>
+            <div className="seg-control">
+              <Tooltip
+                content={
+                  showLiveSpotify
+                    ? `Connects nodes co-played in your locally archived Spotify recent sessions (${liveRecentPlaysCount} plays archived).`
+                    : "Connects nodes played within 4 tracks of each other in the same listening session."
+                }
+              >
+                <button
+                  className={`seg-btn ${activeEdgeMode === "session" ? "active" : ""}`}
+                  onClick={() => setActiveEdgeMode("session")}
+                  style={{ fontSize: 11.5 }}
+                >
+                  {showLiveSpotify ? "Recent" : "Sessions"}
+                </button>
+              </Tooltip>
+              <Tooltip
+                content={
+                  showLiveSpotify
+                    ? "Connects nodes whose rank intensity peaks across the same Spotify windows (12m / 6m / 4w)."
+                    : "Connects nodes whose monthly listening curves peak during the same eras."
+                }
+              >
+                <button
+                  className={`seg-btn ${activeEdgeMode === "era" ? "active" : ""}`}
+                  onClick={() => setActiveEdgeMode("era")}
+                  style={{ fontSize: 11.5 }}
+                >
+                  {showLiveSpotify ? "Momentum" : "Era"}
+                </button>
+              </Tooltip>
+              <Tooltip content="Connects nodes sharing overlapping subgenre & broad genre tags.">
+                <button
+                  className={`seg-btn ${activeEdgeMode === "genre" ? "active" : ""}`}
+                  onClick={() => setActiveEdgeMode("genre")}
+                  style={{ fontSize: 11.5 }}
+                >
+                  Genres
+                </button>
+              </Tooltip>
+            </div>
 
-          {/* Hover hint */}
-          <div
-            style={{
-              position: "absolute",
-              bottom: 12,
-              left: 12,
-              fontSize: 11,
-              color: "var(--text-muted)",
-              pointerEvents: "none",
-              background: "rgba(8,11,15,0.7)",
-              padding: "4px 8px",
-              borderRadius: 6,
-            }}
-          >
-            Drag nodes · Scroll to zoom · Click any node to inspect connections
-          </div>
-        </div>
+            <div style={{ position: "relative" }}>
+              <Search
+                size={12}
+                style={{ position: "absolute", left: 8, top: "50%", transform: "translateY(-50%)", color: "var(--text-muted)" }}
+              />
+              <input
+                className="input"
+                placeholder="Jump to node..."
+                value={searchTerm}
+                onChange={(e) => setSearchTerm(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && searchMatches.size > 0) {
+                    focusNode(Array.from(searchMatches)[0]);
+                  }
+                }}
+                style={{ paddingLeft: 25, width: 148, height: 28, fontSize: 12 }}
+              />
+            </div>
 
-        {/* Right Inspector & Cluster Legend */}
-        <div className="card" style={{ display: "flex", flexDirection: "column", gap: 14, maxHeight: 620, overflowY: "auto" }}>
-          {selectedNode ? (
-            <>
-              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-                <span className="pill pill-emerald" style={{ textTransform: "uppercase", fontSize: 10 }}>
-                  Selected {nodeType}
-                </span>
+            <button
+              className={`btn ${showTuningPopover ? "btn-primary" : ""}`}
+              onClick={() => {
+                setShowTuningPopover((v) => !v);
+                setShowClusterMenu(false);
+              }}
+              style={{ padding: "4px 9px", fontSize: 11.5 }}
+            >
+              <SlidersHorizontal size={12} /> Tune
+            </button>
+
+            {showLiveSpotify && (
+              <Tooltip content="Sync fresh live Spotify snapshot">
                 <button
                   className="btn"
-                  style={{ padding: "4px 9px", fontSize: 11.5 }}
-                  onClick={() => onInspect({ type: nodeType, key: selectedNode.id })}
+                  onClick={() => setLiveRefreshNonce((n) => n + 1)}
+                  disabled={loading}
+                  style={{ padding: "4px 8px", fontSize: 11.5 }}
                 >
-                  Full Timeline →
+                  <RefreshCw size={12} className={loading ? "spin-icon" : undefined} />
                 </button>
-              </div>
+              </Tooltip>
+            )}
+          </div>
 
-              <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                {selectedNode.image_url ? (
-                  <img src={selectedNode.image_url} alt={selectedNode.label} className="thumb" style={{ width: 44, height: 44 }} />
-                ) : (
-                  <div
-                    className="thumb-placeholder"
+          {/* Telemetry pills (Full Graph) OR clickable Navigation Trail breadcrumbs (Focus View) */}
+          {viewMode === "focus" && trail.length > 0 ? (
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: 4,
+                background: "rgba(8, 12, 18, 0.86)",
+                backdropFilter: "blur(12px)",
+                border: "1px solid var(--border-subtle)",
+                padding: "4px 10px",
+                borderRadius: 99,
+                fontSize: 11.5,
+              }}
+            >
+              <button
+                onClick={returnToFullGraph}
+                style={{
+                  border: "none",
+                  background: "transparent",
+                  color: "var(--text-muted)",
+                  cursor: "pointer",
+                  padding: "1px 3px",
+                  fontSize: 11.5,
+                }}
+              >
+                Full Graph
+              </button>
+              {trail.slice(Math.max(0, trailIndex - 3), trailIndex + 1).map((tid, localIdx) => {
+                const realIdx = Math.max(0, trailIndex - 3) + localIdx;
+                const n = nodeById.get(tid);
+                const isCurrent = realIdx === trailIndex;
+                return (
+                  <React.Fragment key={`${tid}-${realIdx}`}>
+                    <span style={{ color: "var(--text-muted)" }}>›</span>
+                    <button
+                      onClick={() => jumpToTrailIndex(realIdx)}
+                      style={{
+                        border: "none",
+                        background: "transparent",
+                        color: isCurrent ? "#1ed760" : "var(--text-secondary)",
+                        fontWeight: isCurrent ? 700 : 500,
+                        cursor: "pointer",
+                        padding: "1px 3px",
+                        fontSize: 11.5,
+                      }}
+                    >
+                      {n?.label || tid}
+                    </button>
+                  </React.Fragment>
+                );
+              })}
+            </div>
+          ) : (
+            <div style={{ display: "flex", alignItems: "center", gap: 6, pointerEvents: "none" }}>
+              <span className="pill" style={{ background: "rgba(8,11,15,0.82)" }}>
+                <span className="mono" style={{ color: "var(--accent-emerald)" }}>{graphData?.stats.node_count ?? 0}</span> nodes
+              </span>
+              <span className="pill" style={{ background: "rgba(8,11,15,0.82)" }}>
+                <span className="mono" style={{ color: "var(--accent-cyan)" }}>{graphData?.stats.edge_count ?? 0}</span> edges
+              </span>
+              {loading && <span className="pill pill-emerald">Updating...</span>}
+            </div>
+          )}
+        </div>
+
+        {/* Collapsible Tune Popover */}
+        {showTuningPopover && (
+          <div
+            style={{
+              position: "absolute",
+              top: 64,
+              left: 14,
+              width: 295,
+              background: "rgba(10, 15, 24, 0.96)",
+              backdropFilter: "blur(16px)",
+              border: "1px solid var(--border-strong)",
+              borderRadius: 12,
+              padding: 14,
+              display: "flex",
+              flexDirection: "column",
+              gap: 11,
+              zIndex: 35,
+              fontSize: 12,
+            }}
+          >
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <strong>Graph Tuning</strong>
+              <button className="btn" style={{ padding: 3 }} onClick={() => setShowTuningPopover(false)}>
+                <X size={12} />
+              </button>
+            </div>
+            <label style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <span>Top Nodes ({topN})</span>
+              <input type="range" min={20} max={150} step={5} value={topN} onChange={(e) => setTopN(Number(e.target.value))} />
+            </label>
+            {!showLiveSpotify && (
+              <label style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                <span>Min Plays ({minPlays})</span>
+                <input type="range" min={1} max={40} value={minPlays} onChange={(e) => setMinPlays(Number(e.target.value))} />
+              </label>
+            )}
+            <label style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <span>Edge Min ({minEdgeWeight.toFixed(2)})</span>
+              <input
+                type="range"
+                min={0.04}
+                max={0.75}
+                step={0.02}
+                value={minEdgeWeight}
+                onChange={(e) => setMinEdgeWeight(Number(e.target.value))}
+              />
+            </label>
+            {activeEdgeMode === "session" && (
+              <label style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                <span>Session Gap ({sessionGapMinutes}m)</span>
+                <input
+                  type="range"
+                  min={5}
+                  max={90}
+                  step={5}
+                  value={sessionGapMinutes}
+                  onChange={(e) => setSessionGapMinutes(Number(e.target.value))}
+                />
+              </label>
+            )}
+            <div className="seg-control">
+              <button className={`seg-btn ${colorBy === "community" ? "active" : ""}`} onClick={() => setColorBy("community")}>
+                Ring: Cluster
+              </button>
+              <button className={`seg-btn ${colorBy === "genre" ? "active" : ""}`} onClick={() => setColorBy("genre")}>
+                Ring: Genre
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Floating Top-Right Navigation Trail + Map Toggle + Clusters + Zoom */}
+        <div
+          style={{
+            position: "absolute",
+            top: 14,
+            right: 14,
+            display: "flex",
+            alignItems: "center",
+            gap: 6,
+            background: "rgba(10, 15, 24, 0.86)",
+            backdropFilter: "blur(14px)",
+            border: "1px solid var(--border-subtle)",
+            borderRadius: 12,
+            padding: "6px 8px",
+            zIndex: 22,
+          }}
+        >
+          {viewMode !== "full" && (
+            <>
+              <button
+                className="btn"
+                onClick={returnToFullGraph}
+                style={{ padding: "4px 9px", fontSize: 11.5 }}
+                title="Return to Full Graph (Esc)"
+              >
+                <Compass size={12} color="#1ed760" /> Full Graph
+              </button>
+              <button
+                className="btn"
+                onClick={goBack}
+                disabled={!canGoBack}
+                style={{ padding: "4px 7px" }}
+                title="Previous node in Trail (Alt+Left)"
+              >
+                <ArrowLeft size={12} />
+              </button>
+              <button
+                className="btn"
+                onClick={goForward}
+                disabled={!canGoForward}
+                style={{ padding: "4px 7px" }}
+                title="Next node in Trail (Alt+Right)"
+              >
+                <ArrowRight size={12} />
+              </button>
+              <button
+                className={`btn ${showMinimap ? "btn-primary" : ""}`}
+                onClick={toggleMinimap}
+                style={{ padding: "4px 8px", fontSize: 11.5 }}
+                title={showMinimap ? "Hide Minimap" : "Show Minimap"}
+              >
+                <MapIcon size={12} /> Map
+              </button>
+            </>
+          )}
+
+          <Tooltip
+            content={
+              hoverAudio.enabled
+                ? "Audio previews ON — plays automatically in Focus View and on node hover (click to mute)"
+                : "Audio previews muted (click to enable)"
+            }
+          >
+            <button
+              className={`btn ${hoverAudio.enabled ? "btn-primary" : ""}`}
+              onClick={hoverAudio.toggleEnabled}
+              style={{ padding: "4px 8px", fontSize: 11.5 }}
+            >
+              {hoverAudio.enabled ? <Volume2 size={13} /> : <VolumeX size={13} />}
+            </button>
+          </Tooltip>
+
+          <button
+            className={`btn ${showClusterMenu ? "btn-primary" : ""}`}
+            onClick={() => {
+              setShowClusterMenu((v) => !v);
+              setShowTuningPopover(false);
+            }}
+            style={{ padding: "4px 9px", fontSize: 11.5 }}
+          >
+            <Layers size={12} /> Clusters ({graphData?.communities.length ?? 0})
+          </button>
+
+          <button className="btn" onClick={() => zoomBy(1.22)} style={{ padding: 5 }} title="Zoom in">
+            <ZoomIn size={13} />
+          </button>
+          <button className="btn" onClick={() => zoomBy(0.82)} style={{ padding: 5 }} title="Zoom out">
+            <ZoomOut size={13} />
+          </button>
+          <button className="btn" onClick={resetCamera} style={{ padding: 5 }} title="Reset camera">
+            <Maximize2 size={13} />
+          </button>
+        </div>
+
+        {/* Clickable & Expandable Now-Playing Audio Preview Pill / Card */}
+        {hoverAudio.enabled && hoverAudio.previewState.status !== "idle" && (() => {
+          const ps = hoverAudio.previewState;
+          const fmtSec = (sec: number | null | undefined) => {
+            if (sec === null || sec === undefined || !Number.isFinite(sec)) return null;
+            const total = Math.max(0, Math.round(sec));
+            const m = Math.floor(total / 60);
+            const s = total % 60;
+            return `${m}:${s < 10 ? "0" : ""}${s}`;
+          };
+          const contextLabel =
+            nodeType === "genre"
+              ? `Genre sample · ${ps.nodeLabel || "Genre"}`
+              : nodeType === "artist"
+              ? `Top track · ${ps.nodeLabel || "Artist"}`
+              : "Track preview";
+
+          if (audioPillExpanded && ps.status !== "loading" && ps.status !== "blocked") {
+            return (
+              <div
+                onMouseEnter={() => setAudioPillHovered(true)}
+                onMouseLeave={() => setAudioPillHovered(false)}
+                style={{
+                  position: "absolute",
+                  top: 62,
+                  right: 14,
+                  width: 318,
+                  padding: 13,
+                  borderRadius: 14,
+                  background: "rgba(10, 15, 24, 0.96)",
+                  backdropFilter: "blur(18px)",
+                  border:
+                    ps.status === "playing"
+                      ? "1px solid rgba(30, 215, 96, 0.55)"
+                      : "1px solid var(--border-strong)",
+                  boxShadow: "0 16px 38px rgba(0,0,0,0.6)",
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: 11,
+                  zIndex: 32,
+                }}
+              >
+                {/* Header */}
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+                  <span
                     style={{
-                      width: 44,
-                      height: 44,
-                      borderColor: getNodeColor(selectedNode),
-                      color: getNodeColor(selectedNode),
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: 5,
+                      fontSize: 10.5,
+                      fontWeight: 700,
+                      textTransform: "uppercase",
+                      letterSpacing: "0.07em",
+                      color: ps.status === "playing" ? "#1ed760" : "var(--text-secondary)",
                     }}
                   >
-                    {selectedNode.label.slice(0, 1).toUpperCase()}
-                  </div>
-                )}
-                <div style={{ minWidth: 0 }}>
-                  <div style={{ fontWeight: 700, fontSize: 15, fontFamily: "var(--font-display)" }}>
-                    {selectedNode.label}
-                  </div>
-                  <div style={{ fontSize: 12, color: "var(--text-secondary)" }}>{selectedNode.sublabel}</div>
+                    <Music2 size={11} />
+                    {ps.status === "playing" ? "Now Playing" : ps.status === "paused" ? "Paused" : "Snippet Ended"} · {contextLabel}
+                  </span>
+                  <button
+                    className="btn"
+                    onClick={() => setAudioPillExpanded(false)}
+                    style={{ padding: "3px 5px" }}
+                    title="Collapse player"
+                  >
+                    <ChevronUp size={13} />
+                  </button>
                 </div>
-              </div>
 
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
-                <div className="kpi-card" style={{ padding: 10 }}>
-                  <div className="kpi-label">{showLiveSpotify ? "Rank Score" : "Plays"}</div>
-                  <div className="kpi-value" style={{ fontSize: 17 }}>{selectedNode.plays.toLocaleString()}</div>
-                </div>
-                <div className="kpi-card" style={{ padding: 10 }}>
-                  <div className="kpi-label">{showLiveSpotify ? "Peak Window" : "Hours"}</div>
-                  <div className="kpi-value" style={{ fontSize: 17 }}>
-                    {showLiveSpotify ? selectedNode.peak_month || "12m" : `${selectedNode.hours}h`}
-                  </div>
-                </div>
-              </div>
-
-              <div style={{ display: "flex", flexWrap: "wrap", gap: 5 }}>
-                {!showLiveSpotify && <span className="pill">Active {selectedNode.first_year}–{selectedNode.last_year}</span>}
-                {!showLiveSpotify && selectedNode.peak_month && <span className="pill">Peak {selectedNode.peak_month}</span>}
-                <span className="pill">{selectedNode.degree} links</span>
-              </div>
-
-              {selectedNode.genres.length > 0 && (
-                <div style={{ display: "flex", flexWrap: "wrap", gap: 5 }}>
-                  {selectedNode.genres.map((g) => (
-                    <span key={g} className="pill" style={{ fontSize: 10.5 }}>
-                      {g}
-                    </span>
-                  ))}
-                </div>
-              )}
-
-              <div>
-                <div className="nav-section-label" style={{ padding: 0, marginBottom: 8 }}>
-                  Strongest Connections ({selectedNeighbors.length})
-                </div>
-                <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-                  {selectedNeighbors.slice(0, 12).map((nb) => {
-                    const targetNode = nodeById.get(nb.neighborId);
-                    if (!targetNode) return null;
-                    return (
-                      <div
-                        key={nb.neighborId}
-                        onClick={() => focusNode(nb.neighborId)}
+                {/* Track artwork & metadata */}
+                <div style={{ display: "flex", alignItems: "center", gap: 11 }}>
+                  {ps.albumImageUrl ? (
+                    <img
+                      src={ps.albumImageUrl}
+                      alt={ps.trackTitle || "Album art"}
+                      style={{
+                        width: 56,
+                        height: 56,
+                        borderRadius: 10,
+                        objectFit: "cover",
+                        border: "1px solid rgba(255,255,255,0.12)",
+                        flexShrink: 0,
+                      }}
+                    />
+                  ) : (
+                    <div
+                      style={{
+                        width: 56,
+                        height: 56,
+                        borderRadius: 10,
+                        background: "rgba(30,215,96,0.14)",
+                        display: "grid",
+                        placeItems: "center",
+                        flexShrink: 0,
+                      }}
+                    >
+                      <Disc3 size={24} color="#1ed760" />
+                    </div>
+                  )}
+                  <div style={{ minWidth: 0, flex: 1 }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                      <span
                         style={{
-                          padding: "8px 10px",
-                          borderRadius: 8,
-                          background: "rgba(255,255,255,0.035)",
-                          border: "1px solid var(--border-subtle)",
-                          cursor: "pointer",
+                          fontWeight: 700,
+                          fontSize: 14,
+                          fontFamily: "var(--font-display)",
+                          color: "#fff",
+                          overflow: "hidden",
+                          textOverflow: "ellipsis",
+                          whiteSpace: "nowrap",
                         }}
                       >
-                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6 }}>
-                          <span style={{ fontWeight: 600, fontSize: 12.5, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                            {targetNode.label}
-                          </span>
-                          <span className="mono" style={{ fontSize: 11, color: "var(--accent-emerald)" }}>
-                            {Math.round(nb.weight * 100)}%
-                          </span>
-                        </div>
-                        <div style={{ fontSize: 11, color: "var(--text-muted)", marginTop: 2 }}>{nb.context}</div>
-                      </div>
-                    );
-                  })}
-                  {selectedNeighbors.length === 0 && (
-                    <div style={{ fontSize: 12, color: "var(--text-muted)" }}>
-                      No edges above current threshold ({minEdgeWeight.toFixed(2)}). Try lowering Edge Threshold.
+                        {ps.trackTitle}
+                      </span>
+                      {ps.explicit && (
+                        <span
+                          style={{
+                            fontSize: 9,
+                            fontWeight: 800,
+                            padding: "1px 4px",
+                            borderRadius: 4,
+                            background: "rgba(148,163,184,0.22)",
+                            color: "#e2e8f0",
+                            flexShrink: 0,
+                          }}
+                        >
+                          E
+                        </span>
+                      )}
                     </div>
+                    {ps.artistName && (
+                      <div
+                        style={{
+                          fontSize: 12,
+                          color: "var(--text-secondary)",
+                          overflow: "hidden",
+                          textOverflow: "ellipsis",
+                          whiteSpace: "nowrap",
+                          marginTop: 2,
+                        }}
+                      >
+                        {ps.artistName}
+                      </div>
+                    )}
+                    {(ps.albumName || ps.fullDurationSec) && (
+                      <div
+                        style={{
+                          fontSize: 11,
+                          color: "var(--text-muted)",
+                          overflow: "hidden",
+                          textOverflow: "ellipsis",
+                          whiteSpace: "nowrap",
+                          marginTop: 2,
+                        }}
+                      >
+                        {ps.albumName || ""}
+                        {ps.albumName && ps.fullDurationSec ? " · " : ""}
+                        {ps.fullDurationSec ? `Full track ${fmtSec(ps.fullDurationSec)}` : ""}
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* Scrubber + Playback controls */}
+                <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                  <div
+                    onClick={(e) => {
+                      const rect = e.currentTarget.getBoundingClientRect();
+                      const frac = (e.clientX - rect.left) / Math.max(1, rect.width);
+                      hoverAudio.seekToFraction(frac);
+                    }}
+                    style={{
+                      height: 6,
+                      borderRadius: 99,
+                      background: "rgba(148,163,184,0.2)",
+                      overflow: "hidden",
+                      cursor: "pointer",
+                    }}
+                    title="Seek preview"
+                  >
+                    <div
+                      style={{
+                        width: `${Math.min(100, Math.max(0, ps.previewProgress))}%`,
+                        height: "100%",
+                        background: "linear-gradient(90deg, #1ed760, #38bdf8)",
+                        transition: "width 0.15s linear",
+                      }}
+                    />
+                  </div>
+                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", fontSize: 10.5, color: "var(--text-muted)" }}>
+                    <span className="mono">{fmtSec(ps.previewCurrentSec) ?? "0:00"}</span>
+                    <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                      <button
+                        className="btn btn-primary"
+                        onClick={hoverAudio.togglePlayPause}
+                        style={{ padding: "4px 10px", fontSize: 11.5, borderRadius: 99 }}
+                      >
+                        {ps.status === "playing" ? (
+                          <>
+                            <Pause size={11} /> Pause
+                          </>
+                        ) : ps.status === "ended" ? (
+                          <>
+                            <RotateCcw size={11} /> Replay
+                          </>
+                        ) : (
+                          <>
+                            <Play size={11} /> Play
+                          </>
+                        )}
+                      </button>
+                      <button
+                        className="btn"
+                        onClick={hoverAudio.toggleEnabled}
+                        style={{ padding: "4px 8px", fontSize: 11.5, borderRadius: 99 }}
+                        title="Mute graph audio previews"
+                      >
+                        <VolumeX size={12} />
+                      </button>
+                    </div>
+                    <span className="mono">{fmtSec(ps.previewDurationSec) ?? "0:30"}</span>
+                  </div>
+                </div>
+
+                {/* External Links */}
+                <div style={{ display: "flex", gap: 8, paddingTop: 2, borderTop: "1px solid var(--border-subtle)" }}>
+                  {ps.spotifyUrl && (
+                    <a
+                      href={ps.spotifyUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="btn btn-primary"
+                      style={{
+                        flex: 1,
+                        justifyContent: "center",
+                        fontSize: 11.5,
+                        padding: "5px 10px",
+                        textDecoration: "none",
+                      }}
+                    >
+                      <ExternalLink size={12} /> Open in Spotify
+                    </a>
+                  )}
+                  {ps.deezerUrl && (
+                    <a
+                      href={ps.deezerUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="btn"
+                      style={{
+                        justifyContent: "center",
+                        fontSize: 11.5,
+                        padding: "5px 10px",
+                        textDecoration: "none",
+                      }}
+                    >
+                      <ExternalLink size={12} /> Deezer
+                    </a>
                   )}
                 </div>
               </div>
-            </>
-          ) : (
-            <>
-              <div>
-                <h3 className="card-title" style={{ fontSize: 14 }}>Detected Clusters</h3>
-                <p className="card-sub">Click a cluster to isolate it, or click any node in the graph to inspect.</p>
+            );
+          }
+
+          return (
+            <div
+              onMouseEnter={() => setAudioPillHovered(true)}
+              onMouseLeave={() => setAudioPillHovered(false)}
+              onClick={() => {
+                if (ps.status !== "loading" && ps.status !== "blocked") {
+                  setAudioPillExpanded(true);
+                  setShowClusterMenu(false);
+                }
+              }}
+              style={{
+                position: "absolute",
+                top: 62,
+                right: 14,
+                display: "flex",
+                alignItems: "center",
+                gap: 8,
+                padding: "5px 10px 7px 8px",
+                borderRadius: 999,
+                background: "rgba(9, 15, 24, 0.93)",
+                backdropFilter: "blur(14px)",
+                border:
+                  ps.status === "playing"
+                    ? "1px solid rgba(30, 215, 96, 0.55)"
+                    : "1px solid rgba(148, 163, 184, 0.32)",
+                boxShadow: "0 10px 26px rgba(0,0,0,0.48)",
+                fontSize: 11.5,
+                maxWidth: 335,
+                cursor: ps.status !== "loading" && ps.status !== "blocked" ? "pointer" : "default",
+                overflow: "hidden",
+                zIndex: 24,
+              }}
+              title={ps.status !== "loading" && ps.status !== "blocked" ? "Click to expand track details & Spotify link" : undefined}
+            >
+              {ps.albumImageUrl ? (
+                <img
+                  src={ps.albumImageUrl}
+                  alt={ps.trackTitle || ""}
+                  style={{ width: 22, height: 22, borderRadius: "50%", objectFit: "cover", flexShrink: 0 }}
+                />
+              ) : (
+                <Music2
+                  size={14}
+                  color={ps.status === "playing" ? "#1ed760" : "#94a3b8"}
+                  style={{ flexShrink: 0 }}
+                />
+              )}
+
+              <div style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", flex: 1 }}>
+                {ps.status === "loading" && (
+                  <span style={{ color: "var(--text-secondary)" }}>
+                    Loading preview for <strong>{ps.nodeLabel}</strong>…
+                  </span>
+                )}
+                {(ps.status === "playing" || ps.status === "paused" || ps.status === "ended") && (
+                  <>
+                    <span style={{ color: ps.status === "playing" ? "#1ed760" : "#e2e8f0", fontWeight: 700 }}>
+                      {ps.trackTitle}
+                    </span>
+                    {ps.artistName && (
+                      <span style={{ color: "var(--text-secondary)" }}> — {ps.artistName}</span>
+                    )}
+                    {nodeType === "genre" && ps.nodeLabel && (
+                      <span style={{ color: "var(--text-muted)" }}> ({ps.nodeLabel})</span>
+                    )}
+                  </>
+                )}
+                {ps.status === "blocked" && (
+                  <span style={{ color: "#fbbf24" }}>Click anywhere to unlock audio previews</span>
+                )}
               </div>
-              <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-                {(graphData?.communities || []).slice(0, 14).map((c) => {
-                  const col = colorForCommunity(c.id);
-                  const active = activeCommunity === c.id;
-                  return (
-                    <button
-                      key={c.id}
-                      onClick={() => setActiveCommunity(active ? null : c.id)}
-                      style={{
-                        display: "flex",
-                        alignItems: "center",
-                        justifyContent: "space-between",
-                        gap: 8,
-                        padding: "8px 10px",
-                        borderRadius: 8,
-                        border: active ? `1px solid ${col}` : "1px solid var(--border-subtle)",
-                        background: active ? `${col}1c` : "rgba(255,255,255,0.025)",
-                        color: "var(--text-primary)",
-                        cursor: "pointer",
-                        textAlign: "left",
-                        fontSize: 12,
-                      }}
-                    >
-                      <span style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
-                        <span style={{ width: 9, height: 9, borderRadius: 99, background: col, flexShrink: 0 }} />
-                        <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{c.name}</span>
-                      </span>
-                      <span className="mono" style={{ color: "var(--text-muted)", fontSize: 11 }}>{c.size}</span>
-                    </button>
-                  );
-                })}
+
+              {(ps.status === "playing" || ps.status === "paused" || ps.status === "ended") && (
+                <div style={{ display: "flex", alignItems: "center", gap: 4, flexShrink: 0 }}>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      hoverAudio.togglePlayPause();
+                    }}
+                    style={{
+                      border: "none",
+                      background: "rgba(255,255,255,0.08)",
+                      color: "#fff",
+                      width: 22,
+                      height: 22,
+                      borderRadius: "50%",
+                      display: "grid",
+                      placeItems: "center",
+                      cursor: "pointer",
+                    }}
+                    title={ps.status === "playing" ? "Pause" : ps.status === "ended" ? "Replay" : "Play"}
+                  >
+                    {ps.status === "playing" ? (
+                      <Pause size={10} />
+                    ) : ps.status === "ended" ? (
+                      <RotateCcw size={10} />
+                    ) : (
+                      <Play size={10} />
+                    )}
+                  </button>
+                  <ChevronDown size={13} color="#94a3b8" />
+                </div>
+              )}
+
+              {/* Subtle bottom progress bar */}
+              {(ps.status === "playing" || ps.status === "paused") && (
+                <div
+                  style={{
+                    position: "absolute",
+                    left: 0,
+                    right: 0,
+                    bottom: 0,
+                    height: 2,
+                    background: "rgba(255,255,255,0.08)",
+                  }}
+                >
+                  <div
+                    style={{
+                      width: `${Math.min(100, Math.max(0, ps.previewProgress))}%`,
+                      height: "100%",
+                      background: "#1ed760",
+                      transition: "width 0.15s linear",
+                    }}
+                  />
+                </div>
+              )}
+            </div>
+          );
+        })()}
+
+        {/* Cluster Picker Popover */}
+        {showClusterMenu && (
+          <div
+            style={{
+              position: "absolute",
+              top: 64,
+              right: 14,
+              width: 265,
+              maxHeight: 330,
+              overflowY: "auto",
+              background: "rgba(10, 15, 24, 0.96)",
+              backdropFilter: "blur(16px)",
+              border: "1px solid var(--border-strong)",
+              borderRadius: 12,
+              padding: 10,
+              display: "flex",
+              flexDirection: "column",
+              gap: 5,
+              zIndex: 35,
+            }}
+          >
+            {(graphData?.communities || []).map((c) => {
+              const col = colorForCommunity(c.id);
+              const active = activeClusterId === c.id;
+              return (
+                <button
+                  key={c.id}
+                  onClick={() => {
+                    focusCluster(active ? null : c.id);
+                    setShowClusterMenu(false);
+                  }}
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    padding: "7px 9px",
+                    borderRadius: 8,
+                    border: active ? `1px solid ${col}` : "1px solid transparent",
+                    background: active ? `${col}22` : "rgba(255,255,255,0.03)",
+                    color: "var(--text-primary)",
+                    cursor: "pointer",
+                    fontSize: 12,
+                  }}
+                >
+                  <span style={{ display: "flex", alignItems: "center", gap: 7, minWidth: 0 }}>
+                    <span style={{ width: 8, height: 8, borderRadius: 99, background: col, flexShrink: 0 }} />
+                    <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{c.name}</span>
+                  </span>
+                  <span className="mono" style={{ color: "var(--text-muted)", fontSize: 11 }}>{c.size}</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        {/* Q12A: Floating Bottom-Left Year Scrubber Pill in Full Graph (Static Export only) */}
+        {viewMode === "full" && hasYears && (
+          <div
+            style={{
+              position: "absolute",
+              bottom: 14,
+              left: 14,
+              display: "flex",
+              alignItems: "center",
+              gap: 9,
+              padding: "6px 12px",
+              borderRadius: 999,
+              background: "rgba(10, 15, 24, 0.88)",
+              backdropFilter: "blur(14px)",
+              border: "1px solid rgba(30, 215, 96, 0.28)",
+              boxShadow: "0 8px 24px rgba(0,0,0,0.45)",
+              zIndex: 20,
+            }}
+          >
+            <Tooltip content="Step through your listening history year-by-year. Drag leftmost for All Years.">
+              <button
+                className="btn btn-primary"
+                style={{ padding: "4px 10px", fontSize: 11.5, borderRadius: 999 }}
+                onClick={() => {
+                  if (!isPlaying && playbackYear === null) {
+                    setPlaybackYear(availableYears[0]);
+                  }
+                  setIsPlaying((p) => !p);
+                }}
+              >
+                {isPlaying ? <Pause size={12} /> : <Play size={12} />}
+                {isPlaying ? "Pause" : "Animate"}
+              </button>
+            </Tooltip>
+            <input
+              type="range"
+              min={0}
+              max={availableYears.length}
+              value={playbackYear === null ? 0 : availableYears.indexOf(playbackYear) + 1}
+              onChange={(e) => {
+                const v = Number(e.target.value);
+                setIsPlaying(false);
+                setPlaybackYear(v === 0 ? null : availableYears[v - 1]);
+              }}
+              style={{ width: 120 }}
+            />
+            <span className="mono" style={{ color: "#1ed760", fontWeight: 700, fontSize: 12, minWidth: 52 }}>
+              {playbackYear ?? "All Yrs"}
+            </span>
+          </div>
+        )}
+
+        {/* Subtle interaction hint in Full Graph */}
+        {viewMode === "full" && (
+          <div
+            style={{
+              position: "absolute",
+              bottom: 14,
+              right: 14,
+              fontSize: 11,
+              color: "var(--text-muted)",
+              pointerEvents: "none",
+              background: "rgba(8,11,15,0.74)",
+              padding: "4px 9px",
+              borderRadius: 7,
+            }}
+          >
+            Click any node for Focus View · Click edges to jump in · Drag to explore
+          </div>
+        )}
+
+        {/* Toggleable Compact PiP Minimap (bottom-left above the bottom deck during Focus / Cluster) */}
+        {viewMode !== "full" && showMinimap && (
+          <button
+            type="button"
+            onClick={returnToFullGraph}
+            title="Click minimap to return to Full Graph"
+            style={{
+              position: "absolute",
+              bottom: minimapBottomOffset,
+              left: 14,
+              padding: 0,
+              background: "rgba(8, 12, 18, 0.92)",
+              border: "1px solid rgba(56, 189, 248, 0.38)",
+              borderRadius: 10,
+              overflow: "hidden",
+              cursor: "pointer",
+              boxShadow: "0 10px 26px rgba(0,0,0,0.55)",
+              transition: "bottom 0.18s ease",
+              zIndex: 20,
+            }}
+          >
+            <div
+              style={{
+                padding: "3px 8px",
+                fontSize: 9.5,
+                fontWeight: 700,
+                color: "#38bdf8",
+                background: "rgba(56, 189, 248, 0.1)",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+              }}
+            >
+              <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+                <MapIcon size={10} /> Full Graph
+              </span>
+              <span style={{ opacity: 0.8 }}>Exit</span>
+            </div>
+            <canvas ref={minimapRef} style={{ width: 148, height: 96, display: "block" }} />
+          </button>
+        )}
+
+        {/* Edge Hover Tooltip */}
+        {hoveredEdge && (
+          <div
+            style={{
+              position: "absolute",
+              left: Math.min(Math.max(12, hoveredEdge.screenX + 14), (containerRef.current?.clientWidth || 700) - 245),
+              top: Math.max(60, hoveredEdge.screenY - 56),
+              pointerEvents: "none",
+              background: "rgba(9, 14, 22, 0.96)",
+              border: `1px solid ${hoveredEdge.isCrossLink ? "rgba(56,189,248,0.55)" : "rgba(30,215,96,0.5)"}`,
+              borderRadius: 10,
+              padding: "8px 11px",
+              fontSize: 11.5,
+              boxShadow: "0 10px 24px rgba(0,0,0,0.5)",
+              zIndex: 30,
+              maxWidth: 235,
+            }}
+          >
+            <div style={{ fontWeight: 700, color: "#fff" }}>
+              {hoveredEdge.sourceLabel} ↔ {hoveredEdge.targetLabel}
+            </div>
+            <div style={{ color: hoveredEdge.isCrossLink ? "#38bdf8" : "#1ed760", fontSize: 11, marginTop: 2 }}>
+              {hoveredEdge.isCrossLink ? "Neighbor Cross-Link · " : ""}
+              {hoveredEdge.context} · {Math.round(hoveredEdge.weight * 100)}%
+            </div>
+            <div style={{ color: "var(--text-muted)", fontSize: 10.5, marginTop: 3 }}>
+              {viewMode === "focus" && !hoveredEdge.isCrossLink
+                ? `Click edge to traverse to ${hoveredEdge.targetLabel}`
+                : "Click edge to focus nearest node"}
+            </div>
+          </div>
+        )}
+
+        {/* ── SLIDE-UP HORIZONTAL BOTTOM GRAPH INSPECTOR DECK ── */}
+        {focusedNode && (
+          <div
+            style={{
+              position: "absolute",
+              left: 14,
+              right: 14,
+              bottom: 14,
+              height: deckCollapsed ? 58 : 242,
+              background: "rgba(11, 16, 25, 0.94)",
+              backdropFilter: "blur(18px)",
+              border: `1px solid ${accent}66`,
+              borderRadius: 14,
+              boxShadow: "0 -12px 36px rgba(0,0,0,0.6)",
+              display: "flex",
+              flexDirection: "column",
+              overflow: "hidden",
+              transition: "height 0.18s ease",
+              zIndex: 25,
+            }}
+          >
+            {/* Deck Header */}
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: 12,
+                padding: "9px 14px",
+                borderBottom: deckCollapsed ? "none" : "1px solid var(--border-subtle)",
+                flexShrink: 0,
+              }}
+            >
+              <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
+                {focusedNode.image_url ? (
+                  <img
+                    src={focusedNode.image_url}
+                    alt={focusedNode.label}
+                    style={{ width: 38, height: 38, borderRadius: "50%", objectFit: "cover", border: `2px solid ${accent}`, flexShrink: 0 }}
+                  />
+                ) : (
+                  <div
+                    style={{
+                      width: 38,
+                      height: 38,
+                      borderRadius: "50%",
+                      background: accent,
+                      display: "grid",
+                      placeItems: "center",
+                      fontWeight: 800,
+                      fontSize: 13,
+                      flexShrink: 0,
+                    }}
+                  >
+                    {focusedNode.label.slice(0, 2).toUpperCase()}
+                  </div>
+                )}
+                <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0, flexWrap: "wrap" }}>
+                  <span
+                    style={{
+                      fontWeight: 700,
+                      fontSize: 15,
+                      fontFamily: "var(--font-display)",
+                      overflow: "hidden",
+                      textOverflow: "ellipsis",
+                      whiteSpace: "nowrap",
+                    }}
+                  >
+                    {focusedNode.label}
+                  </span>
+                  <span className="pill" style={{ fontSize: 10 }}>{focusedNode.sublabel}</span>
+                  <span className="pill pill-emerald" style={{ fontSize: 10 }}>
+                    {focusedNode.plays.toLocaleString()} {showLiveSpotify ? "score" : "plays"}
+                  </span>
+                </div>
               </div>
-            </>
-          )}
-        </div>
+
+              <div style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0 }}>
+                <div className="seg-control">
+                  {(
+                    [
+                      { id: "connections", label: `Connections (${focusedNeighbors.length})`, icon: GitBranch },
+                      { id: "timeline", label: "Timeline", icon: TrendingUp },
+                      {
+                        id: "info",
+                        label: `${nodeType === "genre" ? "Genre" : nodeType === "track" ? "Track" : "Artist"} Info`,
+                        icon: BookOpen,
+                      },
+                    ] as { id: InspectorTab; label: string; icon: React.ElementType }[]
+                  ).map((t) => {
+                    const Icon = t.icon;
+                    return (
+                      <button
+                        key={t.id}
+                        className={`seg-btn ${inspectorTab === t.id ? "active" : ""}`}
+                        onClick={() => {
+                          setInspectorTab(t.id);
+                          setDeckCollapsed(false);
+                        }}
+                        style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: 11.5 }}
+                      >
+                        <Icon size={12} /> {t.label}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <button
+                  className="btn"
+                  onClick={() => setDeckCollapsed((c) => !c)}
+                  style={{ padding: "5px 8px" }}
+                  title={deckCollapsed ? "Expand inspector deck" : "Collapse inspector deck"}
+                >
+                  {deckCollapsed ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+                </button>
+                <button
+                  className="btn"
+                  onClick={returnToFullGraph}
+                  style={{ padding: "5px 8px" }}
+                  title="Close Focus View (Esc)"
+                >
+                  <X size={14} />
+                </button>
+              </div>
+            </div>
+
+            {/* Deck Body */}
+            {!deckCollapsed && (
+              <div style={{ flex: 1, padding: "12px 14px", overflow: "hidden" }}>
+                {inspectorTab === "connections" && (
+                  <div style={{ display: "flex", gap: 10, overflowX: "auto", height: "100%", alignItems: "stretch", paddingBottom: 4 }}>
+                    {focusedNeighbors.map((nb) => {
+                      const target = nodeById.get(nb.neighborId);
+                      if (!target) return null;
+                      const tCol = getNodeRingColor(target, colorBy);
+                      return (
+                        <button
+                          key={nb.neighborId}
+                          onClick={() => focusNode(nb.neighborId)}
+                          style={{
+                            minWidth: 198,
+                            maxWidth: 218,
+                            flexShrink: 0,
+                            padding: 12,
+                            borderRadius: 11,
+                            background: "rgba(255,255,255,0.035)",
+                            border: "1px solid var(--border-subtle)",
+                            color: "var(--text-primary)",
+                            cursor: "pointer",
+                            display: "flex",
+                            flexDirection: "column",
+                            justifyContent: "space-between",
+                            textAlign: "left",
+                          }}
+                        >
+                          <div style={{ display: "flex", alignItems: "center", gap: 9 }}>
+                            {target.image_url ? (
+                              <img
+                                src={target.image_url}
+                                alt={target.label}
+                                style={{ width: 38, height: 38, borderRadius: "50%", objectFit: "cover", border: `2px solid ${tCol}`, flexShrink: 0 }}
+                              />
+                            ) : (
+                              <div
+                                style={{
+                                  width: 38,
+                                  height: 38,
+                                  borderRadius: "50%",
+                                  background: tCol,
+                                  display: "grid",
+                                  placeItems: "center",
+                                  fontWeight: 700,
+                                  fontSize: 12,
+                                  flexShrink: 0,
+                                }}
+                              >
+                                {target.label.slice(0, 2).toUpperCase()}
+                              </div>
+                            )}
+                            <div style={{ minWidth: 0 }}>
+                              <div style={{ fontWeight: 700, fontSize: 13, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                                {target.label}
+                              </div>
+                              <div style={{ fontSize: 11, color: "var(--text-muted)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                                {target.primary_genre}
+                              </div>
+                            </div>
+                          </div>
+                          <div>
+                            <div style={{ fontSize: 11, color: "var(--text-secondary)", marginBottom: 6 }}>{nb.context}</div>
+                            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+                              <span className="mono" style={{ fontSize: 11, color: "#1ed760" }}>
+                                {Math.round(nb.weight * 100)}% match
+                              </span>
+                              <span style={{ fontSize: 11, fontWeight: 600, color: "#38bdf8" }}>Walk Edge →</span>
+                            </div>
+                          </div>
+                        </button>
+                      );
+                    })}
+                    {focusedNeighbors.length === 0 && (
+                      <div style={{ display: "flex", alignItems: "center", fontSize: 12.5, color: "var(--text-muted)" }}>
+                        No edges above current threshold ({minEdgeWeight.toFixed(2)}). Open <strong>Tune</strong> to lower Edge Min.
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {inspectorTab === "timeline" && (
+                  <div style={{ display: "grid", gridTemplateColumns: "1.6fr 1fr", gap: 16, height: "100%" }}>
+                    <div style={{ height: "100%", minHeight: 130 }}>
+                      {detailLoading ? (
+                        <div className="loading-state">Loading timeline...</div>
+                      ) : entityDetail && entityDetail.timeline.length > 0 ? (
+                        <ResponsiveContainer width="100%" height="100%">
+                          <AreaChart data={entityDetail.timeline}>
+                            <defs>
+                              <linearGradient id="graphDeckTimelineGrad" x1="0" y1="0" x2="0" y2="1">
+                                <stop offset="5%" stopColor={accent} stopOpacity={0.55} />
+                                <stop offset="95%" stopColor={accent} stopOpacity={0.02} />
+                              </linearGradient>
+                            </defs>
+                            <XAxis dataKey="year_month" tick={{ fill: "#64748b", fontSize: 10 }} minTickGap={24} />
+                            <YAxis tick={{ fill: "#64748b", fontSize: 10 }} width={28} />
+                            <RTooltip
+                              contentStyle={{
+                                background: "#0f1520",
+                                border: "1px solid rgba(255,255,255,0.12)",
+                                borderRadius: 8,
+                                fontSize: 12,
+                              }}
+                            />
+                            <Area
+                              type="monotone"
+                              dataKey="plays"
+                              stroke={accent}
+                              fill="url(#graphDeckTimelineGrad)"
+                              strokeWidth={2}
+                            />
+                          </AreaChart>
+                        </ResponsiveContainer>
+                      ) : (
+                        <div
+                          className="kpi-card"
+                          style={{ height: "100%", display: "flex", flexDirection: "column", justifyContent: "center", gap: 6 }}
+                        >
+                          <div style={{ fontWeight: 700, fontSize: 13.5 }}>
+                            Live Window Momentum · Peak{" "}
+                            <span style={{ color: "#1ed760" }}>{focusedNode.peak_month || "12m"}</span>
+                          </div>
+                          <div style={{ fontSize: 12, color: "var(--text-secondary)" }}>
+                            Rank Score <span className="mono">{focusedNode.plays}</span> across your Spotify 12m / 6m / 4w windows.
+                          </div>
+                          <div style={{ fontSize: 11.5, color: "var(--text-muted)" }}>
+                            Not present in the currently selected static export slice.
+                          </div>
+                        </div>
+                      )}
+                    </div>
+
+                    <div style={{ display: "flex", flexDirection: "column", gap: 6, overflowY: "auto" }}>
+                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                        <span className="nav-section-label" style={{ padding: 0 }}>
+                          Top {entityDetail?.children_type === "artist" ? "Artists" : "Tracks"}
+                        </span>
+                        <button
+                          className="btn"
+                          style={{ padding: "3px 8px", fontSize: 11 }}
+                          onClick={() => onInspect({ type: nodeType, key: focusedNode.id })}
+                        >
+                          Full Drawer →
+                        </button>
+                      </div>
+                      {(entityDetail?.top_children || []).slice(0, 4).map((c) => (
+                        <div
+                          key={c.key}
+                          onClick={() => onInspect({ type: entityDetail?.children_type || "track", key: c.key })}
+                          style={{
+                            display: "flex",
+                            justifyContent: "space-between",
+                            padding: "5px 8px",
+                            borderRadius: 7,
+                            background: "rgba(255,255,255,0.03)",
+                            fontSize: 12,
+                            cursor: "pointer",
+                          }}
+                        >
+                          <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{c.name}</span>
+                          <span className="mono" style={{ color: "var(--text-secondary)", marginLeft: 8 }}>
+                            {c.plays} · {c.hours}h
+                          </span>
+                        </div>
+                      ))}
+                      {!detailLoading && (!entityDetail || entityDetail.top_children.length === 0) && (
+                        <div style={{ fontSize: 12, color: "var(--text-muted)" }}>
+                          Active {focusedNode.first_year}–{focusedNode.last_year} · {focusedNode.degree} graph links.
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {inspectorTab === "info" && (
+                  <EntityInfoTab
+                    entityType={nodeType}
+                    entityKey={focusedNode.id}
+                    title={focusedNode.label}
+                    subtitle={focusedNode.sublabel}
+                    primaryGenre={focusedNode.primary_genre}
+                    genres={focusedNode.genres}
+                    plays={focusedNode.plays}
+                    hours={focusedNode.hours}
+                    firstYear={focusedNode.first_year}
+                    lastYear={focusedNode.last_year}
+                    degree={focusedNode.degree}
+                    neighborLabels={focusedNeighborLabels}
+                    detail={entityDetail}
+                    showLiveSpotify={showLiveSpotify}
+                    layout="horizontal"
+                    onClickGenre={(g) => onInspect({ type: "genre", key: g })}
+                  />
+                )}
+              </div>
+            )}
+          </div>
+        )}
       </div>
     </div>
   );

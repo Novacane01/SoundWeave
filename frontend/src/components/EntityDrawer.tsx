@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { X, Link2, Calendar, Music2 } from "lucide-react";
+import { BookOpen, Calendar, Link2, Music2, TrendingUp, X } from "lucide-react";
 import {
   Area,
   AreaChart,
@@ -11,6 +11,7 @@ import {
 import { api } from "../api";
 import { colorForGenre } from "../colors";
 import type { EntityDetail, GlobalFilters } from "../types";
+import { EntityInfoTab } from "./EntityInfoTab";
 
 export interface SelectedEntity {
   type: "artist" | "track" | "album" | "genre";
@@ -34,6 +35,7 @@ export const EntityDrawer: React.FC<EntityDrawerProps> = ({
 }) => {
   const [detail, setDetail] = useState<EntityDetail | null>(null);
   const [loading, setLoading] = useState(false);
+  const [activeTab, setActiveTab] = useState<"timeline" | "info">("timeline");
 
   useEffect(() => {
     if (!entity) return;
@@ -55,6 +57,14 @@ export const EntityDrawer: React.FC<EntityDrawerProps> = ({
   if (!entity) return null;
 
   const accent = detail ? colorForGenre(detail.primary_genre) : "#1ed760";
+  const infoLabel =
+    entity.type === "genre"
+      ? "Genre Info"
+      : entity.type === "track"
+      ? "Track Info"
+      : entity.type === "album"
+      ? "Album Info"
+      : "Artist Info";
 
   return (
     <div className="drawer-backdrop" onClick={onClose}>
@@ -85,8 +95,40 @@ export const EntityDrawer: React.FC<EntityDrawerProps> = ({
           </button>
         </div>
 
+        <div className="seg-control" style={{ width: "100%", display: "grid", gridTemplateColumns: "1fr 1fr" }}>
+          <button
+            className={`seg-btn ${activeTab === "timeline" ? "active" : ""}`}
+            onClick={() => setActiveTab("timeline")}
+            style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", gap: 6 }}
+          >
+            <TrendingUp size={13} /> Timeline
+          </button>
+          <button
+            className={`seg-btn ${activeTab === "info" ? "active" : ""}`}
+            onClick={() => setActiveTab("info")}
+            style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", gap: 6 }}
+          >
+            <BookOpen size={13} /> {infoLabel}
+          </button>
+        </div>
+
         {loading || !detail ? (
           <div className="loading-state">Loading entity telemetry...</div>
+        ) : activeTab === "info" ? (
+          <EntityInfoTab
+            entityType={entity.type}
+            entityKey={entity.key}
+            title={detail.title}
+            subtitle={detail.subtitle}
+            primaryGenre={detail.primary_genre}
+            genres={detail.raw_genres}
+            plays={detail.plays}
+            hours={detail.hours}
+            neighborLabels={detail.neighbors.map((nb) => nb.name)}
+            detail={detail}
+            layout="vertical"
+            onClickGenre={(g) => onInspect({ type: "genre", key: g })}
+          />
         ) : (
           <>
             <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 8 }}>
