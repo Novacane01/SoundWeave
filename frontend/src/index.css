@@ -159,6 +159,15 @@ body {
   color: var(--accent-emerald);
 }
 
+.sidebar-nav-scroll {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow-y: auto;
+  min-height: 0;
+  flex: 1;
+}
+
 .sidebar-footer {
   margin-top: auto;
   flex-shrink: 0;
@@ -167,6 +176,12 @@ body {
   gap: 8px;
   padding-top: 10px;
   border-top: 1px solid var(--border-subtle);
+}
+
+.sidebar-footer-card {
+  padding: 8px 10px;
+  border-radius: 10px;
+  cursor: pointer;
 }
 
 .main-column {
@@ -212,10 +227,17 @@ body {
 }
 
 .main-scroll.main-scroll-fit {
-  padding: 20px;
+  padding: 16px 20px;
   overflow: hidden;
   display: flex;
   flex-direction: column;
+}
+
+/* Centered max-width container for content-heavy views (Hybrid layout strategy) */
+.page-container {
+  width: 100%;
+  max-width: 1480px;
+  margin: 0 auto;
 }
 
 /* Cards & Surfaces */
@@ -255,9 +277,21 @@ body {
 
 .kpi-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(182px, 1fr));
   gap: 12px;
   margin-bottom: 18px;
+}
+
+@media (max-width: 1440px) {
+  .kpi-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 1040px) {
+  .kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 .kpi-card {
@@ -973,6 +1007,210 @@ input[type="range"] {
   font-weight: 500;
   backdrop-filter: blur(16px);
   box-shadow: 0 12px 30px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(56, 189, 248, 0.15);
+}
+
+/* Responsive compactness for 1080p @ 150% (1280×620) and compact laptop displays */
+@media (max-width: 1440px) {
+  .filter-bar {
+    gap: 7px 10px;
+    padding: 8px 18px;
+  }
+  .filter-group {
+    gap: 5px;
+    font-size: 11.5px;
+  }
+  .filter-group label {
+    font-size: 10px;
+  }
+  .filter-bar .input,
+  .filter-bar .select {
+    padding: 4px 7px;
+    font-size: 11.5px;
+  }
+  .filter-bar .seg-btn {
+    padding: 4px 8px;
+    font-size: 11px;
+  }
+  .filter-bar .btn {
+    padding: 5px 8px;
+    font-size: 11.5px;
+  }
+  .main-scroll {
+    padding: 18px 20px 32px;
+  }
+  .main-scroll.main-scroll-fit {
+    padding: 12px 16px;
+  }
+}
+
+@media (max-height: 700px) {
+  .sidebar {
+    padding: 9px 10px;
+    gap: 6px;
+  }
+  .brand {
+    gap: 9px;
+    padding: 2px 6px;
+  }
+  .brand-mark {
+    width: 28px;
+    height: 28px;
+    border-radius: 8px;
+  }
+  .brand-title {
+    font-size: 14.5px;
+  }
+  .brand-sub {
+    font-size: 10px;
+  }
+  .sidebar-dataset-meta {
+    padding-top: 3px !important;
+    font-size: 10px !important;
+  }
+  .sidebar .select {
+    padding: 4px 8px;
+    font-size: 11.5px;
+  }
+  .sidebar-nav-scroll {
+    gap: 5px;
+  }
+  .nav-section-label {
+    font-size: 9.5px;
+    margin-bottom: 2px;
+  }
+  .nav-list {
+    gap: 1px;
+  }
+  .nav-item {
+    padding: 4.5px 9px;
+    font-size: 12px;
+    gap: 8px;
+  }
+  .sidebar-footer {
+    gap: 5px;
+    padding-top: 6px;
+  }
+  .sidebar-footer-card {
+    padding: 6px 8px;
+    border-radius: 8px;
+  }
+}
+
+/* Time Machine dataset metadata shown cleanly on viewports larger than 1280×620 */
+.tm-dataset-meta {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  font-size: 12px;
+  color: rgba(250, 246, 239, 0.56);
+}
+
+.tm-dataset-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: rgba(250, 246, 239, 0.78);
+  font-weight: 500;
+}
+
+.tm-dataset-range {
+  flex-shrink: 0;
+  white-space: nowrap;
+  font-size: 11px;
+  color: rgba(250, 246, 239, 0.45);
+}
+
+@media (max-width: 1360px), (max-height: 660px) {
+  .tm-dataset-meta {
+    display: none;
+  }
+}
+
+/* Time Machine responsive stage tightening on short viewports */
+.tm-stage-shell {
+  padding: 20px 30px 18px;
+}
+
+.tm-dossier-inner {
+  width: 100%;
+  max-width: 1480px;
+  margin: 0 auto;
+  display: grid;
+  grid-template-columns: 1.15fr 1fr;
+  gap: 36px;
+  align-items: start;
+}
+
+@media (max-height: 700px) {
+  .tm-stage-shell {
+    padding: 12px 22px 12px !important;
+  }
+  .tm-header {
+    padding-bottom: 9px !important;
+  }
+  .tm-dossier-wrap {
+    padding: 10px 0 10px !important;
+  }
+  .tm-dossier-inner {
+    gap: 24px;
+  }
+  .tm-scrubber-bar {
+    padding-top: 9px !important;
+  }
+}
+
+/* Graph Lab responsive HUD layout */
+.graph-hud-row {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  right: 12px;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  z-index: 22;
+  pointer-events: none;
+}
+
+.graph-hud-col {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  pointer-events: auto;
+  position: relative;
+}
+
+.graph-hud-col-left {
+  align-items: flex-start;
+  max-width: 100%;
+}
+
+.graph-hud-col-right {
+  align-items: flex-end;
+  margin-left: auto;
+}
+
+@media (max-width: 1400px) {
+  .graph-hud-bar {
+    padding: 4px 6px !important;
+    gap: 5px !important;
+  }
+  .graph-hud-bar .seg-btn {
+    padding: 4px 7px;
+    font-size: 11px !important;
+  }
+  .graph-hud-bar .btn {
+    padding: 4px 7px !important;
+    font-size: 11px !important;
+  }
+  .graph-hud-search {
+    width: 112px !important;
+  }
 }
 
 @media (max-width: 1040px) {

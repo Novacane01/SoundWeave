@@ -106,7 +106,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           ))}
         </select>
         {activeDs && (
-          <div style={{ fontSize: 11, color: "var(--text-muted)", padding: "6px 4px 0" }}>
+          <div className="sidebar-dataset-meta" style={{ fontSize: 11, color: "var(--text-muted)", padding: "6px 4px 0" }}>
             <span className="mono">{activeDs.total_rows.toLocaleString()}</span> streams ·{" "}
             <span className="mono">
               {activeDs.min_ts?.slice(0, 4)}–{activeDs.max_ts?.slice(0, 4)}
@@ -115,7 +115,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         )}
       </div>
 
-      <div style={{ display: "flex", flexDirection: "column", gap: 10, overflowY: "auto", minHeight: 0, flex: 1 }}>
+      <div className="sidebar-nav-scroll">
         {NAV_GROUPS.map((group) => (
           <div key={group.label}>
             <div className="nav-section-label">{group.label}</div>
@@ -140,13 +140,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
       <div className="sidebar-footer">
         <div
+          className="sidebar-footer-card"
           onClick={() => onSelectTab("datasets")}
           style={{
-            padding: "8px 10px",
-            borderRadius: 10,
             background: spAccount ? "rgba(30,215,96,0.07)" : "rgba(255,255,255,0.03)",
             border: spAccount ? "1px solid rgba(30,215,96,0.28)" : "1px solid var(--border-subtle)",
-            cursor: "pointer",
           }}
         >
           {spAccount ? (
@@ -222,13 +220,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
         {enrichment && (
           <div
+            className="sidebar-footer-card"
             onClick={() => onSelectTab("datasets")}
             style={{
-              padding: "8px 10px",
-              borderRadius: 10,
               background: "rgba(255,255,255,0.03)",
               border: "1px solid var(--border-subtle)",
-              cursor: "pointer",
             }}
           >
             <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", fontSize: 11.5 }}>

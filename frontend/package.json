@@ -6,7 +6,11 @@
   "scripts": {
     "dev": "vite --port 5173",
     "build": "tsc -b && vite build",
-    "preview": "vite preview --port 5173"
+    "preview": "vite preview --port 5173",
+    "test:visual": "node e2e/run-visual.mjs",
+    "test:visual:audit": "node e2e/run-visual.mjs --audit",
+    "test:visual:real": "node e2e/run-visual.mjs --real",
+    "test:visual:gallery": "node e2e/generate-gallery.mjs"
   },
   "dependencies": {
     "d3-force": "^3.0.0",
@@ -16,6 +20,7 @@
     "recharts": "^2.15.0"
   },
   "devDependencies": {
+    "@playwright/test": "^1.65.2",
     "@types/d3-force": "^3.0.10",
     "@types/react": "^18.3.12",
     "@types/react-dom": "^18.3.1",

@@ -1254,26 +1254,34 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
     drawCanvas();
   }, [drawCanvas]);
 
+  const [stageHeight, setStageHeight] = useState<number>(640);
+
   // High-DPI canvas resize observer
   useEffect(() => {
     if (!isActive) return;
+    const container = containerRef.current;
+    if (!container) return;
     const resize = () => {
       const canvas = canvasRef.current;
-      const container = containerRef.current;
-      if (!canvas || !container) return;
-      const rect = container.getBoundingClientRect();
+      const el = containerRef.current;
+      if (!canvas || !el) return;
+      const rect = el.getBoundingClientRect();
       if (rect.width < 10 || rect.height < 10) return;
+      setStageHeight((prev) => (Math.abs(prev - rect.height) > 2 ? Math.round(rect.height) : prev));
       const dpr = window.devicePixelRatio || 1;
-      canvas.width = Math.max(300, Math.floor(rect.width * dpr));
-      canvas.height = Math.max(460, Math.floor(rect.height * dpr));
+      canvas.width = Math.max(200, Math.round(rect.width * dpr));
+      canvas.height = Math.max(200, Math.round(rect.height * dpr));
       canvas.style.width = `${rect.width}px`;
       canvas.style.height = `${rect.height}px`;
       drawRef.current();
     };
     const raf = requestAnimationFrame(resize);
+    const ro = new ResizeObserver(resize);
+    ro.observe(container);
     window.addEventListener("resize", resize);
     return () => {
       cancelAnimationFrame(raf);
+      ro.disconnect();
       window.removeEventListener("resize", resize);
     };
   }, [isActive, showEmptyLast12mFallback, showLiveSpotify]);
@@ -1526,7 +1534,9 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
 
   const accent = focusedNode ? getNodeRingColor(focusedNode, colorBy) : "#1ed760";
   const hasYears = !showLiveSpotify && availableYears.length > 1;
-  const minimapBottomOffset = focusedNode ? (deckCollapsed ? 82 : 262) : 14;
+  const compactStage = stageHeight < 520;
+  const deckExpandedHeight = compactStage ? 186 : 242;
+  const minimapBottomOffset = focusedNode ? (deckCollapsed ? 76 : deckExpandedHeight + 18) : 14;
   const canGoBack = trailIndex > 0;
   const canGoForward = trailIndex >= 0 && trailIndex < trail.length - 1;
   const focusedNeighborLabels = useMemo(
@@ -1565,7 +1575,7 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
   }
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+    <div style={{ display: "flex", flexDirection: "column", gap: 10, flex: 1, minHeight: 0, height: "100%" }}>
       {modeSwitcherBar}
 
       {scopeMode === "last12m" && !resolved.isSpotifyConnected && (
@@ -1614,8 +1624,8 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
           padding: 0,
           position: "relative",
           overflow: "hidden",
-          height: "calc(100vh - 200px)",
-          minHeight: 560,
+          flex: 1,
+          minHeight: 340,
           borderColor: showLiveSpotify ? "rgba(30,215,96,0.28)" : undefined,
           background: "radial-gradient(circle at 50% 38%, rgba(19, 30, 46, 0.96), rgba(6, 9, 14, 0.99))",
         }}
@@ -1637,32 +1647,24 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
           }}
         />
 
-        {/* Floating Top-Left Glass Controls */}
-        <div
-          style={{
-            position: "absolute",
-            top: 14,
-            left: 14,
-            display: "flex",
-            flexDirection: "column",
-            alignItems: "flex-start",
-            gap: 8,
-            zIndex: 22,
-          }}
-        >
-          <div
-            style={{
-              display: "flex",
-              flexWrap: "wrap",
-              alignItems: "center",
-              gap: 8,
-              background: "rgba(10, 15, 24, 0.86)",
-              backdropFilter: "blur(14px)",
-              border: "1px solid var(--border-subtle)",
-              borderRadius: 12,
-              padding: "6px 8px",
-            }}
-          >
+        {/* Responsive Top HUD Row (flex-wrap prevents Top-Left / Top-Right HUD overlap at any scale) */}
+        <div className="graph-hud-row">
+          {/* Floating Top-Left Glass Controls */}
+          <div className="graph-hud-col graph-hud-col-left">
+            <div
+              className="graph-hud-bar"
+              style={{
+                display: "flex",
+                flexWrap: "wrap",
+                alignItems: "center",
+                gap: 8,
+                background: "rgba(10, 15, 24, 0.86)",
+                backdropFilter: "blur(14px)",
+                border: "1px solid var(--border-subtle)",
+                borderRadius: 12,
+                padding: "6px 8px",
+              }}
+            >
             <div className="seg-control">
               {(["artist", "track", "genre"] as const).map((nt) => (
                 <button
@@ -1724,7 +1726,7 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
                 style={{ position: "absolute", left: 8, top: "50%", transform: "translateY(-50%)", color: "var(--text-muted)" }}
               />
               <input
-                className="input"
+                className="input graph-hud-search"
                 placeholder="Jump to node..."
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
@@ -1826,15 +1828,10 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
               {loading && <span className="pill pill-emerald">Updating...</span>}
             </div>
           )}
-        </div>
-
         {/* Collapsible Tune Popover */}
         {showTuningPopover && (
           <div
             style={{
-              position: "absolute",
-              top: 64,
-              left: 14,
               width: 295,
               background: "rgba(10, 15, 24, 0.96)",
               backdropFilter: "blur(16px)",
@@ -1898,24 +1895,24 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
             </div>
           </div>
         )}
+          </div>
 
-        {/* Floating Top-Right Navigation Trail + Map Toggle + Clusters + Zoom */}
-        <div
-          style={{
-            position: "absolute",
-            top: 14,
-            right: 14,
-            display: "flex",
-            alignItems: "center",
-            gap: 6,
-            background: "rgba(10, 15, 24, 0.86)",
-            backdropFilter: "blur(14px)",
-            border: "1px solid var(--border-subtle)",
-            borderRadius: 12,
-            padding: "6px 8px",
-            zIndex: 22,
-          }}
-        >
+          {/* Floating Top-Right Navigation Trail + Map Toggle + Clusters + Zoom + Audio Pill */}
+          <div className="graph-hud-col graph-hud-col-right">
+            <div
+              className="graph-hud-bar"
+              style={{
+                display: "flex",
+                alignItems: "center",
+                flexWrap: "wrap",
+                gap: 6,
+                background: "rgba(10, 15, 24, 0.86)",
+                backdropFilter: "blur(14px)",
+                border: "1px solid var(--border-subtle)",
+                borderRadius: 12,
+                padding: "6px 8px",
+              }}
+            >
           {viewMode !== "full" && (
             <>
               <button
@@ -2016,9 +2013,6 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
                 onMouseEnter={() => setAudioPillHovered(true)}
                 onMouseLeave={() => setAudioPillHovered(false)}
                 style={{
-                  position: "absolute",
-                  top: 62,
-                  right: 14,
                   width: 318,
                   padding: 13,
                   borderRadius: 14,
@@ -2268,9 +2262,7 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
                 }
               }}
               style={{
-                position: "absolute",
-                top: 62,
-                right: 14,
+                position: "relative",
                 display: "flex",
                 alignItems: "center",
                 gap: 8,
@@ -2392,9 +2384,6 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
         {showClusterMenu && (
           <div
             style={{
-              position: "absolute",
-              top: 64,
-              right: 14,
               width: 265,
               maxHeight: 330,
               overflowY: "auto",
@@ -2442,6 +2431,8 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
             })}
           </div>
         )}
+          </div>
+        </div>
 
         {/* Q12A: Floating Bottom-Left Year Scrubber Pill in Full Graph (Static Export only) */}
         {viewMode === "full" && hasYears && (
@@ -2597,7 +2588,7 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
               left: 14,
               right: 14,
               bottom: 14,
-              height: deckCollapsed ? 58 : 242,
+              height: deckCollapsed ? 58 : deckExpandedHeight,
               background: "rgba(11, 16, 25, 0.94)",
               backdropFilter: "blur(18px)",
               border: `1px solid ${accent}66`,

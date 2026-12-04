@@ -184,7 +184,7 @@ const MarqueeTitle: React.FC<{
         textAlign: "left",
         color: "#faf6ef",
         fontFamily: "Georgia, serif",
-        fontSize: 32,
+        fontSize: "clamp(22px, 3.2vh, 32px)",
         fontWeight: 700,
         lineHeight: 1.15,
         cursor: "pointer",
@@ -392,10 +392,33 @@ export const TimeMachineView: React.FC<TimeMachineViewProps> = ({
   const [extractedAccent, setExtractedAccent] = useState<string | null>(null);
 
   const lastWheelRef = useRef<number>(0);
+  const carouselRef = useRef<HTMLDivElement | null>(null);
+  const [stageSize, setStageSize] = useState<{ w: number; h: number }>({ w: 960, h: 280 });
   const activePeriodRef = useRef<string | null>(null);
   const lastGranularityRef = useRef<TimeMachineGranularity>(granularity);
   const lastDatasetIdRef = useRef<number | undefined>(activeDataset?.id);
   const datasetId = activeDataset?.id;
+
+  // Measure sleeve stage container so sleeves & horizontal spacing scale cleanly from 1280×620 to 2560×1320
+  useEffect(() => {
+    if (!isActive) return;
+    const el = carouselRef.current;
+    if (!el) return;
+    const update = () => {
+      const rect = el.getBoundingClientRect();
+      if (rect.width > 40 && rect.height > 40) {
+        setStageSize((prev) =>
+          Math.abs(prev.w - rect.width) > 2 || Math.abs(prev.h - rect.height) > 2
+            ? { w: rect.width, h: rect.height }
+            : prev
+        );
+      }
+    };
+    update();
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [isActive, data]);
 
   // Fetch Time Machine periods from Static Export
   useEffect(() => {
@@ -699,9 +722,19 @@ export const TimeMachineView: React.FC<TimeMachineViewProps> = ({
   }
 
   const topTrack = current.top_item || current.top_track;
+  const dateRangeLabel =
+    activeDataset.min_ts && activeDataset.max_ts
+      ? `${activeDataset.min_ts.slice(0, 10)} → ${activeDataset.max_ts.slice(0, 10)}`
+      : "";
+  const maxByHeight = Math.max(128, Math.floor(stageSize.h - 56));
+  const maxByWidth = Math.max(128, Math.floor(stageSize.w * 0.24));
+  const sleeveSize = Math.min(340, Math.max(128, Math.min(maxByHeight, maxByWidth)));
+  const stepX = Math.round(sleeveSize * 0.78);
+  const extraGap = Math.round(sleeveSize * 0.18);
 
   return (
     <div
+      className="tm-stage-shell"
       style={{
         position: "relative",
         flex: 1,
@@ -714,7 +747,6 @@ export const TimeMachineView: React.FC<TimeMachineViewProps> = ({
         display: "flex",
         flexDirection: "column",
         justifyContent: "space-between",
-        padding: "20px 30px 18px",
         color: "#faf6ef",
       }}
     >
@@ -736,7 +768,7 @@ export const TimeMachineView: React.FC<TimeMachineViewProps> = ({
             right: 26,
             top: 52,
             fontFamily: "Georgia, 'Times New Roman', serif",
-            fontSize: 150,
+            fontSize: "clamp(96px, 14vh, 170px)",
             fontWeight: 700,
             lineHeight: 0.85,
             color: "rgba(250, 246, 239, 0.04)",
@@ -749,6 +781,7 @@ export const TimeMachineView: React.FC<TimeMachineViewProps> = ({
 
         {/* Header */}
         <div
+          className="tm-header"
           style={{
             position: "relative",
             zIndex: 2,
@@ -757,17 +790,25 @@ export const TimeMachineView: React.FC<TimeMachineViewProps> = ({
             alignItems: "center",
             borderBottom: "1px solid rgba(250,246,239,0.1)",
             paddingBottom: 14,
-            flexWrap: "wrap",
-            gap: 12,
+            gap: 14,
+            minWidth: 0,
           }}
         >
-          <div style={{ display: "flex", alignItems: "baseline", gap: 12 }}>
-            <span style={{ fontFamily: "Georgia, serif", fontSize: 21, fontStyle: "italic", color: "#faf6ef", whiteSpace: "nowrap" }}>
+          <div style={{ display: "flex", alignItems: "baseline", gap: 10, minWidth: 0, flex: "1 1 0" }}>
+            <span style={{ fontFamily: "Georgia, serif", fontSize: 21, fontStyle: "italic", color: "#faf6ef", whiteSpace: "nowrap", flexShrink: 0 }}>
               Time Machine
+            </span>
+            <span
+              className="tm-dataset-meta"
+              title={`${activeDataset.name}${dateRangeLabel ? ` · ${dateRangeLabel}` : ""}`}
+            >
+              <span style={{ color: "rgba(250,246,239,0.22)", flexShrink: 0 }}>·</span>
+              <span className="tm-dataset-name">{activeDataset.name}</span>
+              {dateRangeLabel && <span className="tm-dataset-range mono">{dateRangeLabel}</span>}
             </span>
           </div>
 
-          <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "nowrap", flexShrink: 0 }}>
             {/* Entity Mode Tabs: Tracks | Artists | Genres */}
             <div
               style={{
@@ -858,18 +899,20 @@ export const TimeMachineView: React.FC<TimeMachineViewProps> = ({
 
         {/* Top Stage: Horizontal Perspective Sleeve Carousel (Oldest -> Newest) */}
         <div
+          ref={carouselRef}
           onWheel={handleHorizontalWheel}
           title="Scroll horizontally (or Shift+wheel) over sleeves to browse periods"
           style={{
             position: "relative",
             zIndex: 2,
             flex: 1,
-            minHeight: 220,
+            minHeight: 150,
             display: "flex",
             alignItems: "center",
             justifyContent: "center",
+            paddingBottom: 24,
             perspective: 1100,
-            margin: "8px 0 4px",
+            margin: "6px 0 4px",
             cursor: "ew-resize",
           }}
         >
@@ -877,7 +920,7 @@ export const TimeMachineView: React.FC<TimeMachineViewProps> = ({
             const offset = idx - clampedIdx;
             if (Math.abs(offset) > 3) return null;
             const isCenter = offset === 0;
-            const translateX = offset * 170 + (offset > 0 ? 40 : offset < 0 ? -40 : 0);
+            const translateX = offset * stepX + (offset > 0 ? extraGap : offset < 0 ? -extraGap : 0);
             const rotateY = offset === 0 ? 0 : offset < 0 ? 30 : -30;
             const scale = isCenter ? 1 : Math.max(0.62, 0.82 - Math.abs(offset) * 0.08);
             const opacity = isCenter ? 1 : Math.max(0.22, 0.68 - Math.abs(offset) * 0.18);
@@ -918,7 +961,7 @@ export const TimeMachineView: React.FC<TimeMachineViewProps> = ({
                   artistName={(p.top_item || p.top_track).subtitle}
                   albumName={(p.top_item || p.top_track).secondary_label}
                   accent={cardAccent}
-                  size={220}
+                  size={sleeveSize}
                   isLoading={isCoverPending(p, offset)}
                 />
                 {!isCenter && (
@@ -952,17 +995,15 @@ export const TimeMachineView: React.FC<TimeMachineViewProps> = ({
 
         {/* 2-Column Editorial Liner-Note Dossier Strip */}
         <div
+          className="tm-dossier-wrap"
           style={{
             position: "relative",
             zIndex: 2,
-            display: "grid",
-            gridTemplateColumns: "1.15fr 1fr",
-            gap: 36,
-            alignItems: "start",
-            padding: "16px 0 18px",
+            padding: "14px 0 14px",
             borderTop: "1px solid rgba(250,246,239,0.1)",
           }}
         >
+          <div className="tm-dossier-inner">
           {/* Left: Period Top Track Headline + Stats + Audio Preview */}
           <div style={{ display: "flex", flexDirection: "column", gap: 14, minWidth: 0 }}>
             <div>
@@ -1279,10 +1320,12 @@ export const TimeMachineView: React.FC<TimeMachineViewProps> = ({
               </div>
             )}
           </div>
+          </div>
         </div>
 
         {/* Full-Width Bottom Scrubber + Subtle Period/Year Legend */}
         <div
+          className="tm-scrubber-bar"
           style={{
             position: "relative",
             zIndex: 2,
