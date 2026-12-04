@@ -981,26 +981,21 @@ input[type="range"] {
   }
 }
 
-/* Time Machine single-line marquee scroll for overflowing track titles */
-@keyframes tm-marquee-scroll {
-  0%,
-  16% {
+/* Time Machine single-line continuous 360° marquee scroll for overflowing track titles */
+@keyframes tm-marquee-loop {
+  0% {
     transform: translateX(0);
   }
-  52%,
-  68% {
-    transform: translateX(var(--tm-marquee-shift, 0px));
-  }
-  94%,
   100% {
-    transform: translateX(0);
+    transform: translateX(-50%);
   }
 }
 
 .tm-marquee-active {
-  display: inline-block;
+  display: inline-flex;
+  align-items: baseline;
   will-change: transform;
-  animation: tm-marquee-scroll var(--tm-marquee-duration, 10s) ease-in-out infinite;
+  animation: tm-marquee-loop var(--tm-marquee-duration, 10s) linear 0.6s infinite;
 }
 
 .tm-marquee-active:hover {

@@ -140,22 +140,24 @@ function formatStreakLabel(streak: number, granularity: TimeMachineGranularity):
   return `${unit} ${streak} at #1`;
 }
 
-/** Single-line track title that smoothly marquee-scrolls only when it overflows its container. */
+/** Single-line track title with continuous 360° wrapping marquee when it overflows its container. */
 const MarqueeTitle: React.FC<{
   text: string;
   onClick: () => void;
 }> = ({ text, onClick }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
-  const textRef = useRef<HTMLSpanElement | null>(null);
-  const [overflowPx, setOverflowPx] = useState<number>(0);
+  const measureRef = useRef<HTMLSpanElement | null>(null);
+  const [isOverflowing, setIsOverflowing] = useState<boolean>(false);
+  const [textWidth, setTextWidth] = useState<number>(0);
 
   useEffect(() => {
     const measure = () => {
       const container = containerRef.current;
-      const span = textRef.current;
+      const span = measureRef.current;
       if (!container || !span) return;
-      const diff = Math.ceil(span.scrollWidth - container.clientWidth);
-      setOverflowPx(diff > 2 ? diff + 16 : 0);
+      const w = span.scrollWidth;
+      setTextWidth(w);
+      setIsOverflowing(w > container.clientWidth + 2);
     };
     measure();
     const ro = new ResizeObserver(measure);
@@ -163,8 +165,8 @@ const MarqueeTitle: React.FC<{
     return () => ro.disconnect();
   }, [text]);
 
-  const isOverflowing = overflowPx > 0;
-  const durationSec = Math.max(7, Math.round(overflowPx / 32) + 5);
+  const gapPx = 48;
+  const durationSec = Math.max(5.5, Number(((textWidth + gapPx) / 55).toFixed(1)));
 
   return (
     <button
@@ -189,33 +191,50 @@ const MarqueeTitle: React.FC<{
       <div
         ref={containerRef}
         style={{
+          position: "relative",
           width: "100%",
           overflow: "hidden",
           whiteSpace: "nowrap",
           maskImage: isOverflowing
-            ? "linear-gradient(90deg, #000 0%, #000 90%, transparent 100%)"
+            ? "linear-gradient(90deg, transparent 0%, #000 3%, #000 92%, transparent 100%)"
             : undefined,
           WebkitMaskImage: isOverflowing
-            ? "linear-gradient(90deg, #000 0%, #000 90%, transparent 100%)"
+            ? "linear-gradient(90deg, transparent 0%, #000 3%, #000 92%, transparent 100%)"
             : undefined,
         }}
       >
+        {/* Hidden single-copy span used purely to measure true unwrapped text width */}
         <span
-          key={text}
-          ref={textRef}
-          className={isOverflowing ? "tm-marquee-active" : undefined}
-          style={
-            isOverflowing
-              ? ({
-                  display: "inline-block",
-                  "--tm-marquee-shift": `-${overflowPx}px`,
-                  "--tm-marquee-duration": `${durationSec}s`,
-                } as React.CSSProperties)
-              : { display: "inline-block" }
-          }
+          ref={measureRef}
+          aria-hidden="true"
+          style={{
+            position: "absolute",
+            visibility: "hidden",
+            pointerEvents: "none",
+            whiteSpace: "nowrap",
+          }}
         >
           {text}
         </span>
+
+        {isOverflowing ? (
+          <span
+            key={text}
+            className="tm-marquee-active"
+            style={
+              {
+                "--tm-marquee-duration": `${durationSec}s`,
+              } as React.CSSProperties
+            }
+          >
+            <span style={{ paddingRight: gapPx }}>{text}</span>
+            <span aria-hidden="true" style={{ paddingRight: gapPx }}>
+              {text}
+            </span>
+          </span>
+        ) : (
+          <span style={{ display: "inline-block" }}>{text}</span>
+        )}
       </div>
     </button>
   );
