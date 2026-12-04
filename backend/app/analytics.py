@@ -1288,6 +1288,8 @@ def get_time_machine(
                 agg.track_id,
                 agg.plays,
                 agg.total_ms,
+                tm.album_image_url AS album_image_url,
+                am.image_url AS artist_image_url,
                 COALESCE(tm.album_image_url, am.image_url) AS image_url,
                 am.primary_broad_genre AS primary_genre
             FROM agg
@@ -1330,12 +1332,18 @@ def get_time_machine(
                 "album_name": r["album_name"] or "",
                 "plays": plays,
                 "total_ms": total_ms,
+                "album_image_url": r["album_image_url"],
+                "artist_image_url": r["artist_image_url"],
                 "image_url": r["image_url"],
                 "primary_genre": genre or "Unclassified",
             }
         else:
             entry["plays"] += plays
             entry["total_ms"] += total_ms
+            if not entry["album_image_url"] and r["album_image_url"]:
+                entry["album_image_url"] = r["album_image_url"]
+            if not entry["artist_image_url"] and r["artist_image_url"]:
+                entry["artist_image_url"] = r["artist_image_url"]
             if not entry["image_url"] and r["image_url"]:
                 entry["image_url"] = r["image_url"]
             if not entry["track_id"] and r["track_id"]:
@@ -1376,10 +1384,8 @@ def get_time_machine(
             else (top["primary_genre"] if top["primary_genre"] != "Unclassified" else None)
         )
 
-        label, short_label, year = _format_period_labels(bucket, granularity)
-        runners_up = [
-            {
-                "rank": idx + 2,
+        def _serialize_track_base(t: Dict[str, Any]) -> Dict[str, Any]:
+            return {
                 "track_key": t["track_key"],
                 "track_id": t["track_id"],
                 "track_name": t["track_name"],
@@ -1388,7 +1394,16 @@ def get_time_machine(
                 "album_name": t["album_name"],
                 "hours": round(t["total_ms"] / 3_600_000.0, 2),
                 "plays": t["plays"],
+                "album_image_url": t["album_image_url"],
+                "artist_image_url": t["artist_image_url"],
                 "image_url": t["image_url"],
+            }
+
+        label, short_label, year = _format_period_labels(bucket, granularity)
+        runners_up = [
+            {
+                "rank": idx + 2,
+                **_serialize_track_base(t),
             }
             for idx, t in enumerate(tracks_list[1:5])
         ]
@@ -1404,16 +1419,8 @@ def get_time_machine(
                 "top_genre": top_genre,
                 "streak_count": streak_count,
                 "top_track": {
-                    "track_key": top["track_key"],
-                    "track_id": top["track_id"],
-                    "track_name": top["track_name"],
-                    "artist_name": top["artist_name"],
-                    "artist_key": top["artist_key"],
-                    "album_name": top["album_name"],
-                    "hours": round(top["total_ms"] / 3_600_000.0, 2),
-                    "plays": top["plays"],
+                    **_serialize_track_base(top),
                     "share_pct": share_pct,
-                    "image_url": top["image_url"],
                     "primary_genre": top["primary_genre"],
                 },
                 "runners_up": runners_up,

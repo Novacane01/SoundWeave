@@ -311,9 +311,15 @@ export const TimeMachineView: React.FC<TimeMachineViewProps> = ({
     isActive,
   });
 
+  // Artwork fallback chain: track_metadata.album_image_url -> Deezer album_image_url -> artist portrait -> monogram
   const resolveCover = useCallback(
     (period: TimeMachinePeriod): string | null => {
-      return period.top_track.image_url || deezerCovers[period.top_track.track_key] || null;
+      return (
+        period.top_track.album_image_url ||
+        deezerCovers[period.top_track.track_key] ||
+        period.top_track.artist_image_url ||
+        null
+      );
     },
     [deezerCovers]
   );
@@ -664,13 +670,13 @@ export const TimeMachineView: React.FC<TimeMachineViewProps> = ({
               <div
                 key={p.period}
                 onClick={() => {
+                  setJourneyPlaying(false);
                   if (isCenter) {
                     onInspect({
                       type: "track",
                       key: p.top_track.track_key,
                     });
                   } else {
-                    setJourneyPlaying(false);
                     setActiveIdx(idx);
                   }
                 }}
@@ -787,12 +793,13 @@ export const TimeMachineView: React.FC<TimeMachineViewProps> = ({
 
               <button
                 type="button"
-                onClick={() =>
+                onClick={() => {
+                  setJourneyPlaying(false);
                   onInspect({
                     type: "track",
                     key: topTrack.track_key,
-                  })
-                }
+                  });
+                }}
                 title="Inspect track details"
                 style={{
                   background: "transparent",
@@ -897,7 +904,10 @@ export const TimeMachineView: React.FC<TimeMachineViewProps> = ({
                 <>
                   <button
                     type="button"
-                    onClick={togglePlayPause}
+                    onClick={() => {
+                      setJourneyPlaying(false);
+                      togglePlayPause();
+                    }}
                     style={{
                       display: "inline-flex",
                       alignItems: "center",
@@ -921,7 +931,10 @@ export const TimeMachineView: React.FC<TimeMachineViewProps> = ({
 
                   <button
                     type="button"
-                    onClick={toggleMute}
+                    onClick={() => {
+                      setJourneyPlaying(false);
+                      toggleMute();
+                    }}
                     title={muted ? "Unmute Audio Preview" : "Mute Audio Preview"}
                     style={{
                       background: "transparent",
@@ -940,6 +953,7 @@ export const TimeMachineView: React.FC<TimeMachineViewProps> = ({
 
                   <div
                     onClick={(e) => {
+                      setJourneyPlaying(false);
                       const rect = e.currentTarget.getBoundingClientRect();
                       if (rect.width > 0) {
                         seekToFraction((e.clientX - rect.left) / rect.width);
@@ -1013,12 +1027,13 @@ export const TimeMachineView: React.FC<TimeMachineViewProps> = ({
                   <button
                     key={r.track_key}
                     type="button"
-                    onClick={() =>
+                    onClick={() => {
+                      setJourneyPlaying(false);
                       onInspect({
                         type: "track",
                         key: r.track_key,
-                      })
-                    }
+                      });
+                    }}
                     style={{
                       width: "100%",
                       background: "transparent",
@@ -1108,7 +1123,7 @@ export const TimeMachineView: React.FC<TimeMachineViewProps> = ({
             >
               {JOURNEY_SPEEDS.map((s) => (
                 <option key={s} value={s} style={{ background: "#181513", color: "#faf6ef" }}>
-                  {s === 30 ? "30s" : `${s}s`}
+                  {s === 30 ? "Full 30s" : `${s}s`}
                 </option>
               ))}
             </select>

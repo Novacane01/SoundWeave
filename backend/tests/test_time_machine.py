@@ -166,9 +166,11 @@ def test_plays_metric_runners_up_genre_artwork_fallback_and_streaks(temp_db):
 
     f = analytics_mod.FilterParams(dataset_id=1)
 
-    # By plays: Short Banger wins both months (streak 1 -> 2), uses track_metadata image
+    # By plays: Short Banger wins both months (streak 1 -> 2), uses track_metadata album_image_url
     by_plays = analytics_mod.get_time_machine(f, granularity="month", metric="plays")
     assert by_plays["periods"][0]["top_track"]["track_name"] == "Short Banger"
+    assert by_plays["periods"][0]["top_track"]["album_image_url"] == "https://img.example/album1.jpg"
+    assert by_plays["periods"][0]["top_track"]["artist_image_url"] == "https://img.example/artistA.jpg"
     assert by_plays["periods"][0]["top_track"]["image_url"] == "https://img.example/album1.jpg"
     assert by_plays["periods"][0]["streak_count"] == 1
     assert by_plays["periods"][1]["top_track"]["track_name"] == "Short Banger"
@@ -176,10 +178,12 @@ def test_plays_metric_runners_up_genre_artwork_fallback_and_streaks(temp_db):
     assert len(by_plays["periods"][0]["runners_up"]) == 4
     assert [r["rank"] for r in by_plays["periods"][0]["runners_up"]] == [2, 3, 4, 5]
 
-    # By hours: Epic wins 2023-01 and falls back to artist_metadata.image_url; top genre is Rock
+    # By hours: Epic has no track_metadata album cover, exposes artist_image_url separately so Deezer can take precedence
     by_hours = analytics_mod.get_time_machine(f, granularity="month", metric="hours")
     jan_hours = by_hours["periods"][0]
     assert jan_hours["top_track"]["track_name"] == "Epic"
+    assert jan_hours["top_track"]["album_image_url"] is None
+    assert jan_hours["top_track"]["artist_image_url"] == "https://img.example/artistB.jpg"
     assert jan_hours["top_track"]["image_url"] == "https://img.example/artistB.jpg"
     assert jan_hours["top_genre"] == "Rock"
 

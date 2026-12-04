@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import type { GraphAudioPreview, TimeMachinePeriod } from "../types";
 
+const MUTED_PREF_KEY = "soundweave_time_machine_muted";
 const CLIENT_PREVIEW_TTL_MS = 12 * 60 * 1000;
 const SETTLE_DEBOUNCE_MS = 250;
 const TARGET_VOLUME = 0.45;
@@ -43,7 +44,14 @@ export function useTimeMachineAudio(opts: {
 }) {
   const { periods, activeIdx, datasetId, isActive } = opts;
 
-  const [muted, setMuted] = useState<boolean>(false);
+  const [muted, setMuted] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem(MUTED_PREF_KEY) === "true";
+    } catch {
+      return false;
+    }
+  });
+  const [userPaused, setUserPaused] = useState<boolean>(false);
   const [audioState, setAudioState] = useState<TimeMachineAudioState>(INITIAL_AUDIO_STATE);
   const [deezerCovers, setDeezerCovers] = useState<Record<string, string>>({});
 
@@ -258,9 +266,15 @@ export function useTimeMachineAudio(opts: {
         return;
       }
 
-      // Fade out previous track briefly if playing
+      // If audio is still playing (e.g. direct unlock), fade out briefly before swapping src
       if (!audio.paused) {
-        audio.pause();
+        await new Promise<void>((resolve) => {
+          fadeVolume(audio, audio.volume, 0, Math.min(120, FADE_OUT_MS), () => {
+            audio.pause();
+            resolve();
+          });
+        });
+        if (seq !== seqRef.current) return;
       }
 
       audio.onerror = () => {
@@ -317,7 +331,7 @@ export function useTimeMachineAudio(opts: {
   useEffect(() => {
     if (!isActive || !currentTrack) return;
 
-    if (muted) {
+    if (muted || userPaused) {
       cancelDebounce();
       const audio = audioRef.current;
       if (audio && !audio.paused) {
@@ -345,6 +359,13 @@ export function useTimeMachineAudio(opts: {
     }
 
     cancelDebounce();
+    // Smoothly fade out the outgoing track during the settle debounce
+    const outgoingAudio = audioRef.current;
+    if (outgoingAudio && !outgoingAudio.paused) {
+      fadeVolume(outgoingAudio, outgoingAudio.volume, 0, FADE_OUT_MS, () => {
+        outgoingAudio.pause();
+      });
+    }
     const nextSeq = ++seqRef.current;
     debounceTimerRef.current = window.setTimeout(() => {
       void startPlaybackForTrack(currentTrack, nextSeq, true);
@@ -353,15 +374,32 @@ export function useTimeMachineAudio(opts: {
     return () => {
       cancelDebounce();
     };
-  }, [isActive, currentTrack, muted, cancelDebounce, fadeVolume, startPlaybackForTrack]);
+  }, [isActive, currentTrack, muted, userPaused, cancelDebounce, fadeVolume, startPlaybackForTrack]);
 
   const toggleMute = useCallback(() => {
-    setMuted((prev) => !prev);
+    setMuted((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem(MUTED_PREF_KEY, String(next));
+      } catch {
+        // ignore storage errors
+      }
+      if (!next) {
+        setUserPaused(false);
+      }
+      return next;
+    });
   }, []);
 
   const unlockAndPlay = useCallback(() => {
     if (!currentTrack) return;
     setMuted(false);
+    setUserPaused(false);
+    try {
+      window.localStorage.setItem(MUTED_PREF_KEY, "false");
+    } catch {
+      // ignore storage errors
+    }
     cancelDebounce();
     const nextSeq = ++seqRef.current;
     void startPlaybackForTrack(currentTrack, nextSeq, true);
@@ -374,30 +412,35 @@ export function useTimeMachineAudio(opts: {
       unlockAndPlay();
       return;
     }
-    if (!audio || !audio.src) {
+    if (!audio || !audio.src || activePlayingKeyRef.current !== currentTrack.track_key) {
       unlockAndPlay();
       return;
     }
     cancelFade();
     if (!audio.paused) {
-      audio.pause();
+      setUserPaused(true);
+      fadeVolume(audio, audio.volume, 0, FADE_OUT_MS, () => {
+        audio.pause();
+      });
       setAudioState((prev) => ({ ...prev, status: "paused" }));
     } else {
+      setUserPaused(false);
       if (audio.ended || (audio.duration && audio.currentTime >= audio.duration - 0.15)) {
         audio.currentTime = 0;
       }
-      audio.volume = TARGET_VOLUME;
+      audio.volume = 0;
       audio
         .play()
         .then(() => {
           activePlayingKeyRef.current = currentTrack.track_key;
           setAudioState((prev) => ({ ...prev, status: "playing" }));
+          fadeVolume(audio, 0, TARGET_VOLUME, FADE_IN_MS);
         })
         .catch(() => {
           setAudioState((prev) => ({ ...prev, status: "blocked" }));
         });
     }
-  }, [audioState.status, cancelFade, currentTrack, muted, unlockAndPlay]);
+  }, [audioState.status, cancelFade, currentTrack, fadeVolume, muted, unlockAndPlay]);
 
   const seekToFraction = useCallback((frac: number) => {
     const audio = audioRef.current;

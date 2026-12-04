@@ -765,7 +765,7 @@ export interface RecommendationsResponse {
 export type TimeMachineGranularity = "month" | "quarter" | "year";
 export type TimeMachineMetric = "hours" | "plays";
 
-export interface TimeMachineTopTrack {
+export interface TimeMachineTrackBase {
   track_key: string;
   track_id: string | null;
   track_name: string;
@@ -774,22 +774,18 @@ export interface TimeMachineTopTrack {
   album_name: string;
   hours: number;
   plays: number;
-  share_pct: number;
+  album_image_url: string | null;
+  artist_image_url: string | null;
   image_url: string | null;
+}
+
+export interface TimeMachineTopTrack extends TimeMachineTrackBase {
+  share_pct: number;
   primary_genre: string;
 }
 
-export interface TimeMachineRunnerUp {
+export interface TimeMachineRunnerUp extends TimeMachineTrackBase {
   rank: number;
-  track_key: string;
-  track_id: string | null;
-  track_name: string;
-  artist_name: string;
-  artist_key: string | null;
-  album_name: string;
-  hours: number;
-  plays: number;
-  image_url: string | null;
 }
 
 export interface TimeMachinePeriod {
