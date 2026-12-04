@@ -8,7 +8,8 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import httpx
 
-from .db import db_session
+from .artwork import build_artwork_url
+from .db import db_session, resolve_artists
 from .graph import _label_propagation_communities
 from .ingest import normalize_key, parse_timestamp
 from .popularity import compute_uniqueness_profile, ensure_artists_popularity, uniqueness_tier_label
@@ -226,23 +227,16 @@ def _load_local_artist_genres(artist_keys: List[str]) -> Dict[str, Dict[str, Any
     unique_keys = list({k for k in artist_keys if k})
     if not unique_keys:
         return {}
-    placeholders = ",".join("?" for _ in unique_keys)
     with db_session() as conn:
-        rows = conn.execute(
-            f"""
-            SELECT artist_key, primary_broad_genre, broad_genres_json, raw_genres_json, image_url
-            FROM artist_metadata
-            WHERE artist_key IN ({placeholders})
-            """,
-            unique_keys,
-        ).fetchall()
+        resolved = resolve_artists(conn, unique_keys)
     out: Dict[str, Dict[str, Any]] = {}
-    for r in rows:
-        out[r["artist_key"]] = {
-            "primary_broad_genre": r["primary_broad_genre"] or "",
-            "broad_genres": json.loads(r["broad_genres_json"] or "[]"),
-            "raw_genres": json.loads(r["raw_genres_json"] or "[]"),
-            "image_url": r["image_url"],
+    for ak, meta in resolved.items():
+        out[ak] = {
+            "primary_broad_genre": meta.get("primary_broad_genre") or "",
+            "broad_genres": meta.get("broad_genres") or [],
+            "raw_genres": meta.get("raw_genres") or [],
+            "image_url": build_artwork_url("artist", meta.get("artist_name") or ak),
+            "popularity": meta.get("popularity"),
         }
     return out
 
@@ -466,7 +460,7 @@ def get_live_overview(
             if ak and a.get("genres"):
                 sp_artist_genres_by_key.setdefault(ak, list(a["genres"]))
 
-    # Backfill global artist popularity via cached artist_metadata + zero-key Deezer when Spotify omits popularity
+    # Backfill global artist popularity via Open Catalog + Runtime Cache (MusicBrainz/ListenBrainz) when Spotify omits popularity
     artist_pairs_for_pop: List[Tuple[str, str]] = []
     for a in raw_artists:
         ak = normalize_key(a.get("name"))

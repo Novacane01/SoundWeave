@@ -284,31 +284,66 @@ def classify_artist_genres(
 
 
 def reapply_taxonomy_to_db(overrides: Optional[Dict[str, object]] = None) -> int:
+    """Layer personal genre_overrides.json rules into Personal Store without mutating Open Catalog."""
+    from datetime import datetime, timezone
+    from .db import resolve_artists
+
     if overrides is None:
         overrides = load_overrides()
-    updated = 0
+
+    artist_overrides: Dict[str, List[str]] = overrides.get("artist_overrides", {})  # type: ignore[assignment]
+    tag_to_broad: Dict[str, str] = overrides.get("tag_to_broad", {})  # type: ignore[assignment]
+    ignored_tags: List[str] = overrides.get("ignored_tags", [])  # type: ignore[assignment]
+    has_global_rules = bool(tag_to_broad or ignored_tags)
+
+    now_iso = datetime.now(timezone.utc).isoformat()
     with db_session() as conn:
-        rows = conn.execute(
-            "SELECT artist_key, raw_genres_json FROM artist_metadata"
-        ).fetchall()
+        # Clear existing personal overrides and rebuild cleanly from current rules
+        conn.execute("DELETE FROM main.artist_genre_overrides")
+
+        candidate_keys = set(artist_overrides.keys())
+        if has_global_rules:
+            for r in conn.execute(
+                "SELECT DISTINCT artist_key FROM streams WHERE media_type = 'music' AND artist_key IS NOT NULL"
+            ).fetchall():
+                candidate_keys.add(r["artist_key"])
+            for r in conn.execute("SELECT artist_key FROM rtcache.rt_artist_metadata").fetchall():
+                candidate_keys.add(r["artist_key"])
+
+        if not candidate_keys:
+            return 0
+
+        # Resolve underlying metadata (Runtime Cache + Open Catalog, since personal overrides were just cleared)
+        base_meta = resolve_artists(conn, candidate_keys)
         batch = []
-        for r in rows:
-            raw_tags = json.loads(r["raw_genres_json"] or "[]")
-            cleaned, broads, primary = classify_artist_genres(r["artist_key"], raw_tags, overrides)
-            batch.append((
-                json.dumps(cleaned),
-                json.dumps(broads),
-                primary,
-                r["artist_key"],
-            ))
+        for ak in sorted(candidate_keys):
+            base = base_meta.get(ak)
+            raw_tags = list(base["raw_genres"]) if base else []
+            cleaned, broads, primary = classify_artist_genres(ak, raw_tags, overrides)
+
+            is_explicit = ak in artist_overrides
+            base_primary = base.get("primary_broad_genre") if base else None
+            base_broads = base.get("broad_genres", []) if base else []
+            base_raw = base.get("raw_genres", []) if base else []
+
+            if is_explicit or primary != base_primary or broads != base_broads or cleaned != base_raw:
+                batch.append(
+                    (
+                        ak,
+                        json.dumps(cleaned),
+                        json.dumps(broads),
+                        primary,
+                        now_iso,
+                    )
+                )
+
         if batch:
             conn.executemany(
                 """
-                UPDATE artist_metadata
-                SET raw_genres_json = ?, broad_genres_json = ?, primary_broad_genre = ?
-                WHERE artist_key = ?
+                INSERT OR REPLACE INTO main.artist_genre_overrides (
+                    artist_key, raw_genres_json, broad_genres_json, primary_broad_genre, updated_at
+                ) VALUES (?, ?, ?, ?, ?)
                 """,
                 batch,
             )
-            updated = len(batch)
-    return updated
+        return len(batch)

@@ -10,8 +10,9 @@ from urllib.parse import quote
 
 import httpx
 
+from .artwork import build_artwork_url
 from .cache import analytics_cache
-from .db import db_session
+from .db import am_expr, artist_meta_joins, db_session
 from .enrichment import get_raw_settings
 from .ingest import normalize_key
 from .popularity import fans_to_popularity
@@ -536,13 +537,15 @@ def _build_taste_profile(dataset_id: Optional[int], source: str) -> Dict[str, An
             max_ep = int(max_row["max_ep"]) if max_row and max_row["max_ep"] else 0
             cutoff_120 = max_ep - 120 * 86400
 
+            p_genre = am_expr("primary_broad_genre")
+            am_join = artist_meta_joins("s.artist_key")
             recent_art_rows = conn.execute(
-                """
+                f"""
                 SELECT s.artist_key, MAX(s.artist_name) AS artist_name,
                        COUNT(*) AS plays, SUM(s.ms_played) / 3600000.0 AS hours,
-                       COALESCE(NULLIF(am.primary_broad_genre, ''), 'Unclassified') AS primary_genre
+                       COALESCE(NULLIF({p_genre}, ''), 'Unclassified') AS primary_genre
                 FROM streams s
-                LEFT JOIN artist_metadata am ON s.artist_key = am.artist_key
+                {am_join}
                 WHERE s.dataset_id = ? AND s.media_type = 'music'
                   AND s.ms_played >= 30000 AND s.skipped = 0
                   AND s.ts_epoch >= ? AND s.artist_key IS NOT NULL
@@ -555,12 +558,12 @@ def _build_taste_profile(dataset_id: Optional[int], source: str) -> Dict[str, An
 
             if len(recent_art_rows) < 6:
                 recent_art_rows = conn.execute(
-                    """
+                    f"""
                     SELECT s.artist_key, MAX(s.artist_name) AS artist_name,
                            COUNT(*) AS plays, SUM(s.ms_played) / 3600000.0 AS hours,
-                           COALESCE(NULLIF(am.primary_broad_genre, ''), 'Unclassified') AS primary_genre
+                           COALESCE(NULLIF({p_genre}, ''), 'Unclassified') AS primary_genre
                     FROM streams s
-                    LEFT JOIN artist_metadata am ON s.artist_key = am.artist_key
+                    {am_join}
                     WHERE s.dataset_id = ? AND s.media_type = 'music'
                       AND s.ms_played >= 30000 AND s.skipped = 0
                       AND s.artist_key IS NOT NULL
@@ -600,19 +603,21 @@ def _build_taste_profile(dataset_id: Optional[int], source: str) -> Dict[str, An
 
             if span_days >= 60:
                 cutoff = max_ep - int(min(180, span_days * 0.35) * 86400)
+                p_genre = am_expr("primary_broad_genre")
+                am_join = artist_meta_joins("s.artist_key")
                 past_rows = conn.execute(
-                    """
-                    SELECT am.primary_broad_genre AS genre,
+                    f"""
+                    SELECT {p_genre} AS genre,
                            COUNT(*) AS plays,
                            SUM(s.ms_played) / 3600000.0 AS hours,
                            MAX(s.year) AS last_big_year
                     FROM streams s
-                    JOIN artist_metadata am ON s.artist_key = am.artist_key
+                    {am_join}
                     WHERE s.dataset_id = ? AND s.media_type = 'music'
                       AND s.ms_played >= 30000 AND s.skipped = 0
                       AND s.ts_epoch < ?
-                      AND am.primary_broad_genre IS NOT NULL AND am.primary_broad_genre != ''
-                    GROUP BY am.primary_broad_genre
+                      AND {p_genre} IS NOT NULL AND {p_genre} != ''
+                    GROUP BY genre
                     HAVING plays >= 8
                     ORDER BY hours DESC
                     """,
@@ -621,15 +626,15 @@ def _build_taste_profile(dataset_id: Optional[int], source: str) -> Dict[str, An
 
                 # Peak year per genre
                 peak_year_rows = conn.execute(
-                    """
-                    SELECT am.primary_broad_genre AS genre, s.year, COUNT(*) AS plays
+                    f"""
+                    SELECT {p_genre} AS genre, s.year, COUNT(*) AS plays
                     FROM streams s
-                    JOIN artist_metadata am ON s.artist_key = am.artist_key
+                    {am_join}
                     WHERE s.dataset_id = ? AND s.media_type = 'music'
                       AND s.ms_played >= 30000 AND s.skipped = 0
                       AND s.ts_epoch < ?
-                      AND am.primary_broad_genre IS NOT NULL AND am.primary_broad_genre != ''
-                    GROUP BY am.primary_broad_genre, s.year
+                      AND {p_genre} IS NOT NULL AND {p_genre} != ''
+                    GROUP BY genre, s.year
                     ORDER BY plays DESC
                     """,
                     (ds_id, cutoff),
@@ -1183,20 +1188,21 @@ def _fetch_vault_throwbacks(
         max_ep = int(max_row["max_ep"]) if max_row and max_row["max_ep"] else 0
         cutoff = max_ep - 180 * 86400
 
+        p_genre = am_expr("primary_broad_genre")
+        am_join = artist_meta_joins("s.artist_key")
         track_rows = conn.execute(
-            """
+            f"""
             SELECT s.track_key, s.artist_key, MAX(s.track_name) AS track_name,
                    MAX(s.artist_name) AS artist_name, MAX(s.album_name) AS album_name,
                    MAX(s.track_id) AS track_id, COUNT(*) AS plays,
                    MAX(s.ts) AS last_played,
-                   MAX(tm.album_image_url) AS album_image_url,
-                   MAX(am.image_url) AS artist_image_url
+                   NULL AS album_image_url,
+                   NULL AS artist_image_url
             FROM streams s
-            JOIN artist_metadata am ON s.artist_key = am.artist_key
-            LEFT JOIN track_metadata tm ON s.track_id = tm.track_id
+            {am_join}
             WHERE s.dataset_id = ? AND s.media_type = 'music'
               AND s.ms_played >= 30000 AND s.skipped = 0
-              AND am.primary_broad_genre = ?
+              AND {p_genre} = ?
               AND s.track_key IS NOT NULL
             GROUP BY s.track_key
             HAVING plays >= 4 AND MAX(s.ts_epoch) < ?
@@ -1207,18 +1213,17 @@ def _fetch_vault_throwbacks(
         ).fetchall()
 
         album_row = conn.execute(
-            """
+            f"""
             SELECT s.album_key, s.artist_key, MAX(s.album_name) AS album_name,
                    MAX(s.artist_name) AS artist_name, COUNT(*) AS plays,
                    MAX(s.ts) AS last_played,
-                   MAX(tm.album_image_url) AS album_image_url,
-                   MAX(am.image_url) AS artist_image_url
+                   NULL AS album_image_url,
+                   NULL AS artist_image_url
             FROM streams s
-            JOIN artist_metadata am ON s.artist_key = am.artist_key
-            LEFT JOIN track_metadata tm ON s.track_id = tm.track_id
+            {am_join}
             WHERE s.dataset_id = ? AND s.media_type = 'music'
               AND s.ms_played >= 30000 AND s.skipped = 0
-              AND am.primary_broad_genre = ?
+              AND {p_genre} = ?
               AND s.album_key IS NOT NULL AND s.album_name IS NOT NULL
             GROUP BY s.album_key
             HAVING plays >= 6 AND MAX(s.ts_epoch) < ?

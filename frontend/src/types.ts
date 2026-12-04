@@ -370,6 +370,8 @@ export interface EnrichmentStatus {
     artists_with_art: number;
     scored_artists?: number;
     enriched_tracks: number;
+    open_catalog_artists?: number;
+    runtime_cached_artists?: number;
   };
 }
 

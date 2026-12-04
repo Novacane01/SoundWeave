@@ -7,7 +7,7 @@ from urllib.parse import quote
 
 import httpx
 
-from .db import db_session
+from .db import db_session, resolve_artists
 from .enrichment import get_raw_settings
 
 ENTITY_INFO_TTL_SECONDS = 30 * 86400  # 30 days
@@ -288,16 +288,44 @@ def _fetch_lastfm_info(
 
 
 def _lookup_spotify_artist_url(entity_type: str, entity_key: str, title: str, subtitle: str) -> str:
-    if entity_type == "artist" and entity_key:
-        with db_session() as conn:
-            row = conn.execute(
-                "SELECT spotify_artist_id FROM artist_metadata WHERE artist_key = ?",
-                (entity_key,),
-            ).fetchone()
-            if row and row["spotify_artist_id"]:
-                return f"https://open.spotify.com/artist/{row['spotify_artist_id']}"
+    if entity_type == "track" and entity_key:
+        try:
+            with db_session() as conn:
+                row = conn.execute(
+                    "SELECT track_id FROM streams WHERE track_key = ? AND track_id IS NOT NULL LIMIT 1",
+                    (entity_key,),
+                ).fetchone()
+                if row and row["track_id"]:
+                    return f"https://open.spotify.com/track/{row['track_id']}"
+        except Exception:
+            pass
     q = f"{title} {subtitle}".strip() if entity_type in ("track", "album") and subtitle else title
     return f"https://open.spotify.com/search/{quote(q)}"
+
+
+def _lookup_local_mb_artist_bio(entity_key: str) -> Optional[Dict[str, Any]]:
+    """Hydrate MusicBrainz bio fields instantaneously from Open Catalog or Runtime Cache."""
+    if not entity_key:
+        return None
+    try:
+        with db_session() as conn:
+            resolved = resolve_artists(conn, [entity_key])
+        meta = resolved.get(entity_key)
+        if not meta:
+            return None
+        mbid = meta.get("mbid")
+        if not any(meta.get(f) for f in ("mbid", "origin", "active_years", "artist_type", "disambiguation")):
+            return None
+        return {
+            "artist_type": meta.get("artist_type"),
+            "origin": meta.get("origin"),
+            "active_years": meta.get("active_years"),
+            "disambiguation": meta.get("disambiguation"),
+            "musicbrainz_url": f"https://musicbrainz.org/artist/{mbid}" if mbid else None,
+            "from_open_catalog": bool(meta.get("in_open_catalog")),
+        }
+    except Exception:
+        return None
 
 
 def get_entity_external_info(
@@ -341,6 +369,13 @@ def get_entity_external_info(
     mb_data: Optional[Dict[str, Any]] = None
     lfm_data: Optional[Dict[str, Any]] = None
 
+    # Hydrate MusicBrainz artist facts offline from Open Catalog / Runtime Cache first
+    if etype == "artist":
+        local_mb = _lookup_local_mb_artist_bio(norm_key)
+        if local_mb:
+            mb_data = local_mb
+            sources.append("Open Catalog" if local_mb.get("from_open_catalog") else "MusicBrainz")
+
     with httpx.Client(
         headers={"User-Agent": USER_AGENT, "Accept": "application/json"},
         timeout=5.0,
@@ -351,7 +386,7 @@ def get_entity_external_info(
         if wiki_data:
             sources.append("Wikipedia")
 
-        if etype == "artist":
+        if etype == "artist" and mb_data is None:
             mb_data, mb_ok = _fetch_musicbrainz_artist(client, title)
             any_network_ok = any_network_ok or mb_ok
             if mb_data:

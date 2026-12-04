@@ -235,16 +235,6 @@ def ingest_json_streams(
             (total_rows, music_rows, min_ts, max_ts, dataset_id),
         )
 
-        # Ensure artist_metadata has stub rows for new artists (without overwriting enriched ones)
-        if seen_artists:
-            conn.executemany(
-                """
-                INSERT OR IGNORE INTO artist_metadata (artist_key, artist_name)
-                VALUES (?, ?)
-                """,
-                list(seen_artists.items()),
-            )
-
         return {
             "id": dataset_id,
             "name": final_name,

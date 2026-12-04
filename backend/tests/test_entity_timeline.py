@@ -108,7 +108,7 @@ def test_timeline_slice_filters_genre_top_artists_kpis_and_auto_refines_granular
     with db_mod.db_session() as conn:
         conn.execute(
             """
-            INSERT INTO artist_metadata (artist_key, artist_name, primary_broad_genre, broad_genres_json, raw_genres_json)
+            INSERT INTO rtcache.rt_artist_metadata (artist_key, artist_name, primary_broad_genre, broad_genres_json, raw_genres_json)
             VALUES
                 ('alpha', 'Alpha', 'Indie', '["Indie"]', '["indie rock"]'),
                 ('beta', 'Beta', 'Indie', '["Indie"]', '["indie pop"]')

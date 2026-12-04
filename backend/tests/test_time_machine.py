@@ -103,19 +103,12 @@ def test_monthly_oldest_to_newest_skips_empty_and_applies_default_filters(temp_d
 
 def test_plays_metric_runners_up_genre_artwork_fallback_and_streaks(temp_db):
     with db_mod.db_session() as conn:
-        # Track metadata for track_1, only artist metadata for track_2 (tests fallback)
         conn.execute(
             """
-            INSERT INTO track_metadata (track_id, track_key, artist_key, album_image_url)
-            VALUES ('tid1', 'artist a:::short banger', 'artist a', 'https://img.example/album1.jpg')
-            """
-        )
-        conn.execute(
-            """
-            INSERT INTO artist_metadata (artist_key, artist_name, primary_broad_genre, image_url)
+            INSERT INTO rtcache.rt_artist_metadata (artist_key, artist_name, primary_broad_genre)
             VALUES
-                ('artist a', 'Artist A', 'Electronic', 'https://img.example/artistA.jpg'),
-                ('artist b', 'Artist B', 'Rock', 'https://img.example/artistB.jpg')
+                ('artist a', 'Artist A', 'Electronic'),
+                ('artist b', 'Artist B', 'Rock')
             """
         )
         # 2023-01: Short Banger has 3 plays (180s total), Epic has 1 play (600s total)
@@ -166,25 +159,25 @@ def test_plays_metric_runners_up_genre_artwork_fallback_and_streaks(temp_db):
 
     f = analytics_mod.FilterParams(dataset_id=1)
 
-    # By plays: Short Banger wins both months (streak 1 -> 2), uses track_metadata album_image_url
+    # By plays: Short Banger wins both months (streak 1 -> 2), emits lazy track & artist artwork endpoints
     by_plays = analytics_mod.get_time_machine(f, granularity="month", metric="plays")
     assert by_plays["periods"][0]["top_track"]["track_name"] == "Short Banger"
-    assert by_plays["periods"][0]["top_track"]["album_image_url"] == "https://img.example/album1.jpg"
-    assert by_plays["periods"][0]["top_track"]["artist_image_url"] == "https://img.example/artistA.jpg"
-    assert by_plays["periods"][0]["top_track"]["image_url"] == "https://img.example/album1.jpg"
+    assert by_plays["periods"][0]["top_track"]["album_image_url"] == "/api/artwork/image?type=track&name=Short+Banger&artist=Artist+A"
+    assert by_plays["periods"][0]["top_track"]["artist_image_url"] == "/api/artwork/image?type=artist&name=Artist+A"
+    assert by_plays["periods"][0]["top_track"]["image_url"] == "/api/artwork/image?type=track&name=Short+Banger&artist=Artist+A"
     assert by_plays["periods"][0]["streak_count"] == 1
     assert by_plays["periods"][1]["top_track"]["track_name"] == "Short Banger"
     assert by_plays["periods"][1]["streak_count"] == 2
     assert len(by_plays["periods"][0]["runners_up"]) == 4
     assert [r["rank"] for r in by_plays["periods"][0]["runners_up"]] == [2, 3, 4, 5]
 
-    # By hours: Epic has no track_metadata album cover, exposes artist_image_url separately so Deezer can take precedence
+    # By hours: Epic wins and exposes lazy track + artist artwork URLs separately
     by_hours = analytics_mod.get_time_machine(f, granularity="month", metric="hours")
     jan_hours = by_hours["periods"][0]
     assert jan_hours["top_track"]["track_name"] == "Epic"
-    assert jan_hours["top_track"]["album_image_url"] is None
-    assert jan_hours["top_track"]["artist_image_url"] == "https://img.example/artistB.jpg"
-    assert jan_hours["top_track"]["image_url"] == "https://img.example/artistB.jpg"
+    assert jan_hours["top_track"]["album_image_url"] == "/api/artwork/image?type=track&name=Epic&artist=Artist+B"
+    assert jan_hours["top_track"]["artist_image_url"] == "/api/artwork/image?type=artist&name=Artist+B"
+    assert jan_hours["top_track"]["image_url"] == "/api/artwork/image?type=track&name=Epic&artist=Artist+B"
     assert jan_hours["top_genre"] == "Rock"
 
 
@@ -232,10 +225,10 @@ def test_artist_and_genre_entity_modes(temp_db):
     with db_mod.db_session() as conn:
         conn.execute(
             """
-            INSERT INTO artist_metadata (artist_key, artist_name, primary_broad_genre, image_url)
+            INSERT INTO rtcache.rt_artist_metadata (artist_key, artist_name, primary_broad_genre)
             VALUES
-                ('artist a', 'Artist A', 'Electronic', 'https://img.example/artistA.jpg'),
-                ('artist b', 'Artist B', 'Rock', 'https://img.example/artistB.jpg')
+                ('artist a', 'Artist A', 'Electronic'),
+                ('artist b', 'Artist B', 'Rock')
             """
         )
         # Artist A has 2 tracks totaling 700s; Artist B has 1 track of 600s
@@ -252,7 +245,7 @@ def test_artist_and_genre_entity_modes(temp_db):
     assert top_artist["entity_type"] == "artist"
     assert top_artist["name"] == "Artist A"
     assert top_artist["track_name"] == "Hit One"
-    assert top_artist["artist_image_url"] == "https://img.example/artistA.jpg"
+    assert top_artist["artist_image_url"] == "/api/artwork/image?type=artist&name=Artist+A"
     assert artists["periods"][0]["runners_up"][0]["name"] == "Artist B"
 
     genres = analytics_mod.get_time_machine(f, granularity="month", metric="hours", entity="genre")
@@ -269,19 +262,13 @@ def test_genre_mode_does_not_leak_losing_track_artwork(temp_db):
     with db_mod.db_session() as conn:
         conn.execute(
             """
-            INSERT INTO artist_metadata (artist_key, artist_name, primary_broad_genre, image_url)
+            INSERT INTO rtcache.rt_artist_metadata (artist_key, artist_name, primary_broad_genre)
             VALUES
-                ('all time low', 'All Time Low', 'Indie & Alternative', 'https://img.example/atl.jpg'),
-                ('julien baker', 'Julien Baker', 'Indie & Alternative', 'https://img.example/jb.jpg')
+                ('all time low', 'All Time Low', 'Indie & Alternative'),
+                ('julien baker', 'Julien Baker', 'Indie & Alternative')
             """
         )
-        conn.execute(
-            """
-            INSERT INTO track_metadata (track_id, track_key, artist_key, album_image_url)
-            VALUES ('tid_atl', 'all time low:::dear maria', 'all time low', 'https://img.example/atl_album.jpg')
-            """
-        )
-        # All Time Low appears first alphabetically with album cover, but Julien Baker wins with no track_metadata cover
+        # All Time Low appears first alphabetically, but Julien Baker wins by hours
         _insert_stream(conn, ts="2017-10-01T10:00:00Z", ms_played=180_000, track_name="Dear Maria", artist_name="All Time Low", track_id="tid_atl")
         _insert_stream(conn, ts="2017-10-02T10:00:00Z", ms_played=600_000, track_name="Go Home", artist_name="Julien Baker")
 
@@ -290,8 +277,8 @@ def test_genre_mode_does_not_leak_losing_track_artwork(temp_db):
     top = genres["periods"][0]["top_item"]
     assert top["track_name"] == "Go Home"
     assert top["artist_name"] == "Julien Baker"
-    assert top["album_image_url"] is None
-    assert top["artist_image_url"] == "https://img.example/jb.jpg"
+    assert top["album_image_url"] == "/api/artwork/image?type=track&name=Go+Home&artist=Julien+Baker"
+    assert top["artist_image_url"] == "/api/artwork/image?type=artist&name=Julien+Baker"
 
 
 

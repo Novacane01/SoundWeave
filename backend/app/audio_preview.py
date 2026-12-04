@@ -6,7 +6,7 @@ from urllib.parse import quote
 
 import httpx
 
-from .db import db_session
+from .db import am_expr, artist_meta_joins, db_session
 from .recommendations import GENRE_DISCOVERY_CATALOG
 
 DEEZER_API = "https://api.deezer.com"
@@ -163,18 +163,21 @@ def _preview_for_track(client: httpx.Client, track_name: str, artist_name: str =
 
 def _lookup_top_local_artist_for_genre(genre_name: str, dataset_id: Optional[int] = None) -> Optional[str]:
     try:
+        p_genre = am_expr("primary_broad_genre")
+        b_genres = am_expr("broad_genres_json")
+        r_genres = am_expr("raw_genres_json")
         with db_session() as conn:
             if dataset_id is not None:
                 row = conn.execute(
-                    """
+                    f"""
                     SELECT MAX(s.artist_name) AS artist_name, COUNT(*) AS plays
                     FROM streams s
-                    JOIN artist_metadata am ON s.artist_key = am.artist_key
+                    {artist_meta_joins("s.artist_key")}
                     WHERE s.dataset_id = ? AND s.media_type = 'music'
                       AND (
-                        am.primary_broad_genre = ?
-                        OR am.broad_genres_json LIKE ?
-                        OR am.raw_genres_json LIKE ?
+                        {p_genre} = ?
+                        OR {b_genres} LIKE ?
+                        OR {r_genres} LIKE ?
                       )
                     GROUP BY s.artist_key
                     ORDER BY plays DESC
@@ -188,7 +191,22 @@ def _lookup_top_local_artist_for_genre(genre_name: str, dataset_id: Optional[int
             row = conn.execute(
                 """
                 SELECT artist_name
-                FROM artist_metadata
+                FROM catalog.catalog_artists
+                WHERE primary_broad_genre = ?
+                   OR broad_genres_json LIKE ?
+                   OR raw_genres_json LIKE ?
+                ORDER BY COALESCE(popularity, 0) DESC
+                LIMIT 1
+                """,
+                (genre_name, f'%"{genre_name}"%', f'%"{genre_name.lower()}"%'),
+            ).fetchone()
+            if row and row["artist_name"]:
+                return str(row["artist_name"])
+
+            row = conn.execute(
+                """
+                SELECT artist_name
+                FROM rtcache.rt_artist_metadata
                 WHERE primary_broad_genre = ?
                    OR broad_genres_json LIKE ?
                    OR raw_genres_json LIKE ?
