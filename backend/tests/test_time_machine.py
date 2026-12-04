@@ -227,3 +227,71 @@ def test_http_time_machine_endpoint_contract_and_validation(temp_db):
     bad = client.get("/api/analytics/time-machine?dataset_id=1&granularity=decade&metric=hours")
     assert bad.status_code == 422
 
+
+def test_artist_and_genre_entity_modes(temp_db):
+    with db_mod.db_session() as conn:
+        conn.execute(
+            """
+            INSERT INTO artist_metadata (artist_key, artist_name, primary_broad_genre, image_url)
+            VALUES
+                ('artist a', 'Artist A', 'Electronic', 'https://img.example/artistA.jpg'),
+                ('artist b', 'Artist B', 'Rock', 'https://img.example/artistB.jpg')
+            """
+        )
+        # Artist A has 2 tracks totaling 700s; Artist B has 1 track of 600s
+        _insert_stream(conn, ts="2023-05-01T10:00:00Z", ms_played=400_000, track_name="Hit One", artist_name="Artist A")
+        _insert_stream(conn, ts="2023-05-02T10:00:00Z", ms_played=300_000, track_name="Hit Two", artist_name="Artist A")
+        _insert_stream(conn, ts="2023-05-03T10:00:00Z", ms_played=600_000, track_name="Rock Anthem", artist_name="Artist B")
+
+    f = analytics_mod.FilterParams(dataset_id=1)
+
+    artists = analytics_mod.get_time_machine(f, granularity="month", metric="hours", entity="artist")
+    assert artists["entity"] == "artist"
+    assert artists["total_periods"] == 1
+    top_artist = artists["periods"][0]["top_item"]
+    assert top_artist["entity_type"] == "artist"
+    assert top_artist["name"] == "Artist A"
+    assert top_artist["track_name"] == "Hit One"
+    assert top_artist["artist_image_url"] == "https://img.example/artistA.jpg"
+    assert artists["periods"][0]["runners_up"][0]["name"] == "Artist B"
+
+    genres = analytics_mod.get_time_machine(f, granularity="month", metric="hours", entity="genre")
+    assert genres["entity"] == "genre"
+    assert genres["total_periods"] == 1
+    top_genre = genres["periods"][0]["top_item"]
+    assert top_genre["entity_type"] == "genre"
+    assert top_genre["name"] == "Electronic"
+    assert top_genre["track_name"] == "Hit One"
+    assert genres["periods"][0]["runners_up"][0]["name"] == "Rock"
+
+
+def test_genre_mode_does_not_leak_losing_track_artwork(temp_db):
+    with db_mod.db_session() as conn:
+        conn.execute(
+            """
+            INSERT INTO artist_metadata (artist_key, artist_name, primary_broad_genre, image_url)
+            VALUES
+                ('all time low', 'All Time Low', 'Indie & Alternative', 'https://img.example/atl.jpg'),
+                ('julien baker', 'Julien Baker', 'Indie & Alternative', 'https://img.example/jb.jpg')
+            """
+        )
+        conn.execute(
+            """
+            INSERT INTO track_metadata (track_id, track_key, artist_key, album_image_url)
+            VALUES ('tid_atl', 'all time low:::dear maria', 'all time low', 'https://img.example/atl_album.jpg')
+            """
+        )
+        # All Time Low appears first alphabetically with album cover, but Julien Baker wins with no track_metadata cover
+        _insert_stream(conn, ts="2017-10-01T10:00:00Z", ms_played=180_000, track_name="Dear Maria", artist_name="All Time Low", track_id="tid_atl")
+        _insert_stream(conn, ts="2017-10-02T10:00:00Z", ms_played=600_000, track_name="Go Home", artist_name="Julien Baker")
+
+    f = analytics_mod.FilterParams(dataset_id=1)
+    genres = analytics_mod.get_time_machine(f, granularity="month", metric="hours", entity="genre")
+    top = genres["periods"][0]["top_item"]
+    assert top["track_name"] == "Go Home"
+    assert top["artist_name"] == "Julien Baker"
+    assert top["album_image_url"] is None
+    assert top["artist_image_url"] == "https://img.example/jb.jpg"
+
+
+

@@ -1254,10 +1254,11 @@ def get_time_machine(
     f: FilterParams,
     granularity: str = "month",
     metric: str = "hours",
+    entity: str = "track",
 ) -> Dict[str, Any]:
-    """Return chronological non-empty Period Cards with each Period Top Track and #2-#5 runners-up."""
+    """Return chronological non-empty Period Cards with each period's #1 track, artist, or genre and #2-#5 runners-up."""
     where_sql, params, _needs_join = build_where_clause(f)
-    # Require a valid track_key so unnamed/corrupt rows don't pollute top tracks
+    # Require a valid track_key so unnamed/corrupt rows don't pollute top items
     full_where = f"{where_sql} AND s.track_key IS NOT NULL AND s.track_key != ''"
 
     with db_session() as conn:
@@ -1300,7 +1301,7 @@ def get_time_machine(
         ).fetchall()
 
     # Roll up monthly rows into the requested granularity bucket (month / quarter / year)
-    bucket_tracks: Dict[str, Dict[str, Dict[str, Any]]] = defaultdict(dict)
+    bucket_items: Dict[str, Dict[str, Dict[str, Any]]] = defaultdict(dict)
     bucket_totals_ms: Dict[str, int] = defaultdict(int)
     bucket_totals_plays: Dict[str, int] = defaultdict(int)
     bucket_genres: Dict[str, Counter] = defaultdict(Counter)
@@ -1316,59 +1317,105 @@ def get_time_machine(
         bucket_totals_plays[bucket] += plays
 
         genre = (r["primary_genre"] or "").strip()
+        weight = float(total_ms) if metric == "hours" else float(plays)
         if genre:
-            weight = float(total_ms) if metric == "hours" else float(plays)
             bucket_genres[bucket][genre] += weight
 
-        tkey = r["track_key"]
-        entry = bucket_tracks[bucket].get(tkey)
+        track_name = r["track_name"] or r["track_key"]
+        artist_name = r["artist_name"] or "Unknown Artist"
+        album_name = r["album_name"] or ""
+
+        if entity == "artist":
+            item_key = (r["artist_key"] or "").strip()
+            if not item_key:
+                continue
+            item_name = artist_name
+            item_subtitle = genre or "Artist"
+        elif entity == "genre":
+            if not genre:
+                continue
+            item_key = genre
+            item_name = genre
+            item_subtitle = artist_name
+        else:
+            item_key = r["track_key"]
+            item_name = track_name
+            item_subtitle = artist_name
+
+        entry = bucket_items[bucket].get(item_key)
         if entry is None:
-            bucket_tracks[bucket][tkey] = {
-                "track_key": tkey,
+            bucket_items[bucket][item_key] = {
+                "entity_type": entity,
+                "key": item_key,
+                "name": item_name,
+                "subtitle": item_subtitle,
+                "track_key": r["track_key"],
                 "track_id": r["track_id"],
-                "track_name": r["track_name"] or tkey,
-                "artist_name": r["artist_name"] or "Unknown Artist",
+                "track_name": track_name,
+                "artist_name": artist_name,
                 "artist_key": r["artist_key"],
-                "album_name": r["album_name"] or "",
+                "album_name": album_name,
                 "plays": plays,
                 "total_ms": total_ms,
                 "album_image_url": r["album_image_url"],
                 "artist_image_url": r["artist_image_url"],
                 "image_url": r["image_url"],
                 "primary_genre": genre or "Unclassified",
+                # Best representative track in this bucket (used for Audio Preview & subtitle context)
+                "_best_track_score": weight,
+                "_best_track_key": r["track_key"],
+                "_best_track_name": track_name,
+                "_best_artist_name": artist_name,
+                "_best_album_name": album_name,
             }
         else:
             entry["plays"] += plays
             entry["total_ms"] += total_ms
-            if not entry["album_image_url"] and r["album_image_url"]:
-                entry["album_image_url"] = r["album_image_url"]
-            if not entry["artist_image_url"] and r["artist_image_url"]:
-                entry["artist_image_url"] = r["artist_image_url"]
-            if not entry["image_url"] and r["image_url"]:
-                entry["image_url"] = r["image_url"]
-            if not entry["track_id"] and r["track_id"]:
+            if weight > entry["_best_track_score"]:
+                entry["_best_track_score"] = weight
+                entry["_best_track_key"] = r["track_key"]
+                entry["_best_track_name"] = track_name
+                entry["_best_artist_name"] = artist_name
+                entry["_best_album_name"] = album_name
+                entry["track_key"] = r["track_key"]
                 entry["track_id"] = r["track_id"]
+                entry["track_name"] = track_name
+                entry["artist_name"] = artist_name
+                entry["artist_key"] = r["artist_key"]
+                entry["album_name"] = album_name
+                entry["album_image_url"] = r["album_image_url"]
+                entry["artist_image_url"] = r["artist_image_url"]
+                entry["image_url"] = r["image_url"]
+            elif r["track_key"] == entry["_best_track_key"]:
+                if not entry["album_image_url"] and r["album_image_url"]:
+                    entry["album_image_url"] = r["album_image_url"]
+                if not entry["artist_image_url"] and r["artist_image_url"]:
+                    entry["artist_image_url"] = r["artist_image_url"]
+                if not entry["image_url"] and r["image_url"]:
+                    entry["image_url"] = r["image_url"]
+                if not entry["track_id"] and r["track_id"]:
+                    entry["track_id"] = r["track_id"]
 
-    sorted_buckets = sorted(bucket_tracks.keys())
+    sorted_buckets = sorted(bucket_items.keys())
     periods: List[Dict[str, Any]] = []
     prev_top_key: Optional[str] = None
     streak_count = 0
 
     for bucket in sorted_buckets:
-        tracks_list = list(bucket_tracks[bucket].values())
-        if not tracks_list:
+        items_list = list(bucket_items[bucket].values())
+        if not items_list:
             continue
 
         if metric == "plays":
-            tracks_list.sort(key=lambda t: (-t["plays"], -t["total_ms"], t["track_key"]))
+            items_list.sort(key=lambda t: (-t["plays"], -t["total_ms"], t["key"]))
         else:
-            tracks_list.sort(key=lambda t: (-t["total_ms"], -t["plays"], t["track_key"]))
+            items_list.sort(key=lambda t: (-t["total_ms"], -t["plays"], t["key"]))
 
-        top = tracks_list[0]
-        if top["track_key"] == prev_top_key:
+        top = items_list[0]
+        if top["key"] == prev_top_key:
             streak_count += 1
         else:
-            prev_top_key = top["track_key"]
+            prev_top_key = top["key"]
             streak_count = 1
 
         total_ms = bucket_totals_ms[bucket]
@@ -1379,19 +1426,39 @@ def get_time_machine(
             share_pct = round((top["total_ms"] / total_ms) * 100.0, 1) if total_ms > 0 else 0.0
 
         top_genre = (
-            bucket_genres[bucket].most_common(1)[0][0]
-            if bucket_genres[bucket]
-            else (top["primary_genre"] if top["primary_genre"] != "Unclassified" else None)
+            top["name"]
+            if entity == "genre"
+            else (
+                bucket_genres[bucket].most_common(1)[0][0]
+                if bucket_genres[bucket]
+                else (top["primary_genre"] if top["primary_genre"] != "Unclassified" else None)
+            )
         )
 
-        def _serialize_track_base(t: Dict[str, Any]) -> Dict[str, Any]:
+        def _serialize_item(t: Dict[str, Any]) -> Dict[str, Any]:
+            if entity == "artist":
+                subtitle = f"Top track: {t['_best_track_name']}"
+                secondary = t["primary_genre"] if t["primary_genre"] != "Unclassified" else ""
+            elif entity == "genre":
+                subtitle = f"Led by {t['_best_artist_name']}"
+                secondary = t["_best_track_name"]
+            else:
+                subtitle = t["artist_name"]
+                secondary = t["album_name"]
+
             return {
-                "track_key": t["track_key"],
+                "entity_type": entity,
+                "key": t["key"],
+                "name": t["name"],
+                "subtitle": subtitle,
+                "secondary_label": secondary,
+                # Track-compat fields (also carry representative track for artist/genre Audio Preview)
+                "track_key": t["_best_track_key"],
                 "track_id": t["track_id"],
-                "track_name": t["track_name"],
-                "artist_name": t["artist_name"],
+                "track_name": t["_best_track_name"],
+                "artist_name": t["_best_artist_name"],
                 "artist_key": t["artist_key"],
-                "album_name": t["album_name"],
+                "album_name": t["_best_album_name"],
                 "hours": round(t["total_ms"] / 3_600_000.0, 2),
                 "plays": t["plays"],
                 "album_image_url": t["album_image_url"],
@@ -1403,10 +1470,16 @@ def get_time_machine(
         runners_up = [
             {
                 "rank": idx + 2,
-                **_serialize_track_base(t),
+                **_serialize_item(t),
             }
-            for idx, t in enumerate(tracks_list[1:5])
+            for idx, t in enumerate(items_list[1:5])
         ]
+
+        top_serialized = {
+            **_serialize_item(top),
+            "share_pct": share_pct,
+            "primary_genre": top["primary_genre"],
+        }
 
         periods.append(
             {
@@ -1418,16 +1491,14 @@ def get_time_machine(
                 "period_total_plays": total_plays,
                 "top_genre": top_genre,
                 "streak_count": streak_count,
-                "top_track": {
-                    **_serialize_track_base(top),
-                    "share_pct": share_pct,
-                    "primary_genre": top["primary_genre"],
-                },
+                "top_item": top_serialized,
+                "top_track": top_serialized,
                 "runners_up": runners_up,
             }
         )
 
     return {
+        "entity": entity,
         "granularity": granularity,
         "metric": metric,
         "total_periods": len(periods),

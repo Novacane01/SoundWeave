@@ -762,10 +762,16 @@ export interface RecommendationsResponse {
   warnings: string[];
 }
 
+export type TimeMachineEntity = "track" | "artist" | "genre";
 export type TimeMachineGranularity = "month" | "quarter" | "year";
 export type TimeMachineMetric = "hours" | "plays";
 
 export interface TimeMachineTrackBase {
+  entity_type: TimeMachineEntity;
+  key: string;
+  name: string;
+  subtitle: string;
+  secondary_label: string;
   track_key: string;
   track_id: string | null;
   track_name: string;
@@ -797,11 +803,13 @@ export interface TimeMachinePeriod {
   period_total_plays: number;
   top_genre: string | null;
   streak_count: number;
+  top_item: TimeMachineTopTrack;
   top_track: TimeMachineTopTrack;
   runners_up: TimeMachineRunnerUp[];
 }
 
 export interface TimeMachineResponse {
+  entity: TimeMachineEntity;
   granularity: TimeMachineGranularity;
   metric: TimeMachineMetric;
   total_periods: number;

@@ -130,29 +130,33 @@ def _preview_for_track(client: httpx.Client, track_name: str, artist_name: str =
     if a_clean:
         queries.append(f'artist:"{a_clean}" track:"{t_clean}"')
         queries.append(f"{a_clean} {t_clean}")
-    queries.append(t_clean)
+    else:
+        queries.append(t_clean)
 
     t_norm = _norm(t_clean)
     a_norm = _norm(a_clean)
 
     for q in queries:
-        data = _deezer_get(client, "/search/track", params={"q": q, "limit": 8})
+        data = _deezer_get(client, "/search/track", params={"q": q, "limit": 10})
         items = (data or {}).get("data") or []
         if not items:
             continue
-        # Prefer track matching both title and artist
+        # Pass 1: Prefer track matching both title and artist
         for tr in items:
             cand_t = _norm(tr.get("title") or "")
             cand_a = _norm(((tr.get("artist") or {}).get("name")) or "")
-            if (t_norm in cand_t or cand_t in t_norm) and (not a_norm or a_norm in cand_a or cand_a in a_norm):
+            title_ok = bool(t_norm and cand_t and (t_norm in cand_t or cand_t in t_norm))
+            artist_ok = (not a_norm) or bool(cand_a and (a_norm in cand_a or cand_a in a_norm))
+            if title_ok and artist_ok:
                 found = _extract_track_preview(tr)
                 if found:
                     return found
-        # Fallback to first playable item in query results
-        for tr in items:
-            found = _extract_track_preview(tr)
-            if found:
-                return found
+        # Pass 2: If no artist was specified, allow first playable title match
+        if not a_norm:
+            for tr in items:
+                found = _extract_track_preview(tr)
+                if found:
+                    return found
 
     return None
 

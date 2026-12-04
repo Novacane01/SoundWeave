@@ -54,6 +54,7 @@ export function useTimeMachineAudio(opts: {
   const [userPaused, setUserPaused] = useState<boolean>(false);
   const [audioState, setAudioState] = useState<TimeMachineAudioState>(INITIAL_AUDIO_STATE);
   const [deezerCovers, setDeezerCovers] = useState<Record<string, string>>({});
+  const [resolvedPreviewKeys, setResolvedPreviewKeys] = useState<Record<string, true>>({});
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const fadeRafRef = useRef<number | null>(null);
@@ -151,9 +152,17 @@ export function useTimeMachineAudio(opts: {
                 : { ...prev, [track.track_key]: data.album_image_url! }
             );
           }
+          setResolvedPreviewKeys((prev) =>
+            prev[track.track_key] ? prev : { ...prev, [track.track_key]: true }
+          );
           return data;
         })
-        .catch(() => null)
+        .catch(() => {
+          setResolvedPreviewKeys((prev) =>
+            prev[track.track_key] ? prev : { ...prev, [track.track_key]: true }
+          );
+          return null;
+        })
         .finally(() => {
           inFlightRef.current.delete(cacheKey);
         });
@@ -480,6 +489,7 @@ export function useTimeMachineAudio(opts: {
     muted,
     audioState,
     deezerCovers,
+    resolvedPreviewKeys,
     toggleMute,
     togglePlayPause,
     unlockAndPlay,

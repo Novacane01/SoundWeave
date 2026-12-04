@@ -1014,3 +1014,13 @@ input[type="range"] {
     animation: none;
   }
 }
+
+@keyframes tm-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.tm-spin {
+  animation: tm-spin 0.9s linear infinite;
+}
