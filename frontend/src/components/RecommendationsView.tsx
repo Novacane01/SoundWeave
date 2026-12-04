@@ -17,7 +17,7 @@ import {
   Volume2,
   X,
 } from "lucide-react";
-import { api } from "../api";
+import { api, invalidateListeningCache, LISTENING_CACHE_TTL_MS } from "../api";
 import { colorForGenre } from "../colors";
 import type {
   Dataset,
@@ -48,6 +48,18 @@ const ENTITY_FILTERS: { id: RecommendationEntityFilter; label: string }[] = [
   { id: "artist", label: "Artists" },
   { id: "album", label: "Albums" },
 ];
+
+function formatFreshness(iso?: string): string | null {
+  if (!iso) return null;
+  const parsed = Date.parse(iso);
+  if (!Number.isFinite(parsed)) return null;
+  const diffSec = Math.max(0, Math.floor((Date.now() - parsed) / 1000));
+  if (diffSec < 60) return "Updated just now";
+  const mins = Math.floor(diffSec / 60);
+  if (mins < 60) return `Updated ${mins}m ago`;
+  const hrs = Math.floor(mins / 60);
+  return `Updated ${hrs}h ago`;
+}
 
 export const RecommendationsView: React.FC<RecommendationsViewProps> = ({
   activeDataset,
@@ -147,6 +159,20 @@ export const RecommendationsView: React.FC<RecommendationsViewProps> = ({
     [playingItem, stopAudio]
   );
 
+  const lastFetchedRef = useRef<{ key: string; fetchedAtMs: number } | null>(null);
+  const hasDataRef = useRef<boolean>(false);
+
+  const currentKey = JSON.stringify({
+    datasetId: activeDataset.id,
+    listeningSource,
+    isConnected,
+    allowDeepCuts,
+    wildcardGenre,
+    throwbackGenre,
+    seedOffset,
+    cacheEpoch,
+  });
+
   const loadRecommendations = useCallback(
     async (opts?: { forceRefresh?: boolean; nextOffset?: number; nextWc?: string; nextTb?: string }) => {
       const force = opts?.forceRefresh ?? false;
@@ -154,7 +180,7 @@ export const RecommendationsView: React.FC<RecommendationsViewProps> = ({
       const wc = opts?.nextWc !== undefined ? opts.nextWc : wildcardGenre;
       const tb = opts?.nextTb !== undefined ? opts.nextTb : throwbackGenre;
 
-      if (force || data) {
+      if (force || hasDataRef.current) {
         setRefreshing(true);
       } else {
         setLoading(true);
@@ -171,6 +197,26 @@ export const RecommendationsView: React.FC<RecommendationsViewProps> = ({
           refresh: force,
         });
         setData(res);
+        hasDataRef.current = true;
+        const now = Date.now();
+        let fetchedAtMs = now;
+        if (res.from_cache && res.fetched_at) {
+          const parsed = Date.parse(res.fetched_at);
+          if (Number.isFinite(parsed) && parsed <= now && now - parsed < LISTENING_CACHE_TTL_MS - 1000) {
+            fetchedAtMs = parsed;
+          }
+        }
+        const resolvedKey = JSON.stringify({
+          datasetId: activeDataset.id,
+          listeningSource,
+          isConnected,
+          allowDeepCuts,
+          wildcardGenre: wc,
+          throwbackGenre: tb,
+          seedOffset: off,
+          cacheEpoch,
+        });
+        lastFetchedRef.current = { key: resolvedKey, fetchedAtMs };
       } catch (err: unknown) {
         setError(err instanceof Error ? err.message : "Could not generate recommendations.");
       } finally {
@@ -180,7 +226,7 @@ export const RecommendationsView: React.FC<RecommendationsViewProps> = ({
         setBusyLabel("");
       }
     },
-    [activeDataset.id, listeningSource, allowDeepCuts, wildcardGenre, throwbackGenre, seedOffset, data]
+    [activeDataset.id, listeningSource, isConnected, allowDeepCuts, wildcardGenre, throwbackGenre, seedOffset, cacheEpoch]
   );
 
   const loadSavedCrate = useCallback(async () => {
@@ -197,8 +243,12 @@ export const RecommendationsView: React.FC<RecommendationsViewProps> = ({
 
   useEffect(() => {
     if (!isActive) return;
+    const last = lastFetchedRef.current;
+    if (last && last.key === currentKey && Date.now() - last.fetchedAtMs < LISTENING_CACHE_TTL_MS) {
+      return;
+    }
     loadRecommendations({ forceRefresh: false });
-  }, [isActive, activeDataset.id, listeningSource, allowDeepCuts, wildcardGenre, throwbackGenre, seedOffset, cacheEpoch, isConnected]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [isActive, currentKey, loadRecommendations]);
 
   useEffect(() => {
     if (showSavedCrate) {
@@ -233,11 +283,14 @@ export const RecommendationsView: React.FC<RecommendationsViewProps> = ({
       } else {
         await api.deleteRecommendationFeedback(item.item_key);
       }
+      invalidateListeningCache("/api/recommendations");
       if (showSavedCrate) {
         loadSavedCrate();
       }
     } catch {
       // Reload on failure
+      invalidateListeningCache("/api/recommendations");
+      lastFetchedRef.current = null;
       loadRecommendations({ forceRefresh: false });
     }
   };
@@ -264,6 +317,7 @@ export const RecommendationsView: React.FC<RecommendationsViewProps> = ({
     setSavedItems((prev) => prev.filter((it) => it.item_key !== item.item_key));
     try {
       await api.saveRecommendationFeedback(item, "dismissed");
+      invalidateListeningCache("/api/recommendations");
     } catch {
       // ignore
     }
@@ -271,6 +325,8 @@ export const RecommendationsView: React.FC<RecommendationsViewProps> = ({
 
   const handleClearDismissed = async () => {
     await api.clearDismissedRecommendations();
+    invalidateListeningCache("/api/recommendations");
+    lastFetchedRef.current = null;
     loadRecommendations({ forceRefresh: false });
   };
 
@@ -765,6 +821,11 @@ export const RecommendationsView: React.FC<RecommendationsViewProps> = ({
                 <Compass size={20} color="#1ed760" /> Recommendations
               </h2>
               {data?.engine && <span className="pill pill-emerald">{data.engine}</span>}
+              {!refreshing && formatFreshness(data?.fetched_at) && (
+                <span className="pill" style={{ color: "var(--text-muted)", fontSize: 11 }}>
+                  {formatFreshness(data?.fetched_at)}
+                </span>
+              )}
               {refreshing && (
                 <span className="pill" style={{ color: "#38bdf8", borderColor: "rgba(56,189,248,0.35)" }}>
                   Refreshing picks...
@@ -793,9 +854,10 @@ export const RecommendationsView: React.FC<RecommendationsViewProps> = ({
               className="btn"
               onClick={() => loadRecommendations({ forceRefresh: true })}
               disabled={isBusy}
-              title="Bypass cache and fetch fresh discovery results"
+              title="Fetch fresh discovery results now (auto-refreshes every 5 min)"
             >
               <RefreshCw size={13} className={isBusy ? "spin" : undefined} />
+              {isBusy ? "Loading..." : "Refresh"}
             </button>
           </div>
         </div>

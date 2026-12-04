@@ -28,7 +28,7 @@ TIME_RANGE_LABELS: Dict[str, str] = {
     "medium_term": "Last 6 Months",
     "long_term": "Last 12 Months",
 }
-LIVE_CACHE_TTL_SECONDS = 600  # 10 minutes
+LIVE_CACHE_TTL_SECONDS = 300  # 5 minutes
 
 
 def _now_epoch() -> int:

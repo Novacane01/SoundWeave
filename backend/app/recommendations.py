@@ -10,6 +10,7 @@ from urllib.parse import quote
 
 import httpx
 
+from .cache import analytics_cache
 from .db import db_session
 from .enrichment import get_raw_settings
 from .ingest import normalize_key
@@ -24,7 +25,7 @@ from .taxonomy import load_overrides
 
 DEEZER_API = "https://api.deezer.com"
 LASTFM_API = "https://ws.audioscrobbler.com/2.0/"
-REC_CACHE_TTL_SECONDS = 1800  # 30 minutes
+REC_CACHE_TTL_SECONDS = 300  # 5 minutes
 
 # Curated Deezer genre IDs & Last.fm tags mapped to SoundWeave broad genres.
 # Deezer genre IDs are stable public taxonomy IDs.
@@ -1406,7 +1407,45 @@ def get_recommendations(
     seed_offset: int = 0,
     refresh: bool = False,
 ) -> Dict[str, Any]:
-    profile = _build_taste_profile(dataset_id=dataset_id, source=source)
+    # Fast pre-profile cache check (avoids scanning streams / calling Spotify or Deezer on hits)
+    resolved_ds_id = _resolve_dataset_id(dataset_id)
+    account = _get_active_account_row()
+    is_connected = bool(account)
+    spotify_user_id = account["spotify_user_id"] if account else "none"
+    req_effective_source = "live" if (source in ("auto", "live") and is_connected) else "export"
+    data_ver = analytics_cache.get_data_version()
+
+    request_cache_key = json.dumps(
+        {
+            "v": 3,
+            "src": req_effective_source,
+            "user": spotify_user_id,
+            "ds": resolved_ds_id,
+            "dv": data_ver,
+            "deep": bool(allow_known_deep_cuts),
+            "wc_req": wildcard_genre or "",
+            "tb_req": throwback_genre or "",
+            "off": int(seed_offset),
+        },
+        sort_keys=True,
+    )
+
+    now_ts = _now_epoch()
+    if not refresh:
+        with db_session() as conn:
+            row = conn.execute(
+                "SELECT payload_json, fetched_at FROM recommendation_cache WHERE cache_key = ?",
+                (request_cache_key,),
+            ).fetchone()
+            if row and (now_ts - int(row["fetched_at"])) < REC_CACHE_TTL_SECONDS:
+                try:
+                    cached = json.loads(row["payload_json"])
+                    cached["from_cache"] = True
+                    return _apply_live_feedback(cached)
+                except Exception:
+                    pass
+
+    profile = _build_taste_profile(dataset_id=resolved_ds_id, source=source)
     effective_source = profile["effective_source"]
     ds_id = profile["dataset_id"]
 
@@ -1431,9 +1470,11 @@ def get_recommendations(
 
     cache_key = json.dumps(
         {
-            "v": 2,
+            "v": 3,
             "src": effective_source,
+            "user": spotify_user_id,
             "ds": ds_id,
+            "dv": data_ver,
             "deep": bool(allow_known_deep_cuts),
             "wc": chosen_wildcard,
             "tb": chosen_throwback,
@@ -1442,17 +1483,27 @@ def get_recommendations(
         sort_keys=True,
     )
 
-    now_ts = _now_epoch()
     if not refresh:
         with db_session() as conn:
             row = conn.execute(
                 "SELECT payload_json, fetched_at FROM recommendation_cache WHERE cache_key = ?",
                 (cache_key,),
             ).fetchone()
-            if row and (now_ts - int(row["fetched_at"])) <= REC_CACHE_TTL_SECONDS:
+            if row and (now_ts - int(row["fetched_at"])) < REC_CACHE_TTL_SECONDS:
                 try:
                     cached = json.loads(row["payload_json"])
                     cached["from_cache"] = True
+                    # Backfill request_cache_key so subsequent calls skip _build_taste_profile
+                    conn.execute(
+                        """
+                        INSERT INTO recommendation_cache (cache_key, payload_json, fetched_at)
+                        VALUES (?, ?, ?)
+                        ON CONFLICT(cache_key) DO UPDATE SET
+                            payload_json = excluded.payload_json,
+                            fetched_at = excluded.fetched_at
+                        """,
+                        (request_cache_key, row["payload_json"], int(row["fetched_at"])),
+                    )
                     return _apply_live_feedback(cached)
                 except Exception:
                     pass
@@ -1561,16 +1612,20 @@ def get_recommendations(
         "warnings": profile["warnings"],
     }
 
+    stored_ts = _now_epoch()
+    payload["fetched_at"] = datetime.fromtimestamp(stored_ts, tz=timezone.utc).isoformat()
+    payload_str = json.dumps(payload)
     with db_session() as conn:
-        conn.execute(
-            """
-            INSERT INTO recommendation_cache (cache_key, payload_json, fetched_at)
-            VALUES (?, ?, ?)
-            ON CONFLICT(cache_key) DO UPDATE SET
-                payload_json = excluded.payload_json,
-                fetched_at = excluded.fetched_at
-            """,
-            (cache_key, json.dumps(payload), now_ts),
-        )
+        for ck in {cache_key, request_cache_key}:
+            conn.execute(
+                """
+                INSERT INTO recommendation_cache (cache_key, payload_json, fetched_at)
+                VALUES (?, ?, ?)
+                ON CONFLICT(cache_key) DO UPDATE SET
+                    payload_json = excluded.payload_json,
+                    fetched_at = excluded.fetched_at
+                """,
+                (ck, payload_str, stored_ts),
+            )
 
     return _apply_live_feedback(payload)

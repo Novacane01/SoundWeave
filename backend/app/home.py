@@ -1,4 +1,5 @@
 import json
+import time
 from collections import Counter, defaultdict
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
@@ -6,6 +7,7 @@ from urllib.parse import quote
 
 import httpx
 
+from .cache import analytics_cache
 from .db import db_session
 from .ingest import normalize_key
 from .popularity import ensure_artists_popularity
@@ -23,6 +25,8 @@ from .spotify_live import (
     _spotify_authed_get,
 )
 from .taxonomy import load_overrides
+
+HOME_CACHE_TTL_SECONDS = 300  # 5 minutes
 
 
 def _spotify_search_url(query: str) -> str:
@@ -558,10 +562,13 @@ def _get_export_home(
         else f"Static export · {ds_row['name']}"
     )
 
+    now_iso = datetime.now(timezone.utc).isoformat()
     return {
         "effective_source": "export",
         "connected": connected,
         "dataset_name": ds_row["name"],
+        "fetched_at": now_iso,
+        "from_cache": False,
         "date_range_label": date_label,
         "last_played": last_played,
         "last_album": last_album,
@@ -580,15 +587,54 @@ def get_home_recent(
 ) -> Dict[str, Any]:
     account = _get_active_account_row()
     is_connected = bool(account)
+    spotify_user_id = account["spotify_user_id"] if account else "none"
+
+    effective_req = "export" if (source == "export" or not is_connected) else "live"
+    data_ver = analytics_cache.get_data_version()
+    cache_key = f"home_view::{effective_req}::{spotify_user_id}::{dataset_id or 'default'}::v{data_ver}"
+    now_ts = int(time.time())
+
+    if not refresh:
+        with db_session() as conn:
+            row = conn.execute(
+                "SELECT payload_json, fetched_at FROM spotify_live_cache WHERE cache_key = ?",
+                (cache_key,),
+            ).fetchone()
+            if row and (now_ts - int(row["fetched_at"])) < HOME_CACHE_TTL_SECONDS:
+                try:
+                    cached = json.loads(row["payload_json"])
+                    cached["from_cache"] = True
+                    return cached
+                except Exception:
+                    pass
 
     if source == "export":
-        return _get_export_home(dataset_id, connected=is_connected)
-    if source == "live" and not is_connected:
-        return _get_export_home(
+        payload = _get_export_home(dataset_id, connected=is_connected)
+    elif source == "live" and not is_connected:
+        payload = _get_export_home(
             dataset_id,
             connected=False,
             fallback_reason="Connect your Spotify account in Datasets & Spotify to view Live recent plays.",
         )
-    if is_connected:
-        return _get_live_home(dataset_id, refresh=refresh)
-    return _get_export_home(dataset_id, connected=False)
+    elif is_connected:
+        payload = _get_live_home(dataset_id, refresh=refresh)
+    else:
+        payload = _get_export_home(dataset_id, connected=False)
+
+    stored_ts = int(time.time())
+    payload["fetched_at"] = datetime.fromtimestamp(stored_ts, tz=timezone.utc).isoformat()
+    payload["from_cache"] = False
+
+    with db_session() as conn:
+        conn.execute(
+            """
+            INSERT INTO spotify_live_cache (cache_key, spotify_user_id, payload_json, fetched_at)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT(cache_key) DO UPDATE SET
+                payload_json = excluded.payload_json,
+                fetched_at = excluded.fetched_at
+            """,
+            (cache_key, spotify_user_id, json.dumps(payload), stored_ts),
+        )
+
+    return payload

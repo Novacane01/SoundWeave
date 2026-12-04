@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   ArrowRight,
   Clock,
@@ -12,7 +12,7 @@ import {
   Sparkles,
   User,
 } from "lucide-react";
-import { api } from "../api";
+import { api, LISTENING_CACHE_TTL_MS } from "../api";
 import { colorForGenre } from "../colors";
 import type {
   Dataset,
@@ -21,6 +21,7 @@ import type {
   SpotifyConnectionStatus,
 } from "../types";
 import type { SelectedEntity } from "./EntityDrawer";
+import { InfoTip, Tooltip } from "./Tooltip";
 
 interface HomeViewProps {
   activeDataset: Dataset;
@@ -73,11 +74,19 @@ export const HomeView: React.FC<HomeViewProps> = ({
   const [loading, setLoading] = useState<boolean>(true);
   const [refreshing, setRefreshing] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
+  const lastFetchedRef = useRef<{ key: string; fetchedAtMs: number } | null>(null);
 
   const isConnected = Boolean(spotifyStatus?.connected);
   const selectedSource: "live" | "export" =
     listeningSource === "export" ? "export" : isConnected ? "live" : "export";
   const isBusy = loading || refreshing;
+
+  const currentKey = JSON.stringify({
+    datasetId: activeDataset.id,
+    listeningSource,
+    isConnected,
+    cacheEpoch,
+  });
 
   const loadHome = useCallback(
     async (forceRefresh = false) => {
@@ -94,6 +103,15 @@ export const HomeView: React.FC<HomeViewProps> = ({
           refresh: forceRefresh,
         });
         setData(res);
+        const now = Date.now();
+        let fetchedAtMs = now;
+        if (res.from_cache && res.fetched_at) {
+          const parsed = Date.parse(res.fetched_at);
+          if (Number.isFinite(parsed) && parsed <= now && now - parsed < LISTENING_CACHE_TTL_MS - 1000) {
+            fetchedAtMs = parsed;
+          }
+        }
+        lastFetchedRef.current = { key: currentKey, fetchedAtMs };
       } catch (err: unknown) {
         setError(err instanceof Error ? err.message : "Could not load recent listening.");
       } finally {
@@ -101,13 +119,17 @@ export const HomeView: React.FC<HomeViewProps> = ({
         setRefreshing(false);
       }
     },
-    [activeDataset.id, listeningSource]
+    [activeDataset.id, listeningSource, currentKey]
   );
 
   useEffect(() => {
     if (!isActive) return;
+    const last = lastFetchedRef.current;
+    if (last && last.key === currentKey && Date.now() - last.fetchedAtMs < LISTENING_CACHE_TTL_MS) {
+      return;
+    }
     loadHome(false);
-  }, [isActive, loadHome, cacheEpoch, isConnected]);
+  }, [isActive, currentKey, loadHome]);
 
   const effectiveSource = selectedSource;
 
@@ -188,6 +210,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
           </div>
           <span style={{ fontSize: 12, color: "var(--text-muted)" }}>
             {data?.date_range_label || "Your latest listening activity"}
+            {data?.fetched_at ? ` · Updated ${formatRelativeTime(data.fetched_at)}` : ""}
           </span>
         </div>
 
@@ -219,7 +242,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
             className="btn"
             onClick={() => loadHome(true)}
             disabled={isBusy}
-            title="Refresh recent listening"
+            title="Sync fresh recent listening now (auto-refreshes every 5 min)"
           >
             <RefreshCw size={13} className={isBusy ? "spin" : undefined} />
             {isBusy ? "Loading..." : "Refresh"}
@@ -584,21 +607,55 @@ export const HomeView: React.FC<HomeViewProps> = ({
                     display: "flex",
                     alignItems: "center",
                     justifyContent: "space-between",
+                    gap: 6,
                     fontSize: 11,
                     color: "var(--text-muted)",
                   }}
                 >
                   <span className="mono">{formatRelativeTime(alb.last_played_at)}</span>
-                  <a
-                    href={alb.spotify_url}
-                    target="_blank"
-                    rel="noreferrer"
-                    onClick={(e) => e.stopPropagation()}
-                    title="Open in Spotify"
-                    style={{ color: "var(--text-muted)", display: "inline-flex" }}
-                  >
-                    <ExternalLink size={12} />
-                  </a>
+                  <div style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                    {effectiveSource === "live" &&
+                      (alb.in_static_dataset && alb.album_key ? (
+                        <Tooltip content="Matches your imported history — click tile to inspect full album stats">
+                          <span
+                            style={{
+                              display: "inline-flex",
+                              alignItems: "center",
+                              color: "var(--accent-emerald)",
+                              opacity: 0.85,
+                            }}
+                          >
+                            <History size={11} />
+                          </span>
+                        </Tooltip>
+                      ) : (
+                        <Tooltip content="Not in your imported static export (new since export or different title), so archive inspection isn't available.">
+                          <span
+                            style={{
+                              fontSize: 9.5,
+                              padding: "1px 5px",
+                              borderRadius: 99,
+                              background: "rgba(255,255,255,0.05)",
+                              border: "1px solid var(--border-subtle)",
+                              color: "var(--text-muted)",
+                              lineHeight: 1.3,
+                            }}
+                          >
+                            Live only
+                          </span>
+                        </Tooltip>
+                      ))}
+                    <a
+                      href={alb.spotify_url}
+                      target="_blank"
+                      rel="noreferrer"
+                      onClick={(e) => e.stopPropagation()}
+                      title="Open in Spotify"
+                      style={{ color: "var(--text-muted)", display: "inline-flex" }}
+                    >
+                      <ExternalLink size={12} />
+                    </a>
+                  </div>
                 </div>
               </div>
             ))}
@@ -669,21 +726,55 @@ export const HomeView: React.FC<HomeViewProps> = ({
                     display: "flex",
                     alignItems: "center",
                     justifyContent: "space-between",
+                    gap: 6,
                     fontSize: 10.5,
                     color: "var(--text-muted)",
                   }}
                 >
                   <span className="mono">{formatRelativeTime(art.last_played_at)}</span>
-                  <a
-                    href={art.spotify_url}
-                    target="_blank"
-                    rel="noreferrer"
-                    onClick={(e) => e.stopPropagation()}
-                    title="Open in Spotify"
-                    style={{ color: "var(--text-muted)", display: "inline-flex" }}
-                  >
-                    <ExternalLink size={12} />
-                  </a>
+                  <div style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                    {effectiveSource === "live" &&
+                      (art.in_static_dataset && art.artist_key ? (
+                        <Tooltip content="Matches your imported history — click tile to inspect full artist stats">
+                          <span
+                            style={{
+                              display: "inline-flex",
+                              alignItems: "center",
+                              color: "var(--accent-emerald)",
+                              opacity: 0.85,
+                            }}
+                          >
+                            <History size={11} />
+                          </span>
+                        </Tooltip>
+                      ) : (
+                        <Tooltip content="Not in your imported static export (new since export), so archive inspection isn't available.">
+                          <span
+                            style={{
+                              fontSize: 9.5,
+                              padding: "1px 5px",
+                              borderRadius: 99,
+                              background: "rgba(255,255,255,0.05)",
+                              border: "1px solid var(--border-subtle)",
+                              color: "var(--text-muted)",
+                              lineHeight: 1.3,
+                            }}
+                          >
+                            Live only
+                          </span>
+                        </Tooltip>
+                      ))}
+                    <a
+                      href={art.spotify_url}
+                      target="_blank"
+                      rel="noreferrer"
+                      onClick={(e) => e.stopPropagation()}
+                      title="Open in Spotify"
+                      style={{ color: "var(--text-muted)", display: "inline-flex" }}
+                    >
+                      <ExternalLink size={12} />
+                    </a>
+                  </div>
                 </div>
               </div>
             ))}
@@ -701,6 +792,9 @@ export const HomeView: React.FC<HomeViewProps> = ({
           <div>
             <h3 className="card-title">
               <History size={15} color="#1ed760" /> Recent Plays
+              {effectiveSource === "live" && (
+                <InfoTip content="Rows matching your imported static export show a history icon and can be clicked to inspect full archive stats. 'Live only' rows are newer than your export or have a different title/version." />
+              )}
             </h3>
             <p className="card-sub">
               {effectiveSource === "live"
@@ -747,8 +841,42 @@ export const HomeView: React.FC<HomeViewProps> = ({
                           </div>
                         )}
                         <div style={{ minWidth: 0 }}>
-                          <div style={{ fontWeight: 500, color: "var(--text-primary)" }}>
-                            {p.track_name}
+                          <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                            <span style={{ fontWeight: 500, color: "var(--text-primary)" }}>
+                              {p.track_name}
+                            </span>
+                            {effectiveSource === "live" &&
+                              (p.in_static_dataset && p.track_key ? (
+                                <Tooltip content="In your imported history — click row to inspect full timeline & stats">
+                                  <span
+                                    style={{
+                                      display: "inline-flex",
+                                      alignItems: "center",
+                                      color: "var(--accent-emerald)",
+                                      opacity: 0.8,
+                                    }}
+                                  >
+                                    <History size={11} />
+                                  </span>
+                                </Tooltip>
+                              ) : (
+                                <Tooltip content="Not in your imported static export (new since export or different track version), so archive stats aren't available. Use the link on the right to open in Spotify.">
+                                  <span
+                                    style={{
+                                      fontSize: 9.5,
+                                      padding: "1px 6px",
+                                      borderRadius: 99,
+                                      background: "rgba(255,255,255,0.05)",
+                                      border: "1px solid var(--border-subtle)",
+                                      color: "var(--text-muted)",
+                                      lineHeight: 1.35,
+                                      cursor: "help",
+                                    }}
+                                  >
+                                    Live only
+                                  </span>
+                                </Tooltip>
+                              ))}
                           </div>
                           <div style={{ fontSize: 11.5, color: "var(--text-muted)" }}>
                             {p.artist_name}

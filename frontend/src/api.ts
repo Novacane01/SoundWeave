@@ -25,8 +25,13 @@ import type {
 } from "./types";
 
 const MAX_CLIENT_CACHE_ENTRIES = 100;
+const MAX_TTL_CACHE_ENTRIES = 40;
+export const LISTENING_CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes
+
 const clientCache = new Map<string, unknown>();
 const inFlightRequests = new Map<string, Promise<unknown>>();
+const ttlCache = new Map<string, { data: unknown; fetchedAt: number }>();
+const ttlInFlight = new Map<string, Promise<unknown>>();
 const versionListeners = new Set<(nextVersion: number) => void>();
 let currentDataVersion = 1;
 
@@ -41,6 +46,24 @@ export function subscribeDataVersionChange(listener: (nextVersion: number) => vo
   };
 }
 
+export function invalidateListeningCache(urlPrefix?: string): void {
+  if (!urlPrefix) {
+    ttlCache.clear();
+    ttlInFlight.clear();
+    return;
+  }
+  for (const key of Array.from(ttlCache.keys())) {
+    if (key.includes(urlPrefix)) {
+      ttlCache.delete(key);
+    }
+  }
+  for (const key of Array.from(ttlInFlight.keys())) {
+    if (key.includes(urlPrefix)) {
+      ttlInFlight.delete(key);
+    }
+  }
+}
+
 export function syncClientDataVersion(nextVersion?: number | null): boolean {
   if (typeof nextVersion !== "number" || !Number.isFinite(nextVersion)) {
     return false;
@@ -49,6 +72,8 @@ export function syncClientDataVersion(nextVersion?: number | null): boolean {
     currentDataVersion = nextVersion;
     clientCache.clear();
     inFlightRequests.clear();
+    ttlCache.clear();
+    ttlInFlight.clear();
     for (const listener of versionListeners) {
       listener(nextVersion);
     }
@@ -60,6 +85,8 @@ export function syncClientDataVersion(nextVersion?: number | null): boolean {
 export function clearClientAnalyticsCache(): void {
   clientCache.clear();
   inFlightRequests.clear();
+  ttlCache.clear();
+  ttlInFlight.clear();
 }
 
 function lruGet<T>(key: string): T | undefined {
@@ -166,6 +193,86 @@ async function cachedFetchJson<T>(url: string, bypassCache = false): Promise<T> 
     return await reqPromise;
   } finally {
     inFlightRequests.delete(cacheKey);
+  }
+}
+
+function ttlSet(key: string, data: unknown, fetchedAt: number): void {
+  if (ttlCache.has(key)) {
+    ttlCache.delete(key);
+  }
+  ttlCache.set(key, { data, fetchedAt });
+  while (ttlCache.size > MAX_TTL_CACHE_ENTRIES) {
+    const oldestKey = ttlCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      ttlCache.delete(oldestKey);
+    } else {
+      break;
+    }
+  }
+}
+
+async function ttlFetchJson<T>(url: string, ttlMs: number, bypassCache = false): Promise<T> {
+  const cacheKey = `${currentDataVersion}::${url}`;
+  const now = Date.now();
+
+  if (!bypassCache) {
+    const entry = ttlCache.get(cacheKey);
+    if (entry && now - entry.fetchedAt < ttlMs) {
+      // Touch for LRU order
+      ttlCache.delete(cacheKey);
+      ttlCache.set(cacheKey, entry);
+      return entry.data as T;
+    }
+    const existing = ttlInFlight.get(cacheKey);
+    if (existing) {
+      return existing as Promise<T>;
+    }
+  }
+
+  const fetchUrl = bypassCache ? `${url}${url.includes("?") ? "&" : "?"}refresh=true` : url;
+  const reqPromise = (async () => {
+    const res = await fetch(fetchUrl);
+    if (!res.ok) {
+      let detail = `HTTP ${res.status}`;
+      try {
+        const err = await res.json();
+        detail = err.detail || detail;
+      } catch {
+        // ignore
+      }
+      throw new Error(detail);
+    }
+    const headerVerRaw = res.headers.get("X-Data-Version");
+    const headerVer = headerVerRaw ? Number(headerVerRaw) : NaN;
+    const data = (await res.json()) as T;
+
+    if (Number.isFinite(headerVer) && headerVer !== currentDataVersion) {
+      syncClientDataVersion(headerVer);
+    }
+
+    // Preserve true server freshness timestamp when served from backend cache
+    const completedAt = Date.now();
+    let storedAt = completedAt;
+    const maybeCached = data as { from_cache?: boolean; fetched_at?: string };
+    if (maybeCached?.from_cache && maybeCached.fetched_at) {
+      const parsed = Date.parse(maybeCached.fetched_at);
+      if (Number.isFinite(parsed) && parsed <= completedAt && completedAt - parsed < ttlMs - 1000) {
+        storedAt = parsed;
+      }
+    }
+
+    const finalKey = `${currentDataVersion}::${url}`;
+    ttlSet(finalKey, data, storedAt);
+    return data;
+  })();
+
+  if (!bypassCache) {
+    ttlInFlight.set(cacheKey, reqPromise);
+  }
+  try {
+    return await reqPromise;
+  } finally {
+    ttlInFlight.delete(cacheKey);
   }
 }
 
@@ -365,15 +472,21 @@ export const api = {
       body: JSON.stringify({ frontend_origin: frontendOrigin }),
     }),
 
-  refreshSpotifyAuth: () =>
-    fetchJson<SpotifyConnectionStatus>("/api/spotify/auth/refresh", {
+  refreshSpotifyAuth: async () => {
+    const res = await fetchJson<SpotifyConnectionStatus>("/api/spotify/auth/refresh", {
       method: "POST",
-    }),
+    });
+    invalidateListeningCache();
+    return res;
+  },
 
-  disconnectSpotify: () =>
-    fetchJson<SpotifyConnectionStatus>("/api/spotify/disconnect", {
+  disconnectSpotify: async () => {
+    const res = await fetchJson<SpotifyConnectionStatus>("/api/spotify/disconnect", {
       method: "POST",
-    }),
+    });
+    invalidateListeningCache();
+    return res;
+  },
 
   getSpotifyLiveOverview: (
     timeRange: SpotifyTimeRange,
@@ -440,8 +553,9 @@ export const api = {
     const params = new URLSearchParams();
     if (opts.datasetId !== undefined) params.set("dataset_id", String(opts.datasetId));
     if (opts.source) params.set("source", opts.source);
-    if (opts.refresh) params.set("refresh", "true");
-    return fetchJson<HomeRecentResponse>(`/api/listening/home?${params.toString()}`);
+    const qs = params.toString();
+    const baseUrl = qs ? `/api/listening/home?${qs}` : "/api/listening/home";
+    return ttlFetchJson<HomeRecentResponse>(baseUrl, LISTENING_CACHE_TTL_MS, Boolean(opts.refresh));
   },
 
   getRecommendations: (opts: {
@@ -460,8 +574,9 @@ export const api = {
     if (opts.wildcardGenre) params.set("wildcard_genre", opts.wildcardGenre);
     if (opts.throwbackGenre) params.set("throwback_genre", opts.throwbackGenre);
     if (opts.seedOffset !== undefined) params.set("seed_offset", String(opts.seedOffset));
-    if (opts.refresh) params.set("refresh", "true");
-    return fetchJson<RecommendationsResponse>(`/api/recommendations?${params.toString()}`);
+    const qs = params.toString();
+    const baseUrl = qs ? `/api/recommendations?${qs}` : "/api/recommendations";
+    return ttlFetchJson<RecommendationsResponse>(baseUrl, LISTENING_CACHE_TTL_MS, Boolean(opts.refresh));
   },
 
   getSavedRecommendations: () =>

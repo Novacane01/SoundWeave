@@ -649,15 +649,20 @@ class RecommendationFeedbackBody(BaseModel):
 
 @app.get("/api/listening/home")
 def api_listening_home(
+    response: Response,
     dataset_id: Optional[int] = Query(None),
     source: str = Query("auto"),
     refresh: bool = Query(False),
 ) -> Dict[str, Any]:
-    return get_home_recent(dataset_id=dataset_id, source=source, refresh=refresh)
+    payload = get_home_recent(dataset_id=dataset_id, source=source, refresh=refresh)
+    response.headers["X-Cache"] = "HIT" if payload.get("from_cache") else "MISS"
+    response.headers["X-Data-Version"] = str(analytics_cache.get_data_version())
+    return payload
 
 
 @app.get("/api/recommendations")
 def api_recommendations(
+    response: Response,
     dataset_id: Optional[int] = Query(None),
     source: str = Query("auto"),
     allow_known_deep_cuts: bool = Query(False),
@@ -666,7 +671,7 @@ def api_recommendations(
     seed_offset: int = Query(0, ge=0, le=100),
     refresh: bool = Query(False),
 ) -> Dict[str, Any]:
-    return get_recommendations(
+    payload = get_recommendations(
         dataset_id=dataset_id,
         source=source,
         allow_known_deep_cuts=allow_known_deep_cuts,
@@ -675,6 +680,9 @@ def api_recommendations(
         seed_offset=seed_offset,
         refresh=refresh,
     )
+    response.headers["X-Cache"] = "HIT" if payload.get("from_cache") else "MISS"
+    response.headers["X-Data-Version"] = str(analytics_cache.get_data_version())
+    return payload
 
 
 @app.get("/api/recommendations/saved")
