@@ -75,6 +75,7 @@ export interface OverviewData {
     genre_diversity_score?: number | null;
     avg_popularity?: number | null;
     popularity_coverage_ratio?: number;
+    popularity_source?: string | null;
   };
   uniqueness?: UniquenessProfile;
   monthly_volume: {

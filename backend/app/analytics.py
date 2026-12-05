@@ -246,22 +246,12 @@ def get_overview(f: FilterParams) -> Dict[str, Any]:
             params,
         ).fetchall()
 
-    # Resolve top artists' popularity ephemerally on the fly via Deezer (in-memory TTL only, zero SQLite writes)
-    # Fall back cleanly to Open Catalog ListenBrainz only if Deezer is completely unreachable (offline).
-    top_pop_pairs = [
-        (r["artist_key"], r["name"])
-        for r in artist_pop_rows[:80]
-        if r["artist_key"] and r["name"]
-    ]
-    deezer_pops = resolve_ephemeral_deezer_popularity(top_pop_pairs, max_lookups=80)
-    use_deezer = len(deezer_pops) > 0
-
     weighted_artists = [
         {
             "artist_key": r["artist_key"],
             "name": r["name"],
             "weight": float(r["hours"] or r["plays"] or 0),
-            "popularity": deezer_pops.get(r["artist_key"]) if use_deezer else r["popularity"],
+            "popularity": r["popularity"],
             "primary_genre": r["primary_genre"],
             "image_url": build_artwork_url("artist", r["name"]),
             "plays": int(r["plays"] or 0),
@@ -269,12 +259,16 @@ def get_overview(f: FilterParams) -> Dict[str, Any]:
         }
         for r in artist_pop_rows
     ]
+    total_artist_weight = sum(float(a["weight"]) for a in weighted_artists)
     classified_genre_hours = [
         float(r["hours"] or 0)
         for r in genre_rows
         if r["genre"] != "Unclassified" and (r["hours"] or 0) > 0
     ]
-    uniqueness_profile = compute_uniqueness_profile(weighted_artists, classified_genre_hours)
+    uniqueness_profile = compute_uniqueness_profile(
+        weighted_artists, classified_genre_hours, total_weight=total_artist_weight
+    )
+    fallback_source = "listenbrainz" if uniqueness_profile["scored_artists"] > 0 else None
 
     total_streams = kpi["total_streams"] or 0
     total_hours = round((kpi["total_ms"] or 0) / 3600000.0, 2)
@@ -317,8 +311,27 @@ def get_overview(f: FilterParams) -> Dict[str, Any]:
             "genre_diversity_score": uniqueness_profile["genre_diversity_score"],
             "avg_popularity": uniqueness_profile["avg_popularity"],
             "popularity_coverage_ratio": uniqueness_profile["coverage_ratio"],
+            "popularity_source": fallback_source,
         },
         "uniqueness": uniqueness_profile,
+        "_ephemeral_pop_seed": {
+            "artists": [
+                {
+                    "artist_key": a["artist_key"],
+                    "name": a["name"],
+                    "weight": a["weight"],
+                    "primary_genre": a["primary_genre"],
+                    "image_url": a["image_url"],
+                    "plays": a["plays"],
+                    "rank": None,
+                }
+                for a in weighted_artists[:80]
+                if a["artist_key"] and a["name"]
+            ],
+            "genre_hours": classified_genre_hours,
+            "total_weight": total_artist_weight,
+            "total_artists": len(weighted_artists),
+        },
         "monthly_volume": [
             {
                 "year_month": r["year_month"],
@@ -1437,16 +1450,11 @@ def get_entity_detail(f: FilterParams, entity_type: str, key: str) -> Dict[str, 
     elif entity_type == "track":
         entity_image_url = build_artwork_url("track", summary["track_name"] or key, summary["artist_name"])
 
-    resolved_pop: Optional[int] = None
-    if entity_type != "genre":
-        ak = summary["artist_key"]
-        aname = summary["artist_name"]
-        if ak and aname:
-            dz_single = resolve_ephemeral_deezer_popularity([(ak, aname)], max_lookups=1)
-            if ak in dz_single:
-                resolved_pop = dz_single[ak]
-        if resolved_pop is None and summary["popularity"] is not None:
-            resolved_pop = int(summary["popularity"])
+    resolved_pop = (
+        int(summary["popularity"])
+        if summary["popularity"] is not None and entity_type != "genre"
+        else None
+    )
 
     return {
         "entity_type": entity_type,
@@ -1456,6 +1464,11 @@ def get_entity_detail(f: FilterParams, entity_type: str, key: str) -> Dict[str, 
         "image_url": entity_image_url,
         "release_year": summary["release_year"] if entity_type == "track" else None,
         "popularity": resolved_pop,
+        "_ephemeral_pop_artist": (
+            {"artist_key": summary["artist_key"], "artist_name": summary["artist_name"]}
+            if entity_type != "genre" and summary["artist_key"] and summary["artist_name"]
+            else None
+        ),
         "primary_genre": summary["primary_genre"] or "Unclassified" if entity_type != "genre" else key,
         "broad_genres": json.loads(summary["broad_genres_json"] or "[]") if summary["broad_genres_json"] and entity_type != "genre" else [],
         "raw_genres": json.loads(summary["raw_genres_json"] or "[]") if summary["raw_genres_json"] and entity_type != "genre" else [],
@@ -1881,3 +1894,66 @@ def get_time_machine(
         "total_periods": len(periods),
         "periods": periods,
     }
+
+
+def hydrate_overview_deezer_popularity(payload: Dict[str, Any]) -> Dict[str, Any]:
+    """Overlay strictly ephemeral in-memory Deezer popularity onto a cached overview payload.
+
+    Never mutates the cached dict and never writes Deezer scores to SQLite analytics_cache.
+    """
+    out = {k: v for k, v in payload.items() if k != "_ephemeral_pop_seed"}
+    seed = payload.get("_ephemeral_pop_seed")
+    if not isinstance(seed, dict):
+        return out
+
+    seed_artists = seed.get("artists") or []
+    pairs = [(a["artist_key"], a["name"]) for a in seed_artists if a.get("artist_key") and a.get("name")]
+    if not pairs:
+        return out
+
+    deezer_pops = resolve_ephemeral_deezer_popularity(pairs, max_lookups=80)
+    if not deezer_pops:
+        return out
+
+    weighted = [
+        {**a, "popularity": deezer_pops.get(a["artist_key"])}
+        for a in seed_artists
+    ]
+    uniq = compute_uniqueness_profile(
+        weighted,
+        seed.get("genre_hours") or [],
+        total_weight=seed.get("total_weight"),
+    )
+    if seed.get("total_artists"):
+        uniq["total_artists"] = int(seed["total_artists"])
+
+    kpis = dict(out.get("kpis") or {})
+    kpis.update({
+        "uniqueness_score": uniq["uniqueness_score"],
+        "uniqueness_label": uniq["uniqueness_label"],
+        "obscurity_score": uniq["obscurity_score"],
+        "genre_diversity_score": uniq["genre_diversity_score"],
+        "avg_popularity": uniq["avg_popularity"],
+        "popularity_coverage_ratio": uniq["coverage_ratio"],
+        "popularity_source": "deezer",
+    })
+    out["kpis"] = kpis
+    out["uniqueness"] = uniq
+    return out
+
+
+def hydrate_entity_detail_deezer_popularity(payload: Dict[str, Any]) -> Dict[str, Any]:
+    """Overlay strictly ephemeral in-memory Deezer popularity onto a cached entity detail payload."""
+    out = {k: v for k, v in payload.items() if k != "_ephemeral_pop_artist"}
+    artist_meta = payload.get("_ephemeral_pop_artist")
+    if not isinstance(artist_meta, dict):
+        return out
+    ak = artist_meta.get("artist_key")
+    aname = artist_meta.get("artist_name")
+    if not ak or not aname:
+        return out
+    dz = resolve_ephemeral_deezer_popularity([(ak, aname)], max_lookups=1)
+    if ak in dz:
+        out["popularity"] = dz[ak]
+    return out
+

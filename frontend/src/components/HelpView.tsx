@@ -501,7 +501,7 @@ export const HelpView: React.FC<HelpViewProps> = ({ onNavigateTab }) => {
             <div className="help-item-desc">
               <strong>Release Decade Spread</strong> charts which eras your music comes from in both Live and Static
               Export modes (Hours or Plays). <strong>Taste Uniqueness</strong> scores your listening 0–100 by blending{" "}
-              <strong>75% artist obscurity</strong> (inverted global popularity via ListenBrainz CC0 or Spotify) and{" "}
+              <strong>75% artist obscurity</strong> (inverted global popularity via on-the-fly Deezer or Spotify, with offline ListenBrainz CC0 fallback) and{" "}
               <strong>25% broad genre diversity entropy</strong>, surfacing your Hidden Gems vs. Mainstream Staples.
             </div>
           </div>

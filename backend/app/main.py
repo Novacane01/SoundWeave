@@ -17,6 +17,8 @@ from .analytics import (
     get_overview,
     get_rankings,
     get_time_machine,
+    hydrate_entity_detail_deezer_popularity,
+    hydrate_overview_deezer_popularity,
 )
 from .artwork import resolve_artwork_url
 from .audio_preview import get_graph_audio_preview
@@ -217,7 +219,7 @@ def api_overview(
     refresh: bool = False,
 ) -> Dict[str, Any]:
     f = _parse_filters(dataset_id, start_date, end_date, min_seconds, include_skipped, shuffle_mode, media_types, broad_genre)
-    return _serve_cached(
+    cached_payload = _serve_cached(
         response,
         endpoint="overview",
         dataset_id=dataset_id,
@@ -225,6 +227,7 @@ def api_overview(
         compute_fn=lambda: get_overview(f),
         refresh=refresh,
     )
+    return hydrate_overview_deezer_popularity(cached_payload)
 
 
 @app.get("/api/analytics/rankings")
@@ -439,7 +442,7 @@ def api_entity_detail(
         "key": key,
         "v": 2,
     }
-    return _serve_cached(
+    cached_payload = _serve_cached(
         response,
         endpoint="entity",
         dataset_id=dataset_id,
@@ -447,6 +450,7 @@ def api_entity_detail(
         compute_fn=lambda: get_entity_detail(f, entity_type=entity_type, key=key),
         refresh=refresh,
     )
+    return hydrate_entity_detail_deezer_popularity(cached_payload)
 
 
 @app.get("/api/analytics/entity/timeline-slice")

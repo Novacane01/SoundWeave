@@ -69,15 +69,18 @@ export function hexToRgba(hex: string, alpha: number): string {
 
 function traceOrganicWavePath(
   ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  baseRadius: number,
-  amplitude: number,
-  timeSec: number,
-  phaseOffset: number,
-  direction: number,
-  segments = 64
+  opts: {
+    x: number;
+    y: number;
+    baseRadius: number;
+    amplitude: number;
+    timeSec: number;
+    phaseOffset: number;
+    direction: number;
+    segments?: number;
+  }
 ) {
+  const { x, y, baseRadius, amplitude, timeSec, phaseOffset, direction, segments = 64 } = opts;
   const pts: Array<{ px: number; py: number }> = [];
   for (let i = 0; i < segments; i++) {
     const theta = (i / segments) * Math.PI * 2;
@@ -144,7 +147,15 @@ export function drawAudioWaveformBubble(
   ctx.fill();
 
   // 2. Outer counter-rotating translucent sound-wave bubble
-  traceOrganicWavePath(ctx, x, y, outerBase, outerAmp, timeSec, 1.4, -1);
+  traceOrganicWavePath(ctx, {
+    x,
+    y,
+    baseRadius: outerBase,
+    amplitude: outerAmp,
+    timeSec,
+    phaseOffset: 1.4,
+    direction: -1,
+  });
   ctx.fillStyle = hexToRgba(color, 0.11);
   ctx.fill();
   ctx.strokeStyle = hexToRgba(color, 0.42 + 0.18 * (1 - breathe));
@@ -152,7 +163,15 @@ export function drawAudioWaveformBubble(
   ctx.stroke();
 
   // 3. Inner primary undulating waveform bubble
-  traceOrganicWavePath(ctx, x, y, innerBase, innerAmp, timeSec, 0, 1);
+  traceOrganicWavePath(ctx, {
+    x,
+    y,
+    baseRadius: innerBase,
+    amplitude: innerAmp,
+    timeSec,
+    phaseOffset: 0,
+    direction: 1,
+  });
   ctx.fillStyle = hexToRgba(color, 0.22);
   ctx.fill();
   ctx.strokeStyle = hexToRgba(color, 0.85);

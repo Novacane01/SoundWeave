@@ -238,7 +238,7 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
   const transformRef = useRef<{ x: number; y: number; k: number }>({ x: 0, y: 0, k: 0.82 });
   const animRafRef = useRef<number | null>(null);
   const pulseRafRef = useRef<number | null>(null);
-  const audioPulsePhaseRef = useRef<number>(0);
+  const audioWaveTimeRef = useRef<number>(0);
   const focusProgressRef = useRef<number>(1);
   const fullFadeRef = useRef<number>(1);
   const dragStateRef = useRef<{
@@ -626,13 +626,13 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
         cancelAnimationFrame(pulseRafRef.current);
         pulseRafRef.current = null;
       }
-      audioPulsePhaseRef.current = 0;
+      audioWaveTimeRef.current = 0;
       drawRef.current();
       return;
     }
     const start = performance.now();
     const tick = (now: number) => {
-      audioPulsePhaseRef.current = (now - start) / 1000;
+      audioWaveTimeRef.current = (now - start) / 1000;
       drawRef.current();
       pulseRafRef.current = requestAnimationFrame(tick);
     };
@@ -1051,7 +1051,7 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
             y: sat.y,
             radius: sat.radius,
             color: satColor,
-            timeSec: audioPulsePhaseRef.current,
+            timeSec: audioWaveTimeRef.current,
             zoomK: k,
           });
         }
@@ -1078,7 +1078,7 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
           y: center.y,
           radius: center.radius,
           color: centerColor,
-          timeSec: audioPulsePhaseRef.current,
+          timeSec: audioWaveTimeRef.current,
           zoomK: k,
           prominent: true,
         });
@@ -1159,7 +1159,7 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
           y: node.y,
           radius: node.radius,
           color: nodeColor,
-          timeSec: audioPulsePhaseRef.current,
+          timeSec: audioWaveTimeRef.current,
           zoomK: k,
         });
       }

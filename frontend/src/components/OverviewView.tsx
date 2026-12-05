@@ -538,7 +538,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
       <UniquenessCard
         profile={overview?.uniqueness}
         mode="static"
-        popularitySource="deezer"
+        popularitySource={overview?.kpis.popularity_source ?? "deezer"}
         onInspect={onInspect}
         onGoToEnrichment={onGoToEnrichment}
       />
