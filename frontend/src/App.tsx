@@ -52,6 +52,7 @@ export default function App() {
   const [broadGenres, setBroadGenres] = useState<string[]>([]);
   const [selectedEntity, setSelectedEntity] = useState<SelectedEntity | null>(null);
   const [bootError, setBootError] = useState<string | null>(null);
+  const [bootLoaded, setBootLoaded] = useState<boolean>(false);
 
   const handleSelectTab = useCallback((tab: TabId) => {
     setActiveTab(tab);
@@ -91,6 +92,7 @@ export default function App() {
         const res = await api.getDatasets();
         setDatasets(res.datasets);
         setBootError(null);
+        setBootLoaded(true);
         if (res.datasets.length > 0) {
           const chosen =
             (preferId ? res.datasets.find((d) => d.id === preferId) : undefined) ||
@@ -99,6 +101,10 @@ export default function App() {
           setFilters((prev) =>
             prev && prev.datasetId === chosen.id ? prev : initFiltersForDataset(chosen)
           );
+        } else {
+          setFilters(null);
+          setSelectedEntity(null);
+          setActiveTab((prev) => (prev === "help" ? prev : "datasets"));
         }
       } catch (err: unknown) {
         setBootError(err instanceof Error ? err.message : "Could not reach backend API.");
@@ -244,9 +250,11 @@ export default function App() {
     );
   }
 
-  if (!filters || !activeDataset) {
+  if (!bootLoaded) {
     return <div className="loading-state" style={{ height: "100vh" }}>Initializing SoundWeave...</div>;
   }
+
+  const hasDataset = Boolean(filters && activeDataset);
 
   return (
     <div className="app-shell">
@@ -254,14 +262,14 @@ export default function App() {
         activeTab={activeTab}
         onSelectTab={handleSelectTab}
         datasets={datasets}
-        activeDatasetId={filters.datasetId}
+        activeDatasetId={filters?.datasetId ?? null}
         onSelectDataset={handleSelectDataset}
         enrichment={enrichment}
         spotifyStatus={spotifyStatus}
       />
 
       <div className="main-column">
-        {ANALYTICS_FILTER_TABS.includes(activeTab) && (
+        {hasDataset && filters && activeDataset && ANALYTICS_FILTER_TABS.includes(activeTab) && (
           <FilterBar
             filters={filters}
             minDateBound={activeDataset.min_ts?.slice(0, 10) || ""}
@@ -276,10 +284,26 @@ export default function App() {
 
         <main
           className={`main-scroll${
-            activeTab === "time_machine" || activeTab === "graph" ? " main-scroll-fit" : ""
+            hasDataset && (activeTab === "time_machine" || activeTab === "graph") ? " main-scroll-fit" : ""
           }`}
         >
-          {mountedTabs.has("home") && (
+          {!hasDataset && activeTab !== "datasets" && activeTab !== "help" && (
+            <div className="page-container">
+              <div className="card" style={{ padding: 28, textAlign: "center", maxWidth: 520, margin: "48px auto" }}>
+                <h3 className="card-title" style={{ justifyContent: "center", marginBottom: 8 }}>
+                  No Dataset Loaded
+                </h3>
+                <p style={{ fontSize: 13, color: "var(--text-secondary)", marginBottom: 18 }}>
+                  Your streaming export has been ejected. Import a Spotify Extended Streaming History export to explore your analytics and graphs.
+                </p>
+                <button className="btn btn-primary" onClick={() => handleSelectTab("datasets")}>
+                  Go to Datasets &amp; Spotify
+                </button>
+              </div>
+            </div>
+          )}
+
+          {hasDataset && activeDataset && mountedTabs.has("home") && (
             <div className="page-container" style={{ display: activeTab === "home" ? "block" : "none" }}>
               <HomeView
                 activeDataset={activeDataset}
@@ -295,7 +319,7 @@ export default function App() {
             </div>
           )}
 
-          {mountedTabs.has("recommendations") && (
+          {hasDataset && activeDataset && mountedTabs.has("recommendations") && (
             <div className="page-container" style={{ display: activeTab === "recommendations" ? "block" : "none" }}>
               <RecommendationsView
                 activeDataset={activeDataset}
@@ -310,7 +334,7 @@ export default function App() {
             </div>
           )}
 
-          {mountedTabs.has("time_machine") && (
+          {hasDataset && activeDataset && mountedTabs.has("time_machine") && (
             <div
               style={{
                 display: activeTab === "time_machine" ? "flex" : "none",
@@ -329,7 +353,7 @@ export default function App() {
             </div>
           )}
 
-          {mountedTabs.has("overview") && (
+          {hasDataset && filters && activeDataset && mountedTabs.has("overview") && (
             <div className="page-container" style={{ display: activeTab === "overview" ? "block" : "none" }}>
               <OverviewView
                 filters={filters}
@@ -350,7 +374,7 @@ export default function App() {
             </div>
           )}
 
-          {mountedTabs.has("genres") && (
+          {hasDataset && filters && activeDataset && mountedTabs.has("genres") && (
             <div className="page-container" style={{ display: activeTab === "genres" ? "block" : "none" }}>
               <GenreTimelineView
                 filters={filters}
@@ -368,7 +392,7 @@ export default function App() {
             </div>
           )}
 
-          {mountedTabs.has("graph") && (
+          {hasDataset && filters && activeDataset && mountedTabs.has("graph") && (
             <div
               style={{
                 display: activeTab === "graph" ? "flex" : "none",
@@ -393,7 +417,7 @@ export default function App() {
             </div>
           )}
 
-          {mountedTabs.has("habits") && (
+          {hasDataset && filters && activeDataset && mountedTabs.has("habits") && (
             <div className="page-container" style={{ display: activeTab === "habits" ? "block" : "none" }}>
               <HabitsView
                 filters={filters}
@@ -415,7 +439,7 @@ export default function App() {
             <div className="page-container">
               <DatasetsView
                 datasets={datasets}
-                activeDatasetId={filters.datasetId}
+                activeDatasetId={filters?.datasetId ?? null}
                 enrichment={enrichment}
                 spotifyStatus={spotifyStatus}
                 spotifyAuthNotice={spotifyAuthNotice}
@@ -437,13 +461,15 @@ export default function App() {
         </main>
       </div>
 
-      <EntityDrawer
-        entity={selectedEntity}
-        filters={filters}
-        cacheEpoch={cacheEpoch}
-        onClose={() => setSelectedEntity(null)}
-        onInspect={setSelectedEntity}
-      />
+      {filters && (
+        <EntityDrawer
+          entity={selectedEntity}
+          filters={filters}
+          cacheEpoch={cacheEpoch}
+          onClose={() => setSelectedEntity(null)}
+          onInspect={setSelectedEntity}
+        />
+      )}
     </div>
   );
 }

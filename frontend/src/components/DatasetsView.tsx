@@ -25,7 +25,7 @@ import { InfoTip, Tooltip } from "./Tooltip";
 
 interface DatasetsViewProps {
   datasets: Dataset[];
-  activeDatasetId: number;
+  activeDatasetId: number | null;
   enrichment: EnrichmentStatus | null;
   spotifyStatus: SpotifyConnectionStatus | null;
   spotifyAuthNotice: SpotifyAuthNotice | null;
@@ -55,6 +55,8 @@ export const DatasetsView: React.FC<DatasetsViewProps> = ({
   const [uploadName, setUploadName] = useState("");
   const [uploading, setUploading] = useState(false);
   const [uploadMsg, setUploadMsg] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
+  const [deletingId, setDeletingId] = useState<number | null>(null);
 
   // API Settings
   const [settings, setSettings] = useState<PublicSettings | null>(null);
@@ -80,7 +82,7 @@ export const DatasetsView: React.FC<DatasetsViewProps> = ({
   }, []);
 
   useEffect(() => {
-    api.getTaxonomy(activeDatasetId).then(setTaxonomy);
+    api.getTaxonomy(activeDatasetId ?? undefined).then(setTaxonomy);
   }, [activeDatasetId, enrichment?.cache.tagged_artists]);
 
   const handleFiles = async (fileList: FileList | null) => {
@@ -106,9 +108,15 @@ export const DatasetsView: React.FC<DatasetsViewProps> = ({
   };
 
   const handleDeleteDataset = async (id: number) => {
-    if (datasets.length <= 1) return;
-    await api.deleteDataset(id);
-    onDatasetsChanged();
+    setDeletingId(id);
+    try {
+      await api.deleteDataset(id);
+      setConfirmDeleteId(null);
+      onDatasetsChanged();
+      onRefreshEnrichment();
+    } finally {
+      setDeletingId(null);
+    }
   };
 
   const handleSaveKeys = async (e: React.FormEvent) => {
@@ -128,6 +136,7 @@ export const DatasetsView: React.FC<DatasetsViewProps> = ({
   };
 
   const handleStartEnrichment = async () => {
+    if (activeDatasetId === null) return;
     const providers: string[] = [];
     if (useMusicBrainz) providers.push("musicbrainz");
     if (useListenBrainz) providers.push("listenbrainz");
@@ -158,7 +167,7 @@ export const DatasetsView: React.FC<DatasetsViewProps> = ({
       nextOverrides.artist_overrides[artistKey] = [broadGenre];
     }
     await api.saveTaxonomy(nextOverrides);
-    const refreshed = await api.getTaxonomy(activeDatasetId);
+    const refreshed = await api.getTaxonomy(activeDatasetId ?? undefined);
     setTaxonomy(refreshed);
     onRefreshEnrichment();
     setTaxonomyMsg(`Updated genre mapping for "${artistKey}" and recomputed database.`);
@@ -176,7 +185,7 @@ export const DatasetsView: React.FC<DatasetsViewProps> = ({
       },
     };
     await api.saveTaxonomy(nextOverrides);
-    const refreshed = await api.getTaxonomy(activeDatasetId);
+    const refreshed = await api.getTaxonomy(activeDatasetId ?? undefined);
     setTaxonomy(refreshed);
     setNewTagRaw("");
     onRefreshEnrichment();
@@ -273,8 +282,25 @@ export const DatasetsView: React.FC<DatasetsViewProps> = ({
           </div>
 
           <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+            {datasets.length === 0 && (
+              <div
+                style={{
+                  padding: "18px 14px",
+                  borderRadius: 10,
+                  background: "rgba(255,255,255,0.025)",
+                  border: "1px dashed var(--border-subtle)",
+                  fontSize: 12.5,
+                  color: "var(--text-muted)",
+                  textAlign: "center",
+                }}
+              >
+                No datasets loaded. Drop a Spotify Extended Streaming History <code className="mono">.zip</code> or JSON export on the left to load one.
+              </div>
+            )}
             {datasets.map((ds) => {
               const active = ds.id === activeDatasetId;
+              const isConfirming = confirmDeleteId === ds.id;
+              const isDeleting = deletingId === ds.id;
               return (
                 <div
                   key={ds.id}
@@ -304,19 +330,40 @@ export const DatasetsView: React.FC<DatasetsViewProps> = ({
                       </span>
                     </div>
                   </div>
-                  {datasets.length > 1 && (
-                    <button
-                      className="btn btn-danger"
-                      style={{ padding: 6 }}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        handleDeleteDataset(ds.id);
-                      }}
-                      title="Delete dataset"
-                    >
-                      <Trash2 size={13} />
-                    </button>
-                  )}
+                  <div
+                    style={{ display: "flex", alignItems: "center", gap: 6, flexShrink: 0 }}
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    {isConfirming ? (
+                      <>
+                        <button
+                          className="btn btn-danger"
+                          style={{ padding: "4px 9px", fontSize: 11.5 }}
+                          disabled={isDeleting}
+                          onClick={() => handleDeleteDataset(ds.id)}
+                        >
+                          {isDeleting ? "Ejecting..." : "Confirm Eject"}
+                        </button>
+                        <button
+                          className="btn"
+                          style={{ padding: "4px 8px", fontSize: 11.5 }}
+                          disabled={isDeleting}
+                          onClick={() => setConfirmDeleteId(null)}
+                        >
+                          Cancel
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        className="btn btn-danger"
+                        style={{ padding: "5px 9px", fontSize: 11.5, display: "inline-flex", alignItems: "center", gap: 5 }}
+                        onClick={() => setConfirmDeleteId(ds.id)}
+                        title="Eject / remove dataset from Personal Store"
+                      >
+                        <Trash2 size={13} /> Eject
+                      </button>
+                    )}
+                  </div>
                 </div>
               );
             })}
@@ -465,7 +512,12 @@ export const DatasetsView: React.FC<DatasetsViewProps> = ({
                   <Square size={13} /> Stop Enrichment
                 </button>
               ) : (
-                <button className="btn btn-primary" onClick={handleStartEnrichment}>
+                <button
+                  className="btn btn-primary"
+                  onClick={handleStartEnrichment}
+                  disabled={activeDatasetId === null}
+                  title={activeDatasetId === null ? "Load a dataset first to enrich its artists & tracks" : undefined}
+                >
                   <Play size={13} /> Run Open Enrichment
                 </button>
               )}

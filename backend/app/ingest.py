@@ -280,6 +280,11 @@ def ensure_default_dataset() -> Optional[Dict[str, Any]]:
         existing = conn.execute("SELECT COUNT(*) AS c FROM datasets").fetchone()["c"]
         if existing > 0:
             return None
+        suppressed = conn.execute(
+            "SELECT value FROM app_settings WHERE key = 'auto_ingest_suppressed'"
+        ).fetchone()
+        if suppressed and str(suppressed["value"]) == "1":
+            return None
     if DEFAULT_HISTORY_DIR.exists():
         return ingest_from_folder(DEFAULT_HISTORY_DIR, dataset_name="My Spotify History (2014-2025)")
     return None

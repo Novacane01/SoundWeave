@@ -147,6 +147,8 @@ async def upload_dataset(
         ds = ingest_from_uploads(name, payloads)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+    with db_session() as conn:
+        conn.execute("DELETE FROM app_settings WHERE key = 'auto_ingest_suppressed'")
     new_ver = analytics_cache.bump_data_version(clear_disk=True)
     return {"dataset": ds, "data_version": new_ver}
 
@@ -157,8 +159,13 @@ def delete_dataset(dataset_id: int) -> Dict[str, Any]:
         cur = conn.execute("DELETE FROM datasets WHERE id = ?", (dataset_id,))
         if cur.rowcount == 0:
             raise HTTPException(status_code=404, detail="Dataset not found")
+        remaining = conn.execute("SELECT COUNT(*) AS c FROM datasets").fetchone()["c"]
+        if remaining == 0:
+            conn.execute(
+                "INSERT OR REPLACE INTO app_settings (key, value) VALUES ('auto_ingest_suppressed', '1')"
+            )
     new_ver = analytics_cache.bump_data_version(clear_disk=True)
-    return {"deleted": dataset_id, "data_version": new_ver}
+    return {"deleted": dataset_id, "remaining": remaining, "data_version": new_ver}
 
 
 # ── Analytics & Visualizations ────────────────────────────────────────────────

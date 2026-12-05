@@ -31,7 +31,7 @@ interface SidebarProps {
   activeTab: TabId;
   onSelectTab: (tab: TabId) => void;
   datasets: Dataset[];
-  activeDatasetId: number;
+  activeDatasetId: number | null;
   onSelectDataset: (id: number) => void;
   enrichment: EnrichmentStatus | null;
   spotifyStatus: SpotifyConnectionStatus | null;
@@ -96,14 +96,21 @@ export const Sidebar: React.FC<SidebarProps> = ({
         <select
           className="select"
           style={{ width: "100%", marginTop: 4 }}
-          value={activeDatasetId}
-          onChange={(e) => onSelectDataset(Number(e.target.value))}
+          value={activeDatasetId ?? ""}
+          disabled={datasets.length === 0}
+          onChange={(e) => {
+            if (e.target.value) onSelectDataset(Number(e.target.value));
+          }}
         >
-          {datasets.map((d) => (
-            <option key={d.id} value={d.id}>
-              {d.name}
-            </option>
-          ))}
+          {datasets.length === 0 ? (
+            <option value="">No dataset loaded</option>
+          ) : (
+            datasets.map((d) => (
+              <option key={d.id} value={d.id}>
+                {d.name}
+              </option>
+            ))
+          )}
         </select>
         {activeDs && (
           <div className="sidebar-dataset-meta" style={{ fontSize: 11, color: "var(--text-muted)", padding: "6px 4px 0" }}>

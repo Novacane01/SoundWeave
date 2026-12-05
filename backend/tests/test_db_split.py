@@ -308,3 +308,46 @@ def test_runtime_cache_can_be_wiped_and_recreated_without_affecting_personal_or_
     with db_mod.db_session() as conn:
         assert conn.execute("SELECT name FROM datasets").fetchone()[0] == "Keep Me"
         assert conn.execute("SELECT COUNT(*) FROM rtcache.rt_artist_metadata").fetchone()[0] == 0
+
+
+def test_ejecting_last_dataset_cascades_streams_and_suppresses_auto_reingest(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    from app import ingest as ingest_mod
+    from app.main import app
+
+    _configure_three_tier_paths(tmp_path, monkeypatch)
+    db_mod.init_db()
+
+    # Create a default history folder on disk to confirm auto-ingest stays suppressed after eject
+    hist_dir = tmp_path / "Spotify Extended Streaming History"
+    hist_dir.mkdir()
+    (hist_dir / "Streaming_History_Audio_2025.json").write_text(
+        json.dumps([
+            {
+                "ts": "2025-01-01T10:00:00Z",
+                "ms_played": 200_000,
+                "master_metadata_track_name": "Song A",
+                "master_metadata_album_artist_name": "Artist A",
+                "master_metadata_album_album_name": "Album A",
+                "spotify_track_uri": "spotify:track:ta1",
+            }
+        ]),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(ingest_mod, "DEFAULT_HISTORY_DIR", hist_dir)
+
+    ds = ingest_mod.ensure_default_dataset()
+    assert ds is not None
+
+    client = TestClient(app)
+    resp = client.delete(f"/api/datasets/{ds['id']}")
+    assert resp.status_code == 200
+    assert resp.json()["remaining"] == 0
+
+    with db_mod.db_session() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM datasets").fetchone()[0] == 0
+        assert conn.execute("SELECT COUNT(*) FROM streams").fetchone()[0] == 0
+
+    # Calling ensure_default_dataset() on next boot must NOT silently re-import the ejected dataset
+    assert ingest_mod.ensure_default_dataset() is None
+
