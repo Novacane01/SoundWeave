@@ -7,10 +7,10 @@ from urllib.parse import quote
 
 import httpx
 
+from .artwork import build_artwork_url
 from .cache import analytics_cache
-from .db import db_session
+from .db import am_expr, artist_meta_joins, db_session
 from .ingest import normalize_key
-from .popularity import ensure_artists_popularity
 from .spotify_auth import (
     SpotifyAuthError,
     _get_active_account_row,
@@ -221,23 +221,6 @@ def _get_live_home(dataset_id: Optional[int], refresh: bool) -> Dict[str, Any]:
     )
     overrides = load_overrides()
 
-    # Backfill images for up to 8 recent artists missing art via cached Deezer
-    missing_art_pairs: List[Tuple[str, str]] = []
-    seen_missing = set()
-    for r in recent_rows[:30]:
-        ak = r["artist_key"] or normalize_key(r["artist_name"])
-        if not ak or ak in seen_missing:
-            continue
-        has_img = bool(sp_artist_img.get(ak) or (local_meta.get(ak) or {}).get("image_url"))
-        if not has_img:
-            seen_missing.add(ak)
-            missing_art_pairs.append((ak, r["artist_name"]))
-        if len(missing_art_pairs) >= 8:
-            break
-    if missing_art_pairs:
-        ensure_artists_popularity(missing_art_pairs, max_lookups=8)
-        local_meta = _load_local_artist_genres(all_artist_keys)
-
     # Assemble Recent Plays, Recent Albums, Recent Artists
     recent_plays_out: List[Dict[str, Any]] = []
     albums_map: Dict[str, Dict[str, Any]] = {}
@@ -417,15 +400,14 @@ def _get_export_home(
 
         ds_id = int(ds_row["id"])
         rows = conn.execute(
-            """
+            f"""
             SELECT
                 s.ts, s.ts_epoch, s.ms_played, s.track_id, s.track_name, s.artist_name, s.album_name,
                 s.track_key, s.artist_key, s.album_key,
-                am.primary_broad_genre, am.raw_genres_json, am.image_url AS artist_image_url,
-                tm.album_image_url
+                {am_expr("primary_broad_genre")} AS primary_broad_genre,
+                {am_expr("raw_genres_json")} AS raw_genres_json
             FROM streams s
-            LEFT JOIN artist_metadata am ON s.artist_key = am.artist_key
-            LEFT JOIN track_metadata tm ON s.track_id = tm.track_id
+            {artist_meta_joins("s.artist_key")}
             WHERE s.dataset_id = ?
               AND s.media_type = 'music'
               AND s.ms_played >= 30000
@@ -437,29 +419,6 @@ def _get_export_home(
             """,
             (ds_id,),
         ).fetchall()
-
-    # Backfill up to 8 missing artist images via cached Deezer so Home looks crisp
-    missing_art: List[Tuple[str, str]] = []
-    seen_missing = set()
-    for r in rows[:60]:
-        ak = r["artist_key"]
-        if ak and ak not in seen_missing and not r["artist_image_url"]:
-            seen_missing.add(ak)
-            missing_art.append((ak, r["artist_name"]))
-        if len(missing_art) >= 8:
-            break
-
-    refreshed_images: Dict[str, Optional[str]] = {}
-    if missing_art:
-        ensure_artists_popularity(missing_art, max_lookups=8)
-        keys = [k for k, _ in missing_art]
-        placeholders = ",".join("?" for _ in keys)
-        with db_session() as conn:
-            for r in conn.execute(
-                f"SELECT artist_key, image_url FROM artist_metadata WHERE artist_key IN ({placeholders})",
-                keys,
-            ).fetchall():
-                refreshed_images[r["artist_key"]] = r["image_url"]
 
     recent_plays_out: List[Dict[str, Any]] = []
     albums_map: Dict[str, Dict[str, Any]] = {}
@@ -475,8 +434,8 @@ def _get_export_home(
         alb_key = r["album_key"]
         primary_genre = r["primary_broad_genre"] or "Unclassified"
         raw_genres = json.loads(r["raw_genres_json"] or "[]")
-        artist_img = r["artist_image_url"] or refreshed_images.get(ak)
-        cover_img = r["album_image_url"] or artist_img
+        artist_img = build_artwork_url("artist", r["artist_name"])
+        cover_img = build_artwork_url("album", r["album_name"], r["artist_name"]) or build_artwork_url("track", r["track_name"], r["artist_name"]) or artist_img
 
         recency_weight = max(0.25, 1.5 - idx * 0.01)
         if primary_genre != "Unclassified":
@@ -535,7 +494,7 @@ def _get_export_home(
                 artists_map[ak] = {
                     "artist_key": ak,
                     "artist_name": r["artist_name"],
-                    "image_url": artist_img or r["album_image_url"],
+                    "image_url": artist_img or cover_img,
                     "last_played_at": r["ts"],
                     "last_track_name": r["track_name"],
                     "recent_play_count": 0,

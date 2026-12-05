@@ -17,10 +17,13 @@ from .analytics import (
     get_overview,
     get_rankings,
     get_time_machine,
+    hydrate_entity_detail_deezer_popularity,
+    hydrate_overview_deezer_popularity,
 )
+from .artwork import resolve_artwork_url
 from .audio_preview import get_graph_audio_preview
 from .cache import analytics_cache
-from .db import db_session, init_db
+from .db import am_expr, artist_meta_joins, db_session, init_db
 from .enrichment import enrichment_manager, get_public_settings, save_settings
 from .entity_info import get_entity_external_info
 from .graph import build_relationship_graph
@@ -47,13 +50,14 @@ from .spotify_live import (
     get_live_habits,
     get_live_overview,
 )
-from .taxonomy import BROAD_GENRES, load_overrides, save_overrides
+from .taxonomy import BROAD_GENRES, load_overrides, reapply_taxonomy_to_db, save_overrides
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     init_db()
     ensure_default_dataset()
+    reapply_taxonomy_to_db()
     yield
 
 
@@ -145,6 +149,8 @@ async def upload_dataset(
         ds = ingest_from_uploads(name, payloads)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+    with db_session() as conn:
+        conn.execute("DELETE FROM app_settings WHERE key = 'auto_ingest_suppressed'")
     new_ver = analytics_cache.bump_data_version(clear_disk=True)
     return {"dataset": ds, "data_version": new_ver}
 
@@ -155,8 +161,13 @@ def delete_dataset(dataset_id: int) -> Dict[str, Any]:
         cur = conn.execute("DELETE FROM datasets WHERE id = ?", (dataset_id,))
         if cur.rowcount == 0:
             raise HTTPException(status_code=404, detail="Dataset not found")
+        remaining = conn.execute("SELECT COUNT(*) AS c FROM datasets").fetchone()["c"]
+        if remaining == 0:
+            conn.execute(
+                "INSERT OR REPLACE INTO app_settings (key, value) VALUES ('auto_ingest_suppressed', '1')"
+            )
     new_ver = analytics_cache.bump_data_version(clear_disk=True)
-    return {"deleted": dataset_id, "data_version": new_ver}
+    return {"deleted": dataset_id, "remaining": remaining, "data_version": new_ver}
 
 
 # ── Analytics & Visualizations ────────────────────────────────────────────────
@@ -208,7 +219,7 @@ def api_overview(
     refresh: bool = False,
 ) -> Dict[str, Any]:
     f = _parse_filters(dataset_id, start_date, end_date, min_seconds, include_skipped, shuffle_mode, media_types, broad_genre)
-    return _serve_cached(
+    cached_payload = _serve_cached(
         response,
         endpoint="overview",
         dataset_id=dataset_id,
@@ -216,6 +227,7 @@ def api_overview(
         compute_fn=lambda: get_overview(f),
         refresh=refresh,
     )
+    return hydrate_overview_deezer_popularity(cached_payload)
 
 
 @app.get("/api/analytics/rankings")
@@ -430,7 +442,7 @@ def api_entity_detail(
         "key": key,
         "v": 2,
     }
-    return _serve_cached(
+    cached_payload = _serve_cached(
         response,
         endpoint="entity",
         dataset_id=dataset_id,
@@ -438,6 +450,7 @@ def api_entity_detail(
         compute_fn=lambda: get_entity_detail(f, entity_type=entity_type, key=key),
         refresh=refresh,
     )
+    return hydrate_entity_detail_deezer_popularity(cached_payload)
 
 
 @app.get("/api/analytics/entity/timeline-slice")
@@ -519,6 +532,22 @@ def api_graph_audio_preview(
     )
 
 
+@app.get("/api/artwork/image")
+def api_artwork_image(
+    type: str = Query("artist", pattern="^(artist|album|track)$"),
+    name: str = Query(..., min_length=1),
+    artist: str = Query(""),
+) -> Response:
+    url = resolve_artwork_url(entity_type=type, name=name, artist=artist)
+    if not url:
+        return Response(status_code=404, headers={"Cache-Control": "public, max-age=300"})
+    return RedirectResponse(
+        url=url,
+        status_code=302,
+        headers={"Cache-Control": "public, max-age=21600"},
+    )
+
+
 # ── Enrichment & Settings ─────────────────────────────────────────────────────
 
 class SettingsUpdate(BaseModel):
@@ -529,7 +558,7 @@ class SettingsUpdate(BaseModel):
 
 class EnrichmentStartRequest(BaseModel):
     dataset_id: int
-    providers: List[str] = ["spotify", "lastfm", "musicbrainz", "itunes", "deezer"]
+    providers: List[str] = ["musicbrainz", "listenbrainz"]
     max_artists: int = 120
     max_tracks: int = 300
 
@@ -697,19 +726,31 @@ class GenreOverridesBody(BaseModel):
 def api_get_taxonomy(dataset_id: Optional[int] = None) -> Dict[str, Any]:
     overrides = load_overrides()
     top_artists = []
+    p_genre = am_expr("primary_broad_genre")
+    b_genres = am_expr("broad_genres_json")
+    r_genres = am_expr("raw_genres_json")
+    a_src = am_expr("source")
     with db_session() as conn:
         if dataset_id:
             rows = conn.execute(
-                """
-                SELECT am.artist_key, am.artist_name, am.primary_broad_genre,
-                       am.broad_genres_json, am.raw_genres_json, am.source,
-                       COUNT(s.id) AS plays
-                FROM artist_metadata am
-                JOIN streams s ON s.artist_key = am.artist_key
-                WHERE s.dataset_id = ? AND s.media_type = 'music'
-                GROUP BY am.artist_key
-                ORDER BY plays DESC
-                LIMIT 100
+                f"""
+                WITH ds_artists AS (
+                    SELECT s.artist_key, MAX(s.artist_name) AS artist_name, COUNT(s.id) AS plays
+                    FROM streams s
+                    WHERE s.dataset_id = ? AND s.media_type = 'music' AND s.artist_key IS NOT NULL
+                    GROUP BY s.artist_key
+                    ORDER BY plays DESC
+                    LIMIT 100
+                )
+                SELECT a.artist_key, a.artist_name,
+                       {p_genre} AS primary_broad_genre,
+                       {b_genres} AS broad_genres_json,
+                       {r_genres} AS raw_genres_json,
+                       {a_src} AS source,
+                       a.plays
+                FROM ds_artists a
+                {artist_meta_joins("a.artist_key")}
+                ORDER BY a.plays DESC
                 """,
                 (dataset_id,),
             ).fetchall()
@@ -717,9 +758,9 @@ def api_get_taxonomy(dataset_id: Optional[int] = None) -> Dict[str, Any]:
             rows = conn.execute(
                 """
                 SELECT artist_key, artist_name, primary_broad_genre,
-                       broad_genres_json, raw_genres_json, source, 0 AS plays
-                FROM artist_metadata
-                ORDER BY artist_name ASC
+                       broad_genres_json, raw_genres_json, 'open_catalog' AS source, 0 AS plays
+                FROM catalog.catalog_artists
+                ORDER BY COALESCE(popularity, 0) DESC, artist_name ASC
                 LIMIT 100
                 """
             ).fetchall()

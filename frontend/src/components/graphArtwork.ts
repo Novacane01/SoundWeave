@@ -50,6 +50,137 @@ export function getNodeRingColor(node: GraphNode, colorBy: "community" | "genre"
   return colorForCommunity(node.community);
 }
 
+export function hexToRgba(hex: string, alpha: number): string {
+  const clean = hex.replace("#", "").trim();
+  if (clean.length === 3) {
+    const r = parseInt(clean[0] + clean[0], 16);
+    const g = parseInt(clean[1] + clean[1], 16);
+    const b = parseInt(clean[2] + clean[2], 16);
+    return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+  }
+  if (clean.length === 6) {
+    const r = parseInt(clean.slice(0, 2), 16);
+    const g = parseInt(clean.slice(2, 4), 16);
+    const b = parseInt(clean.slice(4, 6), 16);
+    return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+  }
+  return `rgba(30, 215, 96, ${alpha})`;
+}
+
+function traceOrganicWavePath(
+  ctx: CanvasRenderingContext2D,
+  opts: {
+    x: number;
+    y: number;
+    baseRadius: number;
+    amplitude: number;
+    timeSec: number;
+    phaseOffset: number;
+    direction: number;
+    segments?: number;
+  }
+) {
+  const { x, y, baseRadius, amplitude, timeSec, phaseOffset, direction, segments = 64 } = opts;
+  const pts: Array<{ px: number; py: number }> = [];
+  for (let i = 0; i < segments; i++) {
+    const theta = (i / segments) * Math.PI * 2;
+    const wave =
+      0.46 * Math.sin(3 * theta - direction * 2.9 * timeSec + phaseOffset) +
+      0.34 * Math.sin(5 * theta + direction * 4.1 * timeSec - phaseOffset * 0.7) +
+      0.20 * Math.sin(7 * theta - direction * 5.4 * timeSec + phaseOffset * 1.3);
+    const r = baseRadius + amplitude * wave;
+    pts.push({
+      px: x + Math.cos(theta) * r,
+      py: y + Math.sin(theta) * r,
+    });
+  }
+  ctx.beginPath();
+  for (let i = 0; i < segments; i++) {
+    const curr = pts[i];
+    const next = pts[(i + 1) % segments];
+    const midX = (curr.px + next.px) * 0.5;
+    const midY = (curr.py + next.py) * 0.5;
+    if (i === 0) {
+      const prev = pts[segments - 1];
+      ctx.moveTo((prev.px + curr.px) * 0.5, (prev.py + curr.py) * 0.5);
+    }
+    ctx.quadraticCurveTo(curr.px, curr.py, midX, midY);
+  }
+  ctx.closePath();
+}
+
+/**
+ * Draws a node-colored organic sound/waveform bubble around an actively playing Entity node.
+ */
+export function drawAudioWaveformBubble(
+  ctx: CanvasRenderingContext2D,
+  opts: {
+    x: number;
+    y: number;
+    radius: number;
+    color: string;
+    timeSec: number;
+    zoomK: number;
+    prominent?: boolean;
+  }
+) {
+  const { x, y, radius, color, timeSec, zoomK, prominent = false } = opts;
+  const invSqrtK = 1 / Math.sqrt(Math.max(0.45, zoomK));
+  const breathe = 0.5 + 0.5 * Math.sin(timeSec * 3.1);
+
+  const innerBase = radius + (prominent ? 9.5 : 7.5) * invSqrtK + breathe * 2.5 * invSqrtK;
+  const innerAmp = (prominent ? 5.2 : 4.0) * invSqrtK;
+  const outerBase = radius + (prominent ? 17.0 : 13.5) * invSqrtK + (1 - breathe) * 3.0 * invSqrtK;
+  const outerAmp = (prominent ? 6.4 : 4.8) * invSqrtK;
+
+  ctx.save();
+
+  // 1. Soft radial glow backdrop in node color
+  const glowR = outerBase + outerAmp + 6 * invSqrtK;
+  const grad = ctx.createRadialGradient(x, y, radius * 0.85, x, y, glowR);
+  grad.addColorStop(0, hexToRgba(color, 0.34));
+  grad.addColorStop(0.65, hexToRgba(color, 0.14));
+  grad.addColorStop(1, hexToRgba(color, 0));
+  ctx.fillStyle = grad;
+  ctx.beginPath();
+  ctx.arc(x, y, glowR, 0, Math.PI * 2);
+  ctx.fill();
+
+  // 2. Outer counter-rotating translucent sound-wave bubble
+  traceOrganicWavePath(ctx, {
+    x,
+    y,
+    baseRadius: outerBase,
+    amplitude: outerAmp,
+    timeSec,
+    phaseOffset: 1.4,
+    direction: -1,
+  });
+  ctx.fillStyle = hexToRgba(color, 0.11);
+  ctx.fill();
+  ctx.strokeStyle = hexToRgba(color, 0.42 + 0.18 * (1 - breathe));
+  ctx.lineWidth = (prominent ? 1.7 : 1.4) * invSqrtK;
+  ctx.stroke();
+
+  // 3. Inner primary undulating waveform bubble
+  traceOrganicWavePath(ctx, {
+    x,
+    y,
+    baseRadius: innerBase,
+    amplitude: innerAmp,
+    timeSec,
+    phaseOffset: 0,
+    direction: 1,
+  });
+  ctx.fillStyle = hexToRgba(color, 0.22);
+  ctx.fill();
+  ctx.strokeStyle = hexToRgba(color, 0.85);
+  ctx.lineWidth = (prominent ? 2.4 : 2.0) * invSqrtK;
+  ctx.stroke();
+
+  ctx.restore();
+}
+
 /** Preloads node portraits and genre mosaic images without failing on CDNs lacking CORS headers. */
 export function useGraphImageCache(
   nodes: GraphNode[] | undefined,

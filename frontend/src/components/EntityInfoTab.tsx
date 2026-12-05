@@ -20,6 +20,7 @@ export interface EntityInfoTabProps {
   detail: EntityDetail | null;
   showLiveSpotify?: boolean;
   layout: "horizontal" | "vertical";
+  accent?: string;
   onClickGenre?: (genre: string) => void;
 }
 
@@ -47,6 +48,7 @@ export const EntityInfoTab: React.FC<EntityInfoTabProps> = ({
   detail,
   showLiveSpotify = false,
   layout,
+  accent,
   onClickGenre,
 }) => {
   const [extInfo, setExtInfo] = useState<EntityExternalInfo | null>(null);
@@ -272,7 +274,7 @@ export const EntityInfoTab: React.FC<EntityInfoTabProps> = ({
         className="nav-section-label"
         style={{ padding: 0, marginBottom: 2, display: "flex", alignItems: "center", gap: 5 }}
       >
-        <Sparkles size={11} color="#38bdf8" /> {entityHeading} Notes
+        <Sparkles size={11} color={accent || "#38bdf8"} /> {entityHeading} Notes
       </div>
       {notes.map((note, idx) => (
         <div key={idx} style={{ fontSize: 11.5, color: "var(--text-secondary)", lineHeight: 1.45 }}>

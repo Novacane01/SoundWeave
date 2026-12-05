@@ -43,7 +43,7 @@ export const UniquenessCard: React.FC<UniquenessCardProps> = ({
               <Compass size={16} color="#38bdf8" /> Taste Uniqueness &amp; Obscurity Index
             </h3>
             <p className="card-sub">
-              Combines global artist obscurity (75%) + broad genre diversity (25%) using free Deezer global fan counts
+              Combines global artist obscurity (75%) + broad genre diversity (25%) using on-the-fly Deezer global fan counts (in-memory only)
             </p>
           </div>
           <span className="pill">Not Scored Yet</span>
@@ -63,8 +63,7 @@ export const UniquenessCard: React.FC<UniquenessCardProps> = ({
           }}
         >
           <div style={{ fontSize: 12.5, color: "var(--text-secondary)", maxWidth: 640, lineHeight: 1.5 }}>
-            Run <strong>Deezer Popularity</strong> (zero API key required) in the Enrichment Manager to score your top artists once into SQLite.
-            Scoring your top 150–300 artists typically covers 85%+ of your entire listening history in ~30 seconds.
+            Run <strong>Open Metadata Enrichment</strong> (zero API key required — MusicBrainz + ListenBrainz CC0) in the Enrichment Manager to score any artists missing from the bundled Open Catalog.
           </div>
           <button className="btn btn-primary" onClick={onGoToEnrichment}>
             <Sparkles size={14} /> Score Popularity Now
@@ -79,7 +78,9 @@ export const UniquenessCard: React.FC<UniquenessCardProps> = ({
   const sourceLabel =
     popularitySource === "spotify"
       ? "Spotify Popularity"
-      : "Deezer Global Fan Index (0–100 log scale)";
+      : popularitySource === "listenbrainz"
+        ? "ListenBrainz Global Listener Index (CC0 offline fallback)"
+        : "Deezer Global Fan Index (on-the-fly, 1–100 log scale)";
 
   return (
     <div className="card">

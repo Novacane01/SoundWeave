@@ -25,7 +25,7 @@ import { InfoTip, Tooltip } from "./Tooltip";
 
 interface DatasetsViewProps {
   datasets: Dataset[];
-  activeDatasetId: number;
+  activeDatasetId: number | null;
   enrichment: EnrichmentStatus | null;
   spotifyStatus: SpotifyConnectionStatus | null;
   spotifyAuthNotice: SpotifyAuthNotice | null;
@@ -55,6 +55,8 @@ export const DatasetsView: React.FC<DatasetsViewProps> = ({
   const [uploadName, setUploadName] = useState("");
   const [uploading, setUploading] = useState(false);
   const [uploadMsg, setUploadMsg] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
+  const [deletingId, setDeletingId] = useState<number | null>(null);
 
   // API Settings
   const [settings, setSettings] = useState<PublicSettings | null>(null);
@@ -63,14 +65,11 @@ export const DatasetsView: React.FC<DatasetsViewProps> = ({
   const [lfmKey, setLfmKey] = useState("");
   const [settingsSavedMsg, setSettingsSavedMsg] = useState<string | null>(null);
 
-  // Enrichment controls
-  const [useSpotify, setUseSpotify] = useState(true);
-  const [useLastfm, setUseLastfm] = useState(true);
+  // Open Enrichment controls (MusicBrainz + ListenBrainz CC0 only)
   const [useMusicBrainz, setUseMusicBrainz] = useState(true);
-  const [useItunes, setUseItunes] = useState(true);
-  const [useDeezer, setUseDeezer] = useState(true);
+  const [useListenBrainz, setUseListenBrainz] = useState(true);
   const [maxArtists, setMaxArtists] = useState(100);
-  const [maxTracks, setMaxTracks] = useState(300);
+  const [maxTracks, setMaxTracks] = useState(100);
 
   // Genre taxonomy & overrides
   const [taxonomy, setTaxonomy] = useState<TaxonomyResponse | null>(null);
@@ -83,7 +82,7 @@ export const DatasetsView: React.FC<DatasetsViewProps> = ({
   }, []);
 
   useEffect(() => {
-    api.getTaxonomy(activeDatasetId).then(setTaxonomy);
+    api.getTaxonomy(activeDatasetId ?? undefined).then(setTaxonomy);
   }, [activeDatasetId, enrichment?.cache.tagged_artists]);
 
   const handleFiles = async (fileList: FileList | null) => {
@@ -109,9 +108,15 @@ export const DatasetsView: React.FC<DatasetsViewProps> = ({
   };
 
   const handleDeleteDataset = async (id: number) => {
-    if (datasets.length <= 1) return;
-    await api.deleteDataset(id);
-    onDatasetsChanged();
+    setDeletingId(id);
+    try {
+      await api.deleteDataset(id);
+      setConfirmDeleteId(null);
+      onDatasetsChanged();
+      onRefreshEnrichment();
+    } finally {
+      setDeletingId(null);
+    }
   };
 
   const handleSaveKeys = async (e: React.FormEvent) => {
@@ -131,12 +136,10 @@ export const DatasetsView: React.FC<DatasetsViewProps> = ({
   };
 
   const handleStartEnrichment = async () => {
+    if (activeDatasetId === null) return;
     const providers: string[] = [];
-    if (useSpotify) providers.push("spotify");
-    if (useLastfm) providers.push("lastfm");
     if (useMusicBrainz) providers.push("musicbrainz");
-    if (useItunes) providers.push("itunes");
-    if (useDeezer) providers.push("deezer");
+    if (useListenBrainz) providers.push("listenbrainz");
     if (providers.length === 0) return;
     await api.startEnrichment({
       dataset_id: activeDatasetId,
@@ -164,7 +167,7 @@ export const DatasetsView: React.FC<DatasetsViewProps> = ({
       nextOverrides.artist_overrides[artistKey] = [broadGenre];
     }
     await api.saveTaxonomy(nextOverrides);
-    const refreshed = await api.getTaxonomy(activeDatasetId);
+    const refreshed = await api.getTaxonomy(activeDatasetId ?? undefined);
     setTaxonomy(refreshed);
     onRefreshEnrichment();
     setTaxonomyMsg(`Updated genre mapping for "${artistKey}" and recomputed database.`);
@@ -182,7 +185,7 @@ export const DatasetsView: React.FC<DatasetsViewProps> = ({
       },
     };
     await api.saveTaxonomy(nextOverrides);
-    const refreshed = await api.getTaxonomy(activeDatasetId);
+    const refreshed = await api.getTaxonomy(activeDatasetId ?? undefined);
     setTaxonomy(refreshed);
     setNewTagRaw("");
     onRefreshEnrichment();
@@ -279,8 +282,25 @@ export const DatasetsView: React.FC<DatasetsViewProps> = ({
           </div>
 
           <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+            {datasets.length === 0 && (
+              <div
+                style={{
+                  padding: "18px 14px",
+                  borderRadius: 10,
+                  background: "rgba(255,255,255,0.025)",
+                  border: "1px dashed var(--border-subtle)",
+                  fontSize: 12.5,
+                  color: "var(--text-muted)",
+                  textAlign: "center",
+                }}
+              >
+                No datasets loaded. Drop a Spotify Extended Streaming History <code className="mono">.zip</code> or JSON export on the left to load one.
+              </div>
+            )}
             {datasets.map((ds) => {
               const active = ds.id === activeDatasetId;
+              const isConfirming = confirmDeleteId === ds.id;
+              const isDeleting = deletingId === ds.id;
               return (
                 <div
                   key={ds.id}
@@ -310,19 +330,40 @@ export const DatasetsView: React.FC<DatasetsViewProps> = ({
                       </span>
                     </div>
                   </div>
-                  {datasets.length > 1 && (
-                    <button
-                      className="btn btn-danger"
-                      style={{ padding: 6 }}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        handleDeleteDataset(ds.id);
-                      }}
-                      title="Delete dataset"
-                    >
-                      <Trash2 size={13} />
-                    </button>
-                  )}
+                  <div
+                    style={{ display: "flex", alignItems: "center", gap: 6, flexShrink: 0 }}
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    {isConfirming ? (
+                      <>
+                        <button
+                          className="btn btn-danger"
+                          style={{ padding: "4px 9px", fontSize: 11.5 }}
+                          disabled={isDeleting}
+                          onClick={() => handleDeleteDataset(ds.id)}
+                        >
+                          {isDeleting ? "Ejecting..." : "Confirm Eject"}
+                        </button>
+                        <button
+                          className="btn"
+                          style={{ padding: "4px 8px", fontSize: 11.5 }}
+                          disabled={isDeleting}
+                          onClick={() => setConfirmDeleteId(null)}
+                        >
+                          Cancel
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        className="btn btn-danger"
+                        style={{ padding: "5px 9px", fontSize: 11.5, display: "inline-flex", alignItems: "center", gap: 5 }}
+                        onClick={() => setConfirmDeleteId(ds.id)}
+                        title="Eject / remove dataset from Personal Store"
+                      >
+                        <Trash2 size={13} /> Eject
+                      </button>
+                    )}
+                  </div>
                 </div>
               );
             })}
@@ -336,10 +377,10 @@ export const DatasetsView: React.FC<DatasetsViewProps> = ({
           <div className="card-header">
             <div>
               <h3 className="card-title">
-                <Sparkles size={15} color="#1ed760" /> Hybrid Metadata Enrichment
+                <Sparkles size={15} color="#1ed760" /> Open Metadata Enrichment
               </h3>
               <p className="card-sub">
-                Prioritizes your most-played artists & tracks first into a shared local SQLite cache
+                Powered by the bundled CC0 Open Catalog + on-demand MusicBrainz &amp; ListenBrainz lookups cached locally in Runtime Cache
               </p>
             </div>
             {enrichment && (
@@ -377,58 +418,33 @@ export const DatasetsView: React.FC<DatasetsViewProps> = ({
                 <div className="kpi-value" style={{ fontSize: 18 }}>
                   {enrichment.cache.enriched_tracks.toLocaleString()}
                 </div>
-                <div className="kpi-meta">art + release yr</div>
+                <div className="kpi-meta">release yr + pop</div>
               </div>
               <div className="kpi-card" style={{ padding: 10 }}>
-                <div className="kpi-label">Artist Art</div>
+                <div className="kpi-label">Open Catalog</div>
                 <div className="kpi-value" style={{ fontSize: 18 }}>
-                  {enrichment.cache.artists_with_art.toLocaleString()}
+                  {(enrichment.cache.open_catalog_artists ?? 0).toLocaleString()}
                 </div>
-                <div className="kpi-meta">cached images</div>
+                <div className="kpi-meta">
+                  CC0 seeded (+{(enrichment.cache.runtime_cached_artists ?? 0).toLocaleString()} cached)
+                </div>
               </div>
             </div>
           )}
 
           <div style={{ display: "flex", flexDirection: "column", gap: 10, fontSize: 12.5 }}>
             <div style={{ display: "flex", flexWrap: "wrap", gap: 14 }}>
-              <Tooltip content="Fetches artist portraits, album artwork, track durations, and release years (requires Spotify API keys below).">
-                <label style={{ display: "flex", alignItems: "center", gap: 6, cursor: "pointer" }}>
-                  <input type="checkbox" checked={useSpotify} onChange={(e) => setUseSpotify(e.target.checked)} />
-                  Spotify Web API{" "}
-                  <span style={{ color: settings?.spotify_client_id.configured ? "#1ed760" : "var(--text-muted)", fontSize: 11 }}>
-                    ({settings?.spotify_client_id.configured ? "key ready" : "needs key"})
-                  </span>
-                </label>
-              </Tooltip>
-
-              <Tooltip content="Fetches rich community-curated subgenre tags for artists (requires optional Last.fm API key below).">
-                <label style={{ display: "flex", alignItems: "center", gap: 6, cursor: "pointer" }}>
-                  <input type="checkbox" checked={useLastfm} onChange={(e) => setUseLastfm(e.target.checked)} />
-                  Last.fm{" "}
-                  <span style={{ color: settings?.lastfm_api_key.configured ? "#1ed760" : "var(--text-muted)", fontSize: 11 }}>
-                    ({settings?.lastfm_api_key.configured ? "key ready" : "needs key"})
-                  </span>
-                </label>
-              </Tooltip>
-
-              <Tooltip content="Free, no-key open music encyclopedia providing granular subgenre tags for artists.">
+              <Tooltip content="Free CC0 open music encyclopedia providing artist subgenres, MBIDs, bio facts, and track release years/durations for items absent from the Open Catalog.">
                 <label style={{ display: "flex", alignItems: "center", gap: 6, cursor: "pointer" }}>
                   <input type="checkbox" checked={useMusicBrainz} onChange={(e) => setUseMusicBrainz(e.target.checked)} />
-                  MusicBrainz <span style={{ color: "#1ed760", fontSize: 11 }}>(free subgenres)</span>
+                  MusicBrainz <span style={{ color: "#1ed760", fontSize: 11 }}>(CC0 genres, bios &amp; tracks)</span>
                 </label>
               </Tooltip>
 
-              <Tooltip content="Free, fast Apple iTunes Catalog lookup to quickly fill primary broad genres for untagged artists.">
+              <Tooltip content="Free CC0 global listener & listen counts mapped to a 1–100 popularity scale for Uniqueness Scores & Hidden Gems.">
                 <label style={{ display: "flex", alignItems: "center", gap: 6, cursor: "pointer" }}>
-                  <input type="checkbox" checked={useItunes} onChange={(e) => setUseItunes(e.target.checked)} />
-                  iTunes Catalog <span style={{ color: "#1ed760", fontSize: 11 }}>(free, fast genre fill)</span>
-                </label>
-              </Tooltip>
-
-              <Tooltip content="Free, no-key Deezer public fan counts mapped to a 1–100 global popularity index — powers Uniqueness Scores & Hidden Gems for both static and live data.">
-                <label style={{ display: "flex", alignItems: "center", gap: 6, cursor: "pointer" }}>
-                  <input type="checkbox" checked={useDeezer} onChange={(e) => setUseDeezer(e.target.checked)} />
-                  Deezer Popularity <span style={{ color: "#38bdf8", fontSize: 11 }}>(free, uniqueness scores)</span>
+                  <input type="checkbox" checked={useListenBrainz} onChange={(e) => setUseListenBrainz(e.target.checked)} />
+                  ListenBrainz <span style={{ color: "#38bdf8", fontSize: 11 }}>(CC0 artist &amp; track popularity)</span>
                 </label>
               </Tooltip>
             </div>
@@ -437,7 +453,7 @@ export const DatasetsView: React.FC<DatasetsViewProps> = ({
               <div style={{ display: "flex", alignItems: "center", gap: 7 }}>
                 <span style={{ display: "inline-flex", alignItems: "center" }}>
                   Max artists/run:
-                  <InfoTip content="Caps how many uncached artists are enriched in a single batch (prioritizing your most-played artists first). Re-run anytime to continue." />
+                  <InfoTip content="Caps how many unseeded artists are enriched via MusicBrainz/ListenBrainz in a single batch (prioritizing your most-played artists first)." />
                 </span>
                 <input
                   type="range"
@@ -453,14 +469,14 @@ export const DatasetsView: React.FC<DatasetsViewProps> = ({
 
               <div style={{ display: "flex", alignItems: "center", gap: 7 }}>
                 <span style={{ display: "inline-flex", alignItems: "center" }}>
-                  Max Spotify tracks:
-                  <InfoTip content="Caps how many uncached tracks are queried from the Spotify Web API for album art and release years in one run." />
+                  Max tracks/run:
+                  <InfoTip content="Caps how many uncached tracks are queried from MusicBrainz + ListenBrainz for release years, durations, and popularity in one run." />
                 </span>
                 <input
                   type="range"
-                  min={50}
-                  max={1500}
-                  step={50}
+                  min={0}
+                  max={600}
+                  step={25}
                   value={maxTracks}
                   onChange={(e) => setMaxTracks(Number(e.target.value))}
                   style={{ width: 95 }}
@@ -496,8 +512,13 @@ export const DatasetsView: React.FC<DatasetsViewProps> = ({
                   <Square size={13} /> Stop Enrichment
                 </button>
               ) : (
-                <button className="btn btn-primary" onClick={handleStartEnrichment}>
-                  <Play size={13} /> Run Hybrid Enrichment
+                <button
+                  className="btn btn-primary"
+                  onClick={handleStartEnrichment}
+                  disabled={activeDatasetId === null}
+                  title={activeDatasetId === null ? "Load a dataset first to enrich its artists & tracks" : undefined}
+                >
+                  <Play size={13} /> Run Open Enrichment
                 </button>
               )}
             </div>
@@ -511,7 +532,7 @@ export const DatasetsView: React.FC<DatasetsViewProps> = ({
                 <KeyRound size={15} color="#facc15" /> API Credentials (Optional)
               </h3>
               <p className="card-sub">
-                Stored strictly in your local SQLite DB. Spotify fetches album art, artist portraits, durations & release years (Dev Mode omits genres, so MusicBrainz, iTunes & optional Last.fm fill genres automatically).
+                Stored strictly in your private local Personal Store. Spotify credentials are only needed for optional Live Spotify OAuth mode; Last.fm is optional for Recommendations &amp; Entity Drawer bios.
               </p>
             </div>
           </div>

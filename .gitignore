@@ -5,6 +5,7 @@ frontend/playwright-report/
 *.tsbuildinfo
 backend/.venv/
 __pycache__/
+.cache/
 data/
 Spotify Extended Streaming History/
 .env

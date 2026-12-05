@@ -126,7 +126,7 @@ export const HelpView: React.FC<HelpViewProps> = ({ onNavigateTab }) => {
             <div className="help-item-desc">
               Every recommendation card with a preview button plays an inline 30-second sample via Deezer with a floating
               player dock. All streaming history, Saved Crate bookmarks, dismissed picks, enriched metadata, and Spotify
-              OAuth tokens stay strictly on your machine in <code className="mono">data/spotify_stats.db</code>.
+              OAuth tokens stay strictly on your machine in your local Personal Store (<code className="mono">data/personal.db</code>).
             </div>
           </div>
 
@@ -501,7 +501,7 @@ export const HelpView: React.FC<HelpViewProps> = ({ onNavigateTab }) => {
             <div className="help-item-desc">
               <strong>Release Decade Spread</strong> charts which eras your music comes from in both Live and Static
               Export modes (Hours or Plays). <strong>Taste Uniqueness</strong> scores your listening 0–100 by blending{" "}
-              <strong>75% artist obscurity</strong> (inverted global popularity via Deezer or Spotify) and{" "}
+              <strong>75% artist obscurity</strong> (inverted global popularity via on-the-fly Deezer or Spotify, with offline ListenBrainz CC0 fallback) and{" "}
               <strong>25% broad genre diversity entropy</strong>, surfacing your Hidden Gems vs. Mainstream Staples.
             </div>
           </div>
@@ -766,24 +766,23 @@ export const HelpView: React.FC<HelpViewProps> = ({ onNavigateTab }) => {
         <div className="help-item-list">
           <div className="help-item">
             <div className="help-item-title">
-              <span>Hybrid Metadata Enrichment</span>
+              <span>Open Metadata Enrichment</span>
               <Sparkles size={13} color="#1ed760" />
             </div>
             <div className="help-item-desc">
-              Spotify&apos;s raw JSON export does not include genres, album art, or release years. The enrichment runner
-              prioritizes your most-played untagged artists first and combines 5 sources: <strong>Deezer</strong>{" "}
-              (zero-key popularity &amp; artist photos), <strong>MusicBrainz</strong> (free subgenres),{" "}
-              <strong>iTunes Catalog</strong> (free release years &amp; genres), <strong>Spotify Web API</strong>{" "}
-              (portraits, album art, durations, release years), and optional <strong>Last.fm</strong> (rich community
-              tags &amp; recommendation boost). Results are cached globally across all datasets.
+              Spotify&apos;s raw JSON export does not include genres or release years. SoundWeave pairs a bundled CC0{" "}
+              <strong>Open Catalog</strong> (top global artists from MusicBrainz + ListenBrainz) with an open-only
+              enrichment runner for long-tail artists and tracks using <strong>MusicBrainz</strong> (genres, bios,
+              durations, release years) and <strong>ListenBrainz</strong> (CC0 artist &amp; track popularity), cached
+              locally in your disposable <strong>Runtime Cache</strong>.
             </div>
           </div>
 
           <div className="help-item">
             <div className="help-item-title">Batch Sliders (Max Artists &amp; Tracks)</div>
             <div className="help-item-desc">
-              <strong>Max artists/run</strong> (25–600) and <strong>Max Spotify tracks</strong> (50–1,500) cap how many
-              uncached items are queried in a single run so enrichment stays responsive and respectful of API rate limits.
+              <strong>Max artists/run</strong> (25–600) and <strong>Max tracks/run</strong> (0–600) cap how many
+              unseeded items are queried in a single run so enrichment stays responsive and respectful of API rate limits.
               You can re-run anytime to pick up where you left off.
             </div>
           </div>

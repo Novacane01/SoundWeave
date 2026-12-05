@@ -51,7 +51,7 @@ export function useTimeMachineAudio(opts: {
       return false;
     }
   });
-  const [userPaused, setUserPaused] = useState<boolean>(false);
+  const [userPaused, setUserPaused] = useState<boolean>(true);
   const [audioState, setAudioState] = useState<TimeMachineAudioState>(INITIAL_AUDIO_STATE);
   const [deezerCovers, setDeezerCovers] = useState<Record<string, string>>({});
   const [resolvedPreviewKeys, setResolvedPreviewKeys] = useState<Record<string, true>>({});
@@ -229,9 +229,10 @@ export function useTimeMachineAudio(opts: {
     };
   }, []);
 
-  // Stop when tab hidden or unmounted
+  // Stop when tab hidden or unmounted, and require explicit click / Journey to start next time
   useEffect(() => {
     if (!isActive) {
+      setUserPaused(true);
       stopImmediately();
     }
   }, [isActive, stopImmediately]);

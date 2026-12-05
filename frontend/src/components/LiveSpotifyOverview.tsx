@@ -394,7 +394,7 @@ export const LiveSpotifyOverview: React.FC<LiveSpotifyOverviewProps> = ({
                   {k.uniqueness_label} · avg pop <span className="mono">{k.avg_popularity}</span>
                 </>
               ) : (
-                "Sync to score via Deezer"
+                "Sync to score on the fly via Deezer"
               )}
             </div>
           </div>
@@ -510,7 +510,7 @@ export const LiveSpotifyOverview: React.FC<LiveSpotifyOverviewProps> = ({
           ) : (
             <div className="loading-state" style={{ flexDirection: "column", gap: 10 }}>
               <span style={{ color: "var(--text-muted)" }}>
-                Spotify Dev Mode omits artist genres — use cached MusicBrainz/iTunes/Last.fm tags.
+                Spotify Dev Mode omits artist genres — resolved from the bundled CC0 Open Catalog and Runtime Cache.
               </span>
               <button className="btn btn-primary" onClick={onGoToEnrichment}>
                 <Sparkles size={14} /> Open Enrichment Manager
@@ -592,7 +592,7 @@ export const LiveSpotifyOverview: React.FC<LiveSpotifyOverviewProps> = ({
               </ResponsiveContainer>
             </div>
           ) : (
-            <div className="loading-state">Click Sync Live Data to score popularity via Deezer.</div>
+            <div className="loading-state">Click Sync Live Data to score popularity on the fly via Deezer.</div>
           )}
         </div>
       </div>

@@ -6,8 +6,9 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from typing import Any, Dict, List, Optional, Tuple
 
-from .db import db_session
-from .popularity import compute_uniqueness_profile
+from .artwork import build_artwork_url
+from .db import am_expr, artist_meta_joins, db_session
+from .popularity import compute_uniqueness_profile, resolve_ephemeral_deezer_popularity
 
 
 @dataclass
@@ -60,10 +61,12 @@ def build_where_clause(
 
     if include_genre_filter and f.broad_genre:
         needs_am_join = True
+        p_genre = am_expr("primary_broad_genre")
+        b_genres = am_expr("broad_genres_json")
         if f.broad_genre == "Unclassified":
-            clauses.append("(am.primary_broad_genre IS NULL OR am.primary_broad_genre = '')")
+            clauses.append(f"({p_genre} IS NULL OR {p_genre} = '')")
         else:
-            clauses.append("(am.primary_broad_genre = ? OR am.broad_genres_json LIKE ?)")
+            clauses.append(f"({p_genre} = ? OR {b_genres} LIKE ?)")
             params.append(f.broad_genre)
             params.append(f'%"{f.broad_genre}"%')
 
@@ -103,7 +106,10 @@ def _compute_streaks(dates: List[str]) -> Dict[str, Any]:
 
 def get_overview(f: FilterParams) -> Dict[str, Any]:
     where_sql, params, needs_join = build_where_clause(f)
-    join_sql = "LEFT JOIN artist_metadata am ON s.artist_key = am.artist_key"
+    join_sql = artist_meta_joins("s.artist_key")
+    p_genre = am_expr("primary_broad_genre")
+    a_name = am_expr("artist_name")
+    a_pop = am_expr("popularity")
 
     with db_session() as conn:
         # Core KPIs + artist enrichment coverage in a single pass
@@ -118,8 +124,8 @@ def get_overview(f: FilterParams) -> Dict[str, Any]:
                 AVG(s.shuffle) AS shuffle_rate,
                 MIN(s.ts) AS min_ts,
                 MAX(s.ts) AS max_ts,
-                SUM(CASE WHEN am.primary_broad_genre IS NOT NULL AND am.primary_broad_genre != '' THEN 1 ELSE 0 END) AS genre_tagged_streams,
-                COUNT(DISTINCT CASE WHEN am.primary_broad_genre IS NOT NULL AND am.primary_broad_genre != '' THEN s.artist_key END) AS enriched_artists
+                SUM(CASE WHEN {p_genre} IS NOT NULL AND {p_genre} != '' THEN 1 ELSE 0 END) AS genre_tagged_streams,
+                COUNT(DISTINCT CASE WHEN {p_genre} IS NOT NULL AND {p_genre} != '' THEN s.artist_key END) AS enriched_artists
             FROM streams s
             {join_sql}
             WHERE {where_sql}
@@ -169,7 +175,7 @@ def get_overview(f: FilterParams) -> Dict[str, Any]:
             params,
         ).fetchall()
 
-        # Broad genre breakdown (aggregate per artist first so artist_metadata joins once per artist)
+        # Broad genre breakdown (aggregate per artist first so artist metadata joins once per artist)
         genre_rows = conn.execute(
             f"""
             WITH artist_agg AS (
@@ -183,12 +189,12 @@ def get_overview(f: FilterParams) -> Dict[str, Any]:
                 GROUP BY s.artist_key
             )
             SELECT
-                COALESCE(NULLIF(am.primary_broad_genre, ''), 'Unclassified') AS genre,
+                COALESCE(NULLIF({p_genre}, ''), 'Unclassified') AS genre,
                 SUM(a.plays) AS plays,
                 SUM(a.hours) AS hours,
                 COUNT(a.artist_key) AS artists
             FROM artist_agg a
-            LEFT JOIN artist_metadata am ON a.artist_key = am.artist_key
+            {artist_meta_joins("a.artist_key")}
             GROUP BY genre
             ORDER BY hours DESC
             """,
@@ -203,7 +209,7 @@ def get_overview(f: FilterParams) -> Dict[str, Any]:
                 COUNT(*) AS plays,
                 SUM(s.ms_played) / 3600000.0 AS hours
             FROM streams s
-            JOIN track_metadata tm ON s.track_id = tm.track_id
+            JOIN rtcache.track_metadata tm ON s.track_id = tm.track_id
             {join_sql if needs_join else ""}
             WHERE {where_sql} AND tm.release_year IS NOT NULL AND tm.release_year >= 1920
             GROUP BY decade
@@ -228,14 +234,13 @@ def get_overview(f: FilterParams) -> Dict[str, Any]:
             )
             SELECT
                 a.artist_key,
-                COALESCE(am.artist_name, a.artist_name) AS name,
+                COALESCE({a_name}, a.artist_name) AS name,
                 a.plays,
                 a.hours,
-                am.popularity,
-                COALESCE(NULLIF(am.primary_broad_genre, ''), 'Unclassified') AS primary_genre,
-                am.image_url
+                {a_pop} AS popularity,
+                COALESCE(NULLIF({p_genre}, ''), 'Unclassified') AS primary_genre
             FROM artist_agg a
-            LEFT JOIN artist_metadata am ON a.artist_key = am.artist_key
+            {artist_meta_joins("a.artist_key")}
             ORDER BY a.hours DESC
             """,
             params,
@@ -248,18 +253,22 @@ def get_overview(f: FilterParams) -> Dict[str, Any]:
             "weight": float(r["hours"] or r["plays"] or 0),
             "popularity": r["popularity"],
             "primary_genre": r["primary_genre"],
-            "image_url": r["image_url"],
+            "image_url": build_artwork_url("artist", r["name"]),
             "plays": int(r["plays"] or 0),
             "rank": None,
         }
         for r in artist_pop_rows
     ]
+    total_artist_weight = sum(float(a["weight"]) for a in weighted_artists)
     classified_genre_hours = [
         float(r["hours"] or 0)
         for r in genre_rows
         if r["genre"] != "Unclassified" and (r["hours"] or 0) > 0
     ]
-    uniqueness_profile = compute_uniqueness_profile(weighted_artists, classified_genre_hours)
+    uniqueness_profile = compute_uniqueness_profile(
+        weighted_artists, classified_genre_hours, total_weight=total_artist_weight
+    )
+    fallback_source = "listenbrainz" if uniqueness_profile["scored_artists"] > 0 else None
 
     total_streams = kpi["total_streams"] or 0
     total_hours = round((kpi["total_ms"] or 0) / 3600000.0, 2)
@@ -302,8 +311,27 @@ def get_overview(f: FilterParams) -> Dict[str, Any]:
             "genre_diversity_score": uniqueness_profile["genre_diversity_score"],
             "avg_popularity": uniqueness_profile["avg_popularity"],
             "popularity_coverage_ratio": uniqueness_profile["coverage_ratio"],
+            "popularity_source": fallback_source,
         },
         "uniqueness": uniqueness_profile,
+        "_ephemeral_pop_seed": {
+            "artists": [
+                {
+                    "artist_key": a["artist_key"],
+                    "name": a["name"],
+                    "weight": a["weight"],
+                    "primary_genre": a["primary_genre"],
+                    "image_url": a["image_url"],
+                    "plays": a["plays"],
+                    "rank": None,
+                }
+                for a in weighted_artists[:80]
+                if a["artist_key"] and a["name"]
+            ],
+            "genre_hours": classified_genre_hours,
+            "total_weight": total_artist_weight,
+            "total_artists": len(weighted_artists),
+        },
         "monthly_volume": [
             {
                 "year_month": r["year_month"],
@@ -343,7 +371,10 @@ def get_rankings(
     limit: int = 40,
 ) -> Dict[str, Any]:
     where_sql, params, needs_join = build_where_clause(f)
-    join_sql = "LEFT JOIN artist_metadata am ON s.artist_key = am.artist_key"
+    join_sql = artist_meta_joins("s.artist_key")
+    p_genre = am_expr("primary_broad_genre")
+    r_genres = am_expr("raw_genres_json")
+    a_pop = am_expr("popularity")
 
     # Also compute skip stats per entity on the unfiltered-skip slice
     skip_where, skip_params, skip_needs_join = build_where_clause(f, include_skip_filter=False, include_min_ms=False)
@@ -374,11 +405,11 @@ def get_rankings(
                 )
                 SELECT
                     agg.*,
-                    am.primary_broad_genre AS primary_genre,
-                    am.raw_genres_json AS raw_genres_json,
-                    am.image_url AS image_url
+                    {p_genre} AS primary_genre,
+                    {r_genres} AS raw_genres_json,
+                    {a_pop} AS popularity
                 FROM agg
-                LEFT JOIN artist_metadata am ON agg.key = am.artist_key
+                {artist_meta_joins("agg.key")}
                 """,
                 params + [min_plays],
             ).fetchall()
@@ -408,21 +439,20 @@ def get_rankings(
                         MAX(s.ts_epoch) AS max_epoch,
                         MIN(s.ts) AS first_played,
                         MAX(s.ts) AS last_played,
-                        AVG(s.shuffle) AS shuffle_rate,
-                        MAX(tm.album_image_url) AS image_url
+                        AVG(s.shuffle) AS shuffle_rate
                     FROM streams s
                     {join_sql if needs_join else ""}
-                    LEFT JOIN track_metadata tm ON s.track_id = tm.track_id
                     WHERE {where_sql} AND s.album_key IS NOT NULL
                     GROUP BY s.album_key
                     HAVING plays >= ?
                 )
                 SELECT
                     agg.*,
-                    am.primary_broad_genre AS primary_genre,
-                    am.raw_genres_json AS raw_genres_json
+                    {p_genre} AS primary_genre,
+                    {r_genres} AS raw_genres_json,
+                    {a_pop} AS popularity
                 FROM agg
-                LEFT JOIN artist_metadata am ON agg.artist_key = am.artist_key
+                {artist_meta_joins("agg.artist_key")}
                 """,
                 params + [min_plays],
             ).fetchall()
@@ -454,22 +484,22 @@ def get_rankings(
                         MIN(s.ts) AS first_played,
                         MAX(s.ts) AS last_played,
                         AVG(s.shuffle) AS shuffle_rate,
-                        MAX(tm.album_image_url) AS track_image_url,
-                        MAX(tm.release_year) AS release_year
+                        MAX(tm.release_year) AS release_year,
+                        MAX(tm.popularity) AS track_popularity
                     FROM streams s
                     {join_sql if needs_join else ""}
-                    LEFT JOIN track_metadata tm ON s.track_id = tm.track_id
+                    LEFT JOIN rtcache.track_metadata tm ON s.track_id = tm.track_id
                     WHERE {where_sql} AND s.track_key IS NOT NULL
                     GROUP BY s.track_key
                     HAVING plays >= ?
                 )
                 SELECT
                     agg.*,
-                    am.primary_broad_genre AS primary_genre,
-                    am.raw_genres_json AS raw_genres_json,
-                    COALESCE(agg.track_image_url, am.image_url) AS image_url
+                    {p_genre} AS primary_genre,
+                    {r_genres} AS raw_genres_json,
+                    COALESCE(agg.track_popularity, {a_pop}) AS popularity
                 FROM agg
-                LEFT JOIN artist_metadata am ON agg.artist_key = am.artist_key
+                {artist_meta_joins("agg.artist_key")}
                 """,
                 params + [min_plays],
             ).fetchall()
@@ -511,6 +541,12 @@ def get_rankings(
             score = float(plays)
 
         raw_genres = json.loads(r["raw_genres_json"] or "[]") if r["raw_genres_json"] else []
+        if entity == "artists":
+            img_url = build_artwork_url("artist", r["name"])
+        elif entity == "albums":
+            img_url = build_artwork_url("album", r["name"], r["subtitle"])
+        else:
+            img_url = build_artwork_url("track", r["name"], r["subtitle"])
         items.append({
             "key": r["key"],
             "name": r["name"],
@@ -531,7 +567,8 @@ def get_rankings(
             "shuffle_rate": round(float(r["shuffle_rate"] or 0.0), 3),
             "primary_genre": r["primary_genre"] or "Unclassified",
             "raw_genres": raw_genres[:5],
-            "image_url": r["image_url"],
+            "popularity": r["popularity"] if "popularity" in r.keys() else None,
+            "image_url": img_url,
             "release_year": r["release_year"] if "release_year" in r.keys() else None,
         })
 
@@ -588,11 +625,11 @@ def get_genre_timeline(
                 agg.artist_key,
                 agg.plays,
                 agg.hours,
-                am.primary_broad_genre,
-                am.broad_genres_json,
-                am.raw_genres_json
+                {am_expr("primary_broad_genre")},
+                {am_expr("broad_genres_json")},
+                {am_expr("raw_genres_json")}
             FROM agg
-            LEFT JOIN artist_metadata am ON agg.artist_key = am.artist_key
+            {artist_meta_joins("agg.artist_key")}
             """,
             params,
         ).fetchall()
@@ -701,7 +738,7 @@ def get_genre_timeline(
 
 def get_habits(f: FilterParams) -> Dict[str, Any]:
     where_sql, params, needs_join = build_where_clause(f)
-    join_sql = "LEFT JOIN artist_metadata am ON s.artist_key = am.artist_key"
+    join_sql = artist_meta_joins("s.artist_key")
     skip_where, skip_params, skip_needs_join = build_where_clause(f, include_skip_filter=False, include_min_ms=False)
 
     with db_session() as conn:
@@ -1060,9 +1097,12 @@ def _entity_sql_condition(entity_type: str, key: str) -> Tuple[str, str, List[An
     if entity_type == "album":
         return "album", "s.album_key = ?", [key]
     if entity_type == "genre":
+        p_genre = am_expr("primary_broad_genre")
+        b_genres = am_expr("broad_genres_json")
+        r_genres = am_expr("raw_genres_json")
         return (
             "genre",
-            "(am.primary_broad_genre = ? OR am.broad_genres_json LIKE ? OR am.raw_genres_json LIKE ?)",
+            f"({p_genre} = ? OR {b_genres} LIKE ? OR {r_genres} LIKE ?)",
             [key, f'%"{key}"%', f'%"{key.lower()}"%'],
         )
     return "track", "s.track_key = ?", [key]
@@ -1271,7 +1311,11 @@ def _empty_timeline_slice(
 def get_entity_detail(f: FilterParams, entity_type: str, key: str) -> Dict[str, Any]:
     where_sql, params, _ = build_where_clause(f, include_genre_filter=False)
     skip_where, skip_params, _ = build_where_clause(f, include_skip_filter=False, include_min_ms=False, include_genre_filter=False)
-    join_sql = "LEFT JOIN artist_metadata am ON s.artist_key = am.artist_key"
+    join_sql = artist_meta_joins("s.artist_key")
+    p_genre = am_expr("primary_broad_genre")
+    b_genres = am_expr("broad_genres_json")
+    r_genres = am_expr("raw_genres_json")
+    a_pop = am_expr("popularity")
     entity_type, cond, cond_params = _entity_sql_condition(entity_type, key)
 
     with db_session() as conn:
@@ -1287,18 +1331,17 @@ def get_entity_detail(f: FilterParams, entity_type: str, key: str) -> Dict[str, 
                 MAX(s.artist_name) AS artist_name,
                 MAX(s.album_name) AS album_name,
                 MAX(s.artist_key) AS artist_key,
-                MAX(am.primary_broad_genre) AS primary_genre,
-                MAX(am.broad_genres_json) AS broad_genres_json,
-                MAX(am.raw_genres_json) AS raw_genres_json,
-                COALESCE(MAX(tm.album_image_url), MAX(am.image_url)) AS image_url,
+                MAX({p_genre}) AS primary_genre,
+                MAX({b_genres}) AS broad_genres_json,
+                MAX({r_genres}) AS raw_genres_json,
                 MAX(tm.release_year) AS release_year,
                 CASE
-                    WHEN ? = 'track' THEN COALESCE(MAX(tm.popularity), MAX(am.popularity))
-                    ELSE MAX(am.popularity)
+                    WHEN ? = 'track' THEN COALESCE(MAX(tm.popularity), MAX({a_pop}))
+                    ELSE MAX({a_pop})
                 END AS popularity
             FROM streams s
             {join_sql}
-            LEFT JOIN track_metadata tm ON s.track_id = tm.track_id
+            LEFT JOIN rtcache.track_metadata tm ON s.track_id = tm.track_id
             WHERE {where_sql} AND {cond}
             """,
             [entity_type] + params + cond_params,
@@ -1399,14 +1442,33 @@ def get_entity_detail(f: FilterParams, entity_type: str, key: str) -> Dict[str, 
 
     peak = _find_peak_bucket(timeline)
 
+    entity_image_url: Optional[str] = None
+    if entity_type == "artist":
+        entity_image_url = build_artwork_url("artist", summary["artist_name"] or key)
+    elif entity_type == "album":
+        entity_image_url = build_artwork_url("album", summary["album_name"] or key, summary["artist_name"])
+    elif entity_type == "track":
+        entity_image_url = build_artwork_url("track", summary["track_name"] or key, summary["artist_name"])
+
+    resolved_pop = (
+        int(summary["popularity"])
+        if summary["popularity"] is not None and entity_type != "genre"
+        else None
+    )
+
     return {
         "entity_type": entity_type,
         "key": key,
         "title": title,
         "subtitle": subtitle,
-        "image_url": summary["image_url"] if entity_type != "genre" else None,
+        "image_url": entity_image_url,
         "release_year": summary["release_year"] if entity_type == "track" else None,
-        "popularity": int(summary["popularity"]) if summary["popularity"] is not None and entity_type != "genre" else None,
+        "popularity": resolved_pop,
+        "_ephemeral_pop_artist": (
+            {"artist_key": summary["artist_key"], "artist_name": summary["artist_name"]}
+            if entity_type != "genre" and summary["artist_key"] and summary["artist_name"]
+            else None
+        ),
         "primary_genre": summary["primary_genre"] or "Unclassified" if entity_type != "genre" else key,
         "broad_genres": json.loads(summary["broad_genres_json"] or "[]") if summary["broad_genres_json"] and entity_type != "genre" else [],
         "raw_genres": json.loads(summary["raw_genres_json"] or "[]") if summary["raw_genres_json"] and entity_type != "genre" else [],
@@ -1470,7 +1532,7 @@ def get_entity_timeline_slice(
     skip_where, skip_params, _ = build_where_clause(
         scoped_f, include_skip_filter=False, include_min_ms=False, include_genre_filter=False
     )
-    join_sql = "LEFT JOIN artist_metadata am ON s.artist_key = am.artist_key"
+    join_sql = artist_meta_joins("s.artist_key")
 
     with db_session() as conn:
         summary = conn.execute(
@@ -1588,9 +1650,11 @@ def get_time_machine(
     entity: str = "track",
 ) -> Dict[str, Any]:
     """Return chronological non-empty Period Cards with each period's #1 track, artist, or genre and #2-#5 runners-up."""
-    where_sql, params, _needs_join = build_where_clause(f)
+    where_sql, params, needs_join = build_where_clause(f)
     # Require a valid track_key so unnamed/corrupt rows don't pollute top items
     full_where = f"{where_sql} AND s.track_key IS NOT NULL AND s.track_key != ''"
+    s_join = artist_meta_joins("s.artist_key") if needs_join else ""
+    p_genre = am_expr("primary_broad_genre")
 
     with db_session() as conn:
         rows = conn.execute(
@@ -1607,6 +1671,7 @@ def get_time_machine(
                     COUNT(*) AS plays,
                     SUM(s.ms_played) AS total_ms
                 FROM streams s
+                {s_join}
                 WHERE {full_where}
                 GROUP BY s.year_month, s.track_key
             )
@@ -1620,13 +1685,9 @@ def get_time_machine(
                 agg.track_id,
                 agg.plays,
                 agg.total_ms,
-                tm.album_image_url AS album_image_url,
-                am.image_url AS artist_image_url,
-                COALESCE(tm.album_image_url, am.image_url) AS image_url,
-                am.primary_broad_genre AS primary_genre
+                {p_genre} AS primary_genre
             FROM agg
-            LEFT JOIN track_metadata tm ON agg.track_id = tm.track_id
-            LEFT JOIN artist_metadata am ON agg.artist_key = am.artist_key
+            {artist_meta_joins("agg.artist_key")}
             """,
             params,
         ).fetchall()
@@ -1673,6 +1734,10 @@ def get_time_machine(
             item_name = track_name
             item_subtitle = artist_name
 
+        track_img = build_artwork_url("track", track_name, artist_name)
+        artist_img = build_artwork_url("artist", artist_name)
+        cover_img = track_img or artist_img
+
         entry = bucket_items[bucket].get(item_key)
         if entry is None:
             bucket_items[bucket][item_key] = {
@@ -1688,9 +1753,9 @@ def get_time_machine(
                 "album_name": album_name,
                 "plays": plays,
                 "total_ms": total_ms,
-                "album_image_url": r["album_image_url"],
-                "artist_image_url": r["artist_image_url"],
-                "image_url": r["image_url"],
+                "album_image_url": track_img,
+                "artist_image_url": artist_img,
+                "image_url": cover_img,
                 "primary_genre": genre or "Unclassified",
                 # Best representative track in this bucket (used for Audio Preview & subtitle context)
                 "_best_track_score": weight,
@@ -1714,16 +1779,10 @@ def get_time_machine(
                 entry["artist_name"] = artist_name
                 entry["artist_key"] = r["artist_key"]
                 entry["album_name"] = album_name
-                entry["album_image_url"] = r["album_image_url"]
-                entry["artist_image_url"] = r["artist_image_url"]
-                entry["image_url"] = r["image_url"]
+                entry["album_image_url"] = track_img
+                entry["artist_image_url"] = artist_img
+                entry["image_url"] = cover_img
             elif r["track_key"] == entry["_best_track_key"]:
-                if not entry["album_image_url"] and r["album_image_url"]:
-                    entry["album_image_url"] = r["album_image_url"]
-                if not entry["artist_image_url"] and r["artist_image_url"]:
-                    entry["artist_image_url"] = r["artist_image_url"]
-                if not entry["image_url"] and r["image_url"]:
-                    entry["image_url"] = r["image_url"]
                 if not entry["track_id"] and r["track_id"]:
                     entry["track_id"] = r["track_id"]
 
@@ -1835,3 +1894,66 @@ def get_time_machine(
         "total_periods": len(periods),
         "periods": periods,
     }
+
+
+def hydrate_overview_deezer_popularity(payload: Dict[str, Any]) -> Dict[str, Any]:
+    """Overlay strictly ephemeral in-memory Deezer popularity onto a cached overview payload.
+
+    Never mutates the cached dict and never writes Deezer scores to SQLite analytics_cache.
+    """
+    out = {k: v for k, v in payload.items() if k != "_ephemeral_pop_seed"}
+    seed = payload.get("_ephemeral_pop_seed")
+    if not isinstance(seed, dict):
+        return out
+
+    seed_artists = seed.get("artists") or []
+    pairs = [(a["artist_key"], a["name"]) for a in seed_artists if a.get("artist_key") and a.get("name")]
+    if not pairs:
+        return out
+
+    deezer_pops = resolve_ephemeral_deezer_popularity(pairs, max_lookups=80)
+    if not deezer_pops:
+        return out
+
+    weighted = [
+        {**a, "popularity": deezer_pops.get(a["artist_key"])}
+        for a in seed_artists
+    ]
+    uniq = compute_uniqueness_profile(
+        weighted,
+        seed.get("genre_hours") or [],
+        total_weight=seed.get("total_weight"),
+    )
+    if seed.get("total_artists"):
+        uniq["total_artists"] = int(seed["total_artists"])
+
+    kpis = dict(out.get("kpis") or {})
+    kpis.update({
+        "uniqueness_score": uniq["uniqueness_score"],
+        "uniqueness_label": uniq["uniqueness_label"],
+        "obscurity_score": uniq["obscurity_score"],
+        "genre_diversity_score": uniq["genre_diversity_score"],
+        "avg_popularity": uniq["avg_popularity"],
+        "popularity_coverage_ratio": uniq["coverage_ratio"],
+        "popularity_source": "deezer",
+    })
+    out["kpis"] = kpis
+    out["uniqueness"] = uniq
+    return out
+
+
+def hydrate_entity_detail_deezer_popularity(payload: Dict[str, Any]) -> Dict[str, Any]:
+    """Overlay strictly ephemeral in-memory Deezer popularity onto a cached entity detail payload."""
+    out = {k: v for k, v in payload.items() if k != "_ephemeral_pop_artist"}
+    artist_meta = payload.get("_ephemeral_pop_artist")
+    if not isinstance(artist_meta, dict):
+        return out
+    ak = artist_meta.get("artist_key")
+    aname = artist_meta.get("artist_name")
+    if not ak or not aname:
+        return out
+    dz = resolve_ephemeral_deezer_popularity([(ak, aname)], max_lookups=1)
+    if ak in dz:
+        out["popularity"] = dz[ak]
+    return out
+

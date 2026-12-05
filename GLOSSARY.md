@@ -22,6 +22,20 @@ _Avoid_: Information window, detail modal, entity popup
 A local date period or contiguous start–end date range selected on an **Entity**'s timeline inside **Entity Drawer** or **Graph Inspector**, filtering its KPIs and top children without modifying the app's global filters.
 _Avoid_: Chart filter, date brush, local date mode
 
+### Data & Catalog
+
+**Personal Store**:
+The private local storage holding a listener's streaming history, imported datasets, connected account credentials, recommendation feedback, and personal genre overrides.
+_Avoid_: User DB, main database, private database
+
+**Open Catalog**:
+The shared, read-only, CC0-licensed reference collection of global artist metadata, genres, and baseline popularity built from public MusicBrainz and ListenBrainz dumps.
+_Avoid_: Seed DB, static cache, bundled database
+
+**Runtime Cache**:
+The disposable local cache holding on-the-fly lookups for entities absent from the **Open Catalog** alongside derived view caches.
+_Avoid_: Enrichment cache, temp DB, dynamic cache
+
 ### Time Machine
 
 **Time Machine**:

@@ -235,16 +235,6 @@ def ingest_json_streams(
             (total_rows, music_rows, min_ts, max_ts, dataset_id),
         )
 
-        # Ensure artist_metadata has stub rows for new artists (without overwriting enriched ones)
-        if seen_artists:
-            conn.executemany(
-                """
-                INSERT OR IGNORE INTO artist_metadata (artist_key, artist_name)
-                VALUES (?, ?)
-                """,
-                list(seen_artists.items()),
-            )
-
         return {
             "id": dataset_id,
             "name": final_name,
@@ -289,6 +279,11 @@ def ensure_default_dataset() -> Optional[Dict[str, Any]]:
     with db_session() as conn:
         existing = conn.execute("SELECT COUNT(*) AS c FROM datasets").fetchone()["c"]
         if existing > 0:
+            return None
+        suppressed = conn.execute(
+            "SELECT value FROM app_settings WHERE key = 'auto_ingest_suppressed'"
+        ).fetchone()
+        if suppressed and str(suppressed["value"]) == "1":
             return None
     if DEFAULT_HISTORY_DIR.exists():
         return ingest_from_folder(DEFAULT_HISTORY_DIR, dataset_name="My Spotify History (2014-2025)")

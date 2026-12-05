@@ -4,7 +4,8 @@ from collections import Counter, defaultdict
 from typing import Any, Dict, List, Optional, Tuple
 
 from .analytics import FilterParams, build_where_clause
-from .db import db_session
+from .artwork import build_artwork_url
+from .db import am_expr, artist_meta_joins, db_session, resolve_artists
 
 
 def _label_propagation_communities(
@@ -55,7 +56,7 @@ def build_relationship_graph(
     max_edges_per_node: int = 6,
 ) -> Dict[str, Any]:
     where_sql, params, needs_join = build_where_clause(f)
-    join_sql = "LEFT JOIN artist_metadata am ON s.artist_key = am.artist_key"
+    join_sql = artist_meta_joins("s.artist_key")
 
     # 1. Aggregate candidate nodes using compact tuple scans (no wide metadata repeated per stream)
     node_plays: Counter = Counter()
@@ -80,20 +81,26 @@ def build_relationship_graph(
         cur.row_factory = None
 
         if node_type == "genre":
-            # Pre-parse artist_metadata ONCE per artist instead of once per stream row
+            # Pre-resolve metadata ONCE per unique artist present in this dataset's streams
             artist_genres: Dict[str, Tuple[Optional[str], List[str], List[str], Optional[str]]] = {}
-            for ak, primary, broads_j, raws_j, img_url in cur.execute(
+            ds_artists = cur.execute(
                 """
-                SELECT artist_key, primary_broad_genre, broad_genres_json, raw_genres_json, image_url
-                FROM artist_metadata
-                WHERE (primary_broad_genre IS NOT NULL AND primary_broad_genre != '')
-                   OR (raw_genres_json IS NOT NULL AND raw_genres_json != '[]')
-                """
-            ).fetchall():
-                raws = json.loads(raws_j) if raws_j else []
-                broads = json.loads(broads_j) if broads_j else []
+                SELECT DISTINCT s.artist_key, MAX(s.artist_name)
+                FROM streams s
+                WHERE s.dataset_id = ? AND s.media_type = 'music' AND s.artist_key IS NOT NULL
+                GROUP BY s.artist_key
+                """,
+                (f.dataset_id,),
+            ).fetchall()
+            ds_name_map = {ak: aname for ak, aname in ds_artists if ak}
+            resolved_map = resolve_artists(conn, ds_name_map.keys())
+            for ak, meta in resolved_map.items():
+                primary = meta.get("primary_broad_genre")
+                broads = meta.get("broad_genres") or []
+                raws = meta.get("raw_genres") or []
                 g_list = raws[:2] if len(raws) >= 1 else ([primary] if primary else [])
                 if g_list:
+                    img_url = build_artwork_url("artist", ds_name_map.get(ak) or meta.get("artist_name"))
                     artist_genres[ak] = (primary, broads, g_list, img_url)
 
             genre_artist_plays: Dict[str, Counter] = defaultdict(Counter)
@@ -194,10 +201,8 @@ def build_relationship_graph(
                                 s.track_key AS nid,
                                 MAX(s.track_name) AS track_name,
                                 MAX(s.artist_name) AS artist_name,
-                                MAX(s.artist_key) AS artist_key,
-                                MAX(tm.album_image_url) AS track_image_url
+                                MAX(s.artist_key) AS artist_key
                             FROM streams s
-                            LEFT JOIN track_metadata tm ON s.track_id = tm.track_id
                             WHERE s.dataset_id = ? AND s.track_key IN ({placeholders})
                             GROUP BY s.track_key
                         )
@@ -205,12 +210,11 @@ def build_relationship_graph(
                             t.nid,
                             t.track_name,
                             t.artist_name,
-                            am.primary_broad_genre,
-                            am.broad_genres_json,
-                            am.raw_genres_json,
-                            COALESCE(t.track_image_url, am.image_url) AS image_url
+                            {am_expr("primary_broad_genre")} AS primary_broad_genre,
+                            {am_expr("broad_genres_json")} AS broad_genres_json,
+                            {am_expr("raw_genres_json")} AS raw_genres_json
                         FROM t_info t
-                        LEFT JOIN artist_metadata am ON t.artist_key = am.artist_key
+                        {artist_meta_joins("t.artist_key")}
                         """,
                         [f.dataset_id] + eligible,
                     ).fetchall()
@@ -224,7 +228,7 @@ def build_relationship_graph(
                             "primary_genre": r["primary_broad_genre"] or "Unclassified",
                             "genres": raws[:6] if raws else broads[:3],
                             "broad_genres": broads,
-                            "image_url": r["image_url"],
+                            "image_url": build_artwork_url("track", r["track_name"], r["artist_name"]),
                             "min_year": node_min_year[nid],
                             "max_year": node_max_year[nid],
                         }
@@ -244,12 +248,11 @@ def build_relationship_graph(
                         SELECT
                             a.nid,
                             a.artist_name,
-                            am.primary_broad_genre,
-                            am.broad_genres_json,
-                            am.raw_genres_json,
-                            am.image_url
+                            {am_expr("primary_broad_genre")} AS primary_broad_genre,
+                            {am_expr("broad_genres_json")} AS broad_genres_json,
+                            {am_expr("raw_genres_json")} AS raw_genres_json
                         FROM a_info a
-                        LEFT JOIN artist_metadata am ON a.nid = am.artist_key
+                        {artist_meta_joins("a.nid")}
                         """,
                         [f.dataset_id] + eligible,
                     ).fetchall()
@@ -263,7 +266,7 @@ def build_relationship_graph(
                             "primary_genre": r["primary_broad_genre"] or "Unclassified",
                             "genres": raws[:6] if raws else broads[:3],
                             "broad_genres": broads,
-                            "image_url": r["image_url"],
+                            "image_url": build_artwork_url("artist", r["artist_name"] or nid),
                             "min_year": node_min_year[nid],
                             "max_year": node_max_year[nid],
                         }

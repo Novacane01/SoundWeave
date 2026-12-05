@@ -1,14 +1,28 @@
 import math
 import re
+import threading
 import time
+from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
 import httpx
 
-from .db import db_session
+from .db import db_session, resolve_artists
 
 DEEZER_SEARCH_ARTIST_URL = "https://api.deezer.com/search/artist"
+LISTENBRAINZ_ARTIST_POP_URL = "https://api.listenbrainz.org/1/popularity/artist"
+LISTENBRAINZ_RECORDING_POP_URL = "https://api.listenbrainz.org/1/popularity/recording"
+MUSICBRAINZ_ARTIST_SEARCH_URL = "https://musicbrainz.org/ws/2/artist/"
+USER_AGENT = "SoundWeave/1.0 (open music analytics; https://github.com/soundweave)"
+
+DEEZER_POP_HIT_TTL_SECONDS = 6 * 3600  # 6 hours strictly in memory
+DEEZER_POP_MISS_TTL_SECONDS = 15 * 60
+DEEZER_POP_MAX_ENTRIES = 4000
+
+_deezer_pop_lock = threading.Lock()
+_deezer_pop_cache: "OrderedDict[str, Tuple[int, Optional[int]]]" = OrderedDict()
 
 POPULARITY_BUCKETS: List[Tuple[str, int, int]] = [
     ("0–20 Underground", 0, 20),
@@ -23,14 +37,174 @@ def _norm_compare(name: str) -> str:
     return re.sub(r"[^a-z0-9]+", "", (name or "").strip().lower())
 
 
+def listenbrainz_listeners_to_popularity(listeners: int) -> int:
+    """Map ListenBrainz CC0 unique listener count onto a 1..100 log10 popularity scale.
+
+    Calibration points:
+      1 -> 1 | 10 -> 20 | 100 -> 40 | 1,000 -> 60 | 10,000 -> 80 | 100,000+ -> 100
+    """
+    if listeners <= 1:
+        return 1
+    val = (math.log10(int(listeners)) / 5.0) * 100.0
+    return max(1, min(100, int(round(val))))
+
+
+def listenbrainz_recording_listens_to_popularity(total_listens: int) -> int:
+    """Map ListenBrainz CC0 recording listen count onto a 1..100 log10 popularity scale.
+
+    Calibration points:
+      1 -> 1 | 10 -> 17 | 100 -> 33 | 1,000 -> 50 | 10,000 -> 67 | 100,000 -> 83 | 1,000,000+ -> 100
+    """
+    if total_listens <= 1:
+        return 1
+    val = (math.log10(int(total_listens)) / 6.0) * 100.0
+    return max(1, min(100, int(round(val))))
+
+
 def fans_to_popularity(nb_fan: int) -> int:
-    """Map Deezer global fan count onto a Spotify-like 1..100 log10 popularity index.
+    """Map Deezer global fan count onto a 1..100 log10 popularity index (strictly ephemeral; never persisted to SQLite).
 
     Calibration points:
       ~100 fans -> 8 | 1k -> 25 | 10k -> 42 | 100k -> 58 | 1M -> 75 | 5M -> 87 | 25M+ -> 100
     """
     val = (math.log10(max(int(nb_fan), 10)) - 1.5) / 6.0 * 100.0
     return max(1, min(100, int(round(val))))
+
+
+def clear_deezer_popularity_cache() -> None:
+    with _deezer_pop_lock:
+        _deezer_pop_cache.clear()
+
+
+def _deezer_pop_cache_get(key: str, now_ts: int) -> Tuple[bool, Optional[int]]:
+    with _deezer_pop_lock:
+        entry = _deezer_pop_cache.get(key)
+        if entry is None:
+            return False, None
+        expires_at, pop = entry
+        if now_ts > expires_at:
+            _deezer_pop_cache.pop(key, None)
+            return False, None
+        _deezer_pop_cache.move_to_end(key)
+        return True, pop
+
+
+def _deezer_pop_cache_set(key: str, pop: Optional[int], ttl: int, now_ts: int) -> None:
+    with _deezer_pop_lock:
+        _deezer_pop_cache[key] = (now_ts + ttl, pop)
+        _deezer_pop_cache.move_to_end(key)
+        while len(_deezer_pop_cache) > DEEZER_POP_MAX_ENTRIES:
+            _deezer_pop_cache.popitem(last=False)
+
+
+def lookup_deezer_artist_popularity(
+    client: httpx.Client,
+    artist_name: str,
+) -> Tuple[Optional[int], bool]:
+    """Ephemerally query Deezer's free public API for an artist's global fan count -> 1..100 score.
+
+    Returns (popularity_or_None, network_ok). Never writes to SQLite.
+    """
+    cleaned = (artist_name or "").strip()
+    if not cleaned:
+        return None, True
+    try:
+        resp = client.get(
+            DEEZER_SEARCH_ARTIST_URL,
+            params={"q": cleaned, "limit": 6},
+            timeout=5.0,
+        )
+        if resp.status_code != 200:
+            return None, resp.status_code == 404
+        payload = resp.json()
+        if isinstance(payload, dict) and payload.get("error"):
+            return None, False
+        items = payload.get("data") or []
+        if not items:
+            return None, True
+
+        target_low = cleaned.lower()
+        target_alnum = _norm_compare(cleaned)
+
+        exact = [it for it in items if (it.get("name") or "").strip().lower() == target_low]
+        chosen = None
+        if exact:
+            chosen = max(exact, key=lambda x: int(x.get("nb_fan") or 0))
+        else:
+            alnum = [
+                it for it in items
+                if target_alnum and _norm_compare(it.get("name") or "") == target_alnum
+            ]
+            if alnum:
+                chosen = max(alnum, key=lambda x: int(x.get("nb_fan") or 0))
+            else:
+                first = items[0]
+                first_alnum = _norm_compare(first.get("name") or "")
+                if target_alnum and first_alnum and (
+                    target_alnum in first_alnum or first_alnum in target_alnum
+                ):
+                    chosen = first
+
+        if not chosen:
+            return None, True
+        return fans_to_popularity(int(chosen.get("nb_fan") or 0)), True
+    except Exception:
+        return None, False
+
+
+def resolve_ephemeral_deezer_popularity(
+    artists: List[Tuple[str, str]],
+    max_lookups: int = 80,
+    max_workers: int = 6,
+) -> Dict[str, int]:
+    """Resolve artist popularity on the fly via Deezer with a strictly in-memory TTL cache.
+
+    Never writes Deezer data to SQLite or disk.
+    """
+    dedup: Dict[str, str] = {}
+    for ak, aname in artists:
+        if ak and aname and ak not in dedup:
+            dedup[ak] = aname
+    if not dedup:
+        return {}
+
+    now_ts = int(time.time())
+    out: Dict[str, int] = {}
+    missing: List[Tuple[str, str]] = []
+
+    for ak, aname in dedup.items():
+        found, cached_pop = _deezer_pop_cache_get(ak, now_ts)
+        if found:
+            if cached_pop is not None:
+                out[ak] = cached_pop
+        elif len(missing) < max_lookups:
+            missing.append((ak, aname))
+
+    if not missing:
+        return out
+
+    try:
+        with httpx.Client(
+            headers={"User-Agent": USER_AGENT, "Accept": "application/json"},
+            timeout=5.0,
+        ) as client:
+            def _fetch_one(pair: Tuple[str, str]) -> Tuple[str, Optional[int], bool]:
+                ak, aname = pair
+                pop, ok = lookup_deezer_artist_popularity(client, aname)
+                return ak, pop, ok
+
+            workers = max(1, min(max_workers, len(missing)))
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                for ak, pop, ok in pool.map(_fetch_one, missing):
+                    if pop is not None:
+                        out[ak] = pop
+                        _deezer_pop_cache_set(ak, pop, DEEZER_POP_HIT_TTL_SECONDS, now_ts)
+                    elif ok:
+                        _deezer_pop_cache_set(ak, None, DEEZER_POP_MISS_TTL_SECONDS, now_ts)
+    except Exception:
+        pass
+
+    return out
 
 
 def lastfm_listeners_to_popularity(listeners: int) -> int:
@@ -53,76 +227,87 @@ def uniqueness_tier_label(score: Optional[int]) -> str:
     return "Mainstream Pulse"
 
 
-def lookup_deezer_artist_popularity(
+def _lookup_listenbrainz_popularity(
     client: httpx.Client,
-    artist_name: str,
-) -> Optional[Tuple[int, Optional[str], int]]:
-    """Query Deezer's free zero-key public API for an artist's global fan count.
+    url: str,
+    req_field: str,
+    id_field: str,
+    count_field: str,
+    scaler,
+    mbids: List[str],
+) -> Dict[str, Tuple[int, int]]:
+    unique = [m for m in dict.fromkeys(mbids) if m]
+    if not unique:
+        return {}
+    out: Dict[str, Tuple[int, int]] = {}
+    for i in range(0, len(unique), 50):
+        chunk = unique[i : i + 50]
+        try:
+            resp = client.post(url, json={req_field: chunk}, timeout=15.0)
+            if resp.status_code != 200:
+                continue
+            payload = resp.json()
+            if not isinstance(payload, list):
+                continue
+            for item in payload:
+                if not isinstance(item, dict):
+                    continue
+                mbid = item.get(id_field)
+                raw_cnt = item.get(count_field)
+                if not mbid or raw_cnt is None:
+                    continue
+                cnt_int = max(0, int(raw_cnt))
+                out[mbid] = (scaler(cnt_int), cnt_int)
+        except Exception:
+            continue
+    return out
 
-    Returns (popularity_1_to_100, picture_medium_url, nb_fan) or None.
+
+def lookup_listenbrainz_artist_popularity(
+    client: httpx.Client,
+    artist_mbids: List[str],
+) -> Dict[str, Tuple[int, int]]:
+    """Batch-query ListenBrainz CC0 artist popularity API.
+
+    Returns {artist_mbid: (popularity_1_to_100, total_user_count)}.
     """
-    cleaned = (artist_name or "").strip()
-    if not cleaned:
-        return None
-    try:
-        resp = client.get(
-            DEEZER_SEARCH_ARTIST_URL,
-            params={"q": cleaned, "limit": 6},
-            timeout=12.0,
-        )
-        if resp.status_code != 200:
-            return None
-        payload = resp.json()
-        items = payload.get("data") or []
-        if not items:
-            return None
+    return _lookup_listenbrainz_popularity(
+        client,
+        LISTENBRAINZ_ARTIST_POP_URL,
+        "artist_mbids",
+        "artist_mbid",
+        "total_user_count",
+        listenbrainz_listeners_to_popularity,
+        artist_mbids,
+    )
 
-        target_low = cleaned.lower()
-        target_alnum = _norm_compare(cleaned)
 
-        # 1. Exact case-insensitive matches (break ties by highest nb_fan)
-        exact = [
-            it for it in items
-            if (it.get("name") or "").strip().lower() == target_low
-        ]
-        chosen = None
-        if exact:
-            chosen = max(exact, key=lambda x: int(x.get("nb_fan") or 0))
-        else:
-            # 2. Alphanumeric normalized match (e.g. punctuation differences)
-            alnum = [
-                it for it in items
-                if _norm_compare(it.get("name") or "") == target_alnum and target_alnum
-            ]
-            if alnum:
-                chosen = max(alnum, key=lambda x: int(x.get("nb_fan") or 0))
-            else:
-                # 3. Close prefix/contains match on top result
-                first = items[0]
-                first_alnum = _norm_compare(first.get("name") or "")
-                if target_alnum and first_alnum and (
-                    target_alnum in first_alnum or first_alnum in target_alnum
-                ):
-                    chosen = first
+def lookup_listenbrainz_recording_popularity(
+    client: httpx.Client,
+    recording_mbids: List[str],
+) -> Dict[str, Tuple[int, int]]:
+    """Batch-query ListenBrainz CC0 recording popularity API.
 
-        if not chosen:
-            return None
-
-        nb_fan = int(chosen.get("nb_fan") or 0)
-        pop = fans_to_popularity(nb_fan)
-        pic = chosen.get("picture_medium") or chosen.get("picture_big") or chosen.get("picture")
-        return pop, pic, nb_fan
-    except Exception:
-        return None
+    Returns {recording_mbid: (popularity_1_to_100, total_listen_count)}.
+    """
+    return _lookup_listenbrainz_popularity(
+        client,
+        LISTENBRAINZ_RECORDING_POP_URL,
+        "recording_mbids",
+        "recording_mbid",
+        "total_listen_count",
+        listenbrainz_recording_listens_to_popularity,
+        recording_mbids,
+    )
 
 
 def ensure_artists_popularity(
     artists: List[Tuple[str, str]],
-    max_lookups: int = 55,
+    max_lookups: int = 25,
 ) -> Dict[str, int]:
-    """Ensure cached popularity scores exist in artist_metadata for the given (artist_key, artist_name) pairs.
+    """Resolve artist popularity from Open Catalog + Runtime Cache, fetching misses via MusicBrainz + ListenBrainz.
 
-    Reads from SQLite first; fetches any missing artists via Deezer's free public API and caches permanently.
+    Never writes proprietary Deezer/Spotify rows to SQLite.
     """
     dedup: Dict[str, str] = {}
     for ak, aname in artists:
@@ -132,75 +317,82 @@ def ensure_artists_popularity(
         return {}
 
     keys = list(dedup.keys())
-    placeholders = ",".join("?" for _ in keys)
     cached_pops: Dict[str, int] = {}
-    existing_keys: set = set()
+    known_mbids: Dict[str, str] = {}
 
     with db_session() as conn:
-        rows = conn.execute(
-            f"SELECT artist_key, popularity FROM artist_metadata WHERE artist_key IN ({placeholders})",
-            keys,
-        ).fetchall()
-        for r in rows:
-            existing_keys.add(r["artist_key"])
-            if r["popularity"] is not None:
-                cached_pops[r["artist_key"]] = int(r["popularity"])
+        resolved = resolve_artists(conn, keys)
+        for ak, meta in resolved.items():
+            if meta.get("popularity") is not None:
+                cached_pops[ak] = int(meta["popularity"])
+            if meta.get("mbid"):
+                known_mbids[ak] = str(meta["mbid"])
 
-    missing = [(ak, dedup[ak]) for ak in keys if ak not in cached_pops][:max_lookups]
-    if not missing:
+    missing_keys = [ak for ak in keys if ak not in cached_pops][:max_lookups]
+    if not missing_keys:
         return cached_pops
 
     now_iso = datetime.now(timezone.utc).isoformat()
-    updates: List[Tuple[Any, ...]] = []
-    inserts: List[Tuple[Any, ...]] = []
+    mbids_to_score: Dict[str, Tuple[str, str]] = {}  # mbid -> (artist_key, artist_name)
 
     try:
         with httpx.Client(
-            headers={"User-Agent": "SpotifyStatsStudio/1.0 (local personal analytics)"},
+            headers={"User-Agent": USER_AGENT, "Accept": "application/json"},
             timeout=12.0,
         ) as client:
-            for idx, (ak, aname) in enumerate(missing):
-                found = lookup_deezer_artist_popularity(client, aname)
-                if found:
-                    pop, pic, _nb_fan = found
+            for ak in missing_keys:
+                if ak in known_mbids:
+                    mbids_to_score[known_mbids[ak]] = (ak, dedup[ak])
+                    continue
+                # Quick MusicBrainz MBID lookup (rate-limited politely)
+                try:
+                    resp = client.get(
+                        MUSICBRAINZ_ARTIST_SEARCH_URL,
+                        params={"query": f'artist:"{dedup[ak]}"', "fmt": "json", "limit": 3},
+                    )
+                    if resp.status_code == 200:
+                        items = resp.json().get("artists") or []
+                        target_low = dedup[ak].strip().lower()
+                        chosen = next(
+                            (c for c in items if (c.get("name") or "").strip().lower() == target_low),
+                            items[0] if items and int(items[0].get("score", 0)) >= 90 else None,
+                        )
+                        if chosen and chosen.get("id"):
+                            mbids_to_score[chosen["id"]] = (ak, dedup[ak])
+                except Exception:
+                    pass
+                time.sleep(1.05)
+
+            if mbids_to_score:
+                pop_by_mbid = lookup_listenbrainz_artist_popularity(client, list(mbids_to_score.keys()))
+                upserts: List[Tuple[Any, ...]] = []
+                for mbid, (pop, users) in pop_by_mbid.items():
+                    ak, aname = mbids_to_score[mbid]
                     cached_pops[ak] = pop
-                    if ak in existing_keys:
-                        updates.append((pop, pic, now_iso, ak))
-                    else:
-                        inserts.append((ak, aname, pic, pop, "deezer", now_iso))
-                if idx + 1 < len(missing):
-                    time.sleep(0.08)
+                    upserts.append((ak, aname, mbid, pop, users, "listenbrainz", now_iso))
+
+                if upserts:
+                    with db_session() as conn:
+                        conn.executemany(
+                            """
+                            INSERT INTO rtcache.rt_artist_metadata (
+                                artist_key, artist_name, mbid, popularity, lb_listeners, source, enriched_at
+                            ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                            ON CONFLICT(artist_key) DO UPDATE SET
+                                mbid = COALESCE(rt_artist_metadata.mbid, excluded.mbid),
+                                popularity = excluded.popularity,
+                                lb_listeners = excluded.lb_listeners,
+                                source = CASE
+                                    WHEN rt_artist_metadata.source IS NULL OR rt_artist_metadata.source = '' THEN 'listenbrainz'
+                                    WHEN rt_artist_metadata.source LIKE '%listenbrainz%' THEN rt_artist_metadata.source
+                                    ELSE rt_artist_metadata.source || '+listenbrainz'
+                                END,
+                                enriched_at = excluded.enriched_at
+                            """,
+                            upserts,
+                        )
     except Exception:
         pass
-
-    if updates or inserts:
-        with db_session() as conn:
-            if updates:
-                conn.executemany(
-                    """
-                    UPDATE artist_metadata
-                    SET popularity = COALESCE(popularity, ?),
-                        image_url = COALESCE(NULLIF(image_url, ''), ?),
-                        source = CASE
-                            WHEN source IS NULL OR source = '' THEN 'deezer'
-                            WHEN source LIKE '%deezer%' THEN source
-                            ELSE source || '+deezer'
-                        END,
-                        enriched_at = COALESCE(enriched_at, ?)
-                    WHERE artist_key = ?
-                    """,
-                    updates,
-                )
-            if inserts:
-                conn.executemany(
-                    """
-                    INSERT OR IGNORE INTO artist_metadata (
-                        artist_key, artist_name, raw_genres_json, broad_genres_json,
-                        primary_broad_genre, image_url, popularity, source, enriched_at
-                    ) VALUES (?, ?, '[]', '[]', NULL, ?, ?, ?, ?)
-                    """,
-                    inserts,
-                )
 
     return cached_pops
 

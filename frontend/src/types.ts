@@ -75,6 +75,7 @@ export interface OverviewData {
     genre_diversity_score?: number | null;
     avg_popularity?: number | null;
     popularity_coverage_ratio?: number;
+    popularity_source?: string | null;
   };
   uniqueness?: UniquenessProfile;
   monthly_volume: {
@@ -370,6 +371,8 @@ export interface EnrichmentStatus {
     artists_with_art: number;
     scored_artists?: number;
     enriched_tracks: number;
+    open_catalog_artists?: number;
+    runtime_cached_artists?: number;
   };
 }
 
