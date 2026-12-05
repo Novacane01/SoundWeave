@@ -66,6 +66,7 @@ import {
   drawEntityNode,
   easeOutCubic,
   getNodeRingColor,
+  hexToRgba,
   quadPoint,
   useGraphImageCache,
 } from "./graphArtwork";
@@ -991,7 +992,8 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
         ctx.restore();
       }
 
-      // 2. Direct curved spokes + clickable midpoint edge pills
+      // 2. Direct curved spokes + clickable midpoint edge pills (matched to focused node color)
+      const centerColor = getNodeRingColor(center.node, colorBy);
       for (const sat of wings) {
         const isEdgeHot =
           hoveredEdge &&
@@ -1008,7 +1010,7 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
         ctx.beginPath();
         ctx.moveTo(center.x, center.y);
         ctx.quadraticCurveTo(cx, cy, sat.x, sat.y);
-        ctx.strokeStyle = hot ? "#1ed760" : "rgba(148, 163, 184, 0.42)";
+        ctx.strokeStyle = hot ? centerColor : hexToRgba(centerColor, 0.34 + w * 0.3);
         ctx.lineWidth = (hot ? 3.4 : 1.4 + w * 2.3) / Math.sqrt(k);
         ctx.stroke();
 
@@ -1024,15 +1026,15 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
           const ph = 18;
           const pw = tw + 13;
 
-          ctx.fillStyle = hot ? "rgba(30, 215, 96, 0.96)" : "rgba(11, 17, 27, 0.92)";
-          ctx.strokeStyle = hot ? "#ffffff" : "rgba(148, 163, 184, 0.28)";
+          ctx.fillStyle = hot ? hexToRgba(centerColor, 0.96) : "rgba(11, 17, 27, 0.92)";
+          ctx.strokeStyle = hot ? "#ffffff" : hexToRgba(centerColor, 0.42);
           ctx.lineWidth = 1 / Math.sqrt(k);
           ctx.beginPath();
           ctx.roundRect(mid.x - pw / 2, mid.y - ph / 2, pw, ph, 9);
           ctx.fill();
           ctx.stroke();
 
-          ctx.fillStyle = hot ? "#041309" : "#cbd5e1";
+          ctx.fillStyle = hot ? "#06090f" : "#cbd5e1";
           ctx.textAlign = "center";
           ctx.textBaseline = "middle";
           ctx.fillText(pillText, mid.x, mid.y + 0.5);
@@ -1070,7 +1072,6 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
         });
       }
 
-      const centerColor = getNodeRingColor(center.node, colorBy);
       if (playingNodeId === center.node.id) {
         drawAudioWaveformBubble(ctx, {
           x: center.x,
@@ -2561,7 +2562,7 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
               top: Math.max(60, hoveredEdge.screenY - 56),
               pointerEvents: "none",
               background: "rgba(9, 14, 22, 0.96)",
-              border: `1px solid ${hoveredEdge.isCrossLink ? "rgba(56,189,248,0.55)" : "rgba(30,215,96,0.5)"}`,
+              border: `1px solid ${hoveredEdge.isCrossLink ? "rgba(56,189,248,0.55)" : viewMode === "focus" ? `${accent}88` : "rgba(30,215,96,0.5)"}`,
               borderRadius: 10,
               padding: "8px 11px",
               fontSize: 11.5,
@@ -2573,7 +2574,7 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
             <div style={{ fontWeight: 700, color: "#fff" }}>
               {hoveredEdge.sourceLabel} ↔ {hoveredEdge.targetLabel}
             </div>
-            <div style={{ color: hoveredEdge.isCrossLink ? "#38bdf8" : "#1ed760", fontSize: 11, marginTop: 2 }}>
+            <div style={{ color: hoveredEdge.isCrossLink ? "#38bdf8" : viewMode === "focus" ? accent : "#1ed760", fontSize: 11, marginTop: 2 }}>
               {hoveredEdge.isCrossLink ? "Neighbor Cross-Link · " : ""}
               {hoveredEdge.context} · {Math.round(hoveredEdge.weight * 100)}%
             </div>
@@ -2656,7 +2657,15 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
                     {focusedNode.label}
                   </span>
                   <span className="pill" style={{ fontSize: 10 }}>{focusedNode.sublabel}</span>
-                  <span className="pill pill-emerald" style={{ fontSize: 10 }}>
+                  <span
+                    className="pill"
+                    style={{
+                      fontSize: 10,
+                      background: `${accent}22`,
+                      borderColor: `${accent}66`,
+                      color: accent,
+                    }}
+                  >
                     {focusedNode.plays.toLocaleString()} {showLiveSpotify ? "score" : "plays"}
                   </span>
                 </div>
@@ -2676,15 +2685,29 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
                     ] as { id: InspectorTab; label: string; icon: React.ElementType }[]
                   ).map((t) => {
                     const Icon = t.icon;
+                    const isActiveTab = inspectorTab === t.id;
                     return (
                       <button
                         key={t.id}
-                        className={`seg-btn ${inspectorTab === t.id ? "active" : ""}`}
+                        className={`seg-btn ${isActiveTab ? "active" : ""}`}
                         onClick={() => {
                           setInspectorTab(t.id);
                           setDeckCollapsed(false);
                         }}
-                        style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: 11.5 }}
+                        style={{
+                          display: "inline-flex",
+                          alignItems: "center",
+                          gap: 5,
+                          fontSize: 11.5,
+                          ...(isActiveTab
+                            ? {
+                                background: `${accent}26`,
+                                color: accent,
+                                borderColor: `${accent}66`,
+                                boxShadow: `inset 0 0 0 1px ${accent}55`,
+                              }
+                            : {}),
+                        }}
                       >
                         <Icon size={12} /> {t.label}
                       </button>
@@ -2776,10 +2799,10 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
                           <div>
                             <div style={{ fontSize: 11, color: "var(--text-secondary)", marginBottom: 6 }}>{nb.context}</div>
                             <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-                              <span className="mono" style={{ fontSize: 11, color: "#1ed760" }}>
+                              <span className="mono" style={{ fontSize: 11, color: accent }}>
                                 {Math.round(nb.weight * 100)}% match
                               </span>
-                              <span style={{ fontSize: 11, fontWeight: 600, color: "#38bdf8" }}>Walk Edge →</span>
+                              <span style={{ fontSize: 11, fontWeight: 600, color: accent }}>Walk Edge →</span>
                             </div>
                           </div>
                         </button>
@@ -2816,7 +2839,7 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
                         >
                           <div style={{ fontWeight: 700, fontSize: 13.5 }}>
                             Live Window Momentum · Peak{" "}
-                            <span style={{ color: "#1ed760" }}>{focusedNode.peak_month || "12m"}</span>
+                            <span style={{ color: accent }}>{focusedNode.peak_month || "12m"}</span>
                           </div>
                           <div style={{ fontSize: 12, color: "var(--text-secondary)" }}>
                             Rank Score <span className="mono">{focusedNode.plays}</span> across your Spotify 12m / 6m / 4w windows.
@@ -2878,9 +2901,9 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
                             gap: 6,
                             padding: "5px 8px",
                             borderRadius: 7,
-                            background: inspectorActiveFilter ? "rgba(30,215,96,0.08)" : "rgba(255,255,255,0.03)",
+                            background: inspectorActiveFilter ? `${accent}18` : "rgba(255,255,255,0.03)",
                             border: inspectorActiveFilter
-                              ? "1px solid rgba(30,215,96,0.22)"
+                              ? `1px solid ${accent}44`
                               : "1px solid var(--border-subtle)",
                             fontSize: 11,
                             color: "var(--text-secondary)",
@@ -2978,6 +3001,7 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
                     detail={entityDetail}
                     showLiveSpotify={showLiveSpotify}
                     layout="horizontal"
+                    accent={accent}
                     onClickGenre={(g) => onInspect({ type: "genre", key: g })}
                   />
                 )}

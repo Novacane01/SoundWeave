@@ -50,7 +50,7 @@ export function getNodeRingColor(node: GraphNode, colorBy: "community" | "genre"
   return colorForCommunity(node.community);
 }
 
-function hexToRgba(hex: string, alpha: number): string {
+export function hexToRgba(hex: string, alpha: number): string {
   const clean = hex.replace("#", "").trim();
   if (clean.length === 3) {
     const r = parseInt(clean[0] + clean[0], 16);
