@@ -349,7 +349,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                   {k.uniqueness_label} · <span className="mono">{Math.round((k.popularity_coverage_ratio || 0) * 100)}%</span> hrs
                 </>
               ) : (
-                "Click to score via ListenBrainz"
+                "Scoring on the fly via Deezer"
               )}
             </div>
           </div>
@@ -538,7 +538,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
       <UniquenessCard
         profile={overview?.uniqueness}
         mode="static"
-        popularitySource="listenbrainz"
+        popularitySource="deezer"
         onInspect={onInspect}
         onGoToEnrichment={onGoToEnrichment}
       />

@@ -1,6 +1,9 @@
 import math
 import re
+import threading
 import time
+from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -8,10 +11,18 @@ import httpx
 
 from .db import db_session, resolve_artists
 
+DEEZER_SEARCH_ARTIST_URL = "https://api.deezer.com/search/artist"
 LISTENBRAINZ_ARTIST_POP_URL = "https://api.listenbrainz.org/1/popularity/artist"
 LISTENBRAINZ_RECORDING_POP_URL = "https://api.listenbrainz.org/1/popularity/recording"
 MUSICBRAINZ_ARTIST_SEARCH_URL = "https://musicbrainz.org/ws/2/artist/"
 USER_AGENT = "SoundWeave/1.0 (open music analytics; https://github.com/soundweave)"
+
+DEEZER_POP_HIT_TTL_SECONDS = 6 * 3600  # 6 hours strictly in memory
+DEEZER_POP_MISS_TTL_SECONDS = 15 * 60
+DEEZER_POP_MAX_ENTRIES = 4000
+
+_deezer_pop_lock = threading.Lock()
+_deezer_pop_cache: "OrderedDict[str, Tuple[int, Optional[int]]]" = OrderedDict()
 
 POPULARITY_BUCKETS: List[Tuple[str, int, int]] = [
     ("0–20 Underground", 0, 20),
@@ -51,9 +62,149 @@ def listenbrainz_recording_listens_to_popularity(total_listens: int) -> int:
 
 
 def fans_to_popularity(nb_fan: int) -> int:
-    """Ephemeral helper for in-memory Deezer discovery cards (never persisted to SQLite)."""
+    """Map Deezer global fan count onto a 1..100 log10 popularity index (strictly ephemeral; never persisted to SQLite).
+
+    Calibration points:
+      ~100 fans -> 8 | 1k -> 25 | 10k -> 42 | 100k -> 58 | 1M -> 75 | 5M -> 87 | 25M+ -> 100
+    """
     val = (math.log10(max(int(nb_fan), 10)) - 1.5) / 6.0 * 100.0
     return max(1, min(100, int(round(val))))
+
+
+def clear_deezer_popularity_cache() -> None:
+    with _deezer_pop_lock:
+        _deezer_pop_cache.clear()
+
+
+def _deezer_pop_cache_get(key: str, now_ts: int) -> Tuple[bool, Optional[int]]:
+    with _deezer_pop_lock:
+        entry = _deezer_pop_cache.get(key)
+        if entry is None:
+            return False, None
+        expires_at, pop = entry
+        if now_ts > expires_at:
+            _deezer_pop_cache.pop(key, None)
+            return False, None
+        _deezer_pop_cache.move_to_end(key)
+        return True, pop
+
+
+def _deezer_pop_cache_set(key: str, pop: Optional[int], ttl: int, now_ts: int) -> None:
+    with _deezer_pop_lock:
+        _deezer_pop_cache[key] = (now_ts + ttl, pop)
+        _deezer_pop_cache.move_to_end(key)
+        while len(_deezer_pop_cache) > DEEZER_POP_MAX_ENTRIES:
+            _deezer_pop_cache.popitem(last=False)
+
+
+def lookup_deezer_artist_popularity(
+    client: httpx.Client,
+    artist_name: str,
+) -> Tuple[Optional[int], bool]:
+    """Ephemerally query Deezer's free public API for an artist's global fan count -> 1..100 score.
+
+    Returns (popularity_or_None, network_ok). Never writes to SQLite.
+    """
+    cleaned = (artist_name or "").strip()
+    if not cleaned:
+        return None, True
+    try:
+        resp = client.get(
+            DEEZER_SEARCH_ARTIST_URL,
+            params={"q": cleaned, "limit": 6},
+            timeout=5.0,
+        )
+        if resp.status_code != 200:
+            return None, resp.status_code == 404
+        payload = resp.json()
+        if isinstance(payload, dict) and payload.get("error"):
+            return None, False
+        items = payload.get("data") or []
+        if not items:
+            return None, True
+
+        target_low = cleaned.lower()
+        target_alnum = _norm_compare(cleaned)
+
+        exact = [it for it in items if (it.get("name") or "").strip().lower() == target_low]
+        chosen = None
+        if exact:
+            chosen = max(exact, key=lambda x: int(x.get("nb_fan") or 0))
+        else:
+            alnum = [
+                it for it in items
+                if target_alnum and _norm_compare(it.get("name") or "") == target_alnum
+            ]
+            if alnum:
+                chosen = max(alnum, key=lambda x: int(x.get("nb_fan") or 0))
+            else:
+                first = items[0]
+                first_alnum = _norm_compare(first.get("name") or "")
+                if target_alnum and first_alnum and (
+                    target_alnum in first_alnum or first_alnum in target_alnum
+                ):
+                    chosen = first
+
+        if not chosen:
+            return None, True
+        return fans_to_popularity(int(chosen.get("nb_fan") or 0)), True
+    except Exception:
+        return None, False
+
+
+def resolve_ephemeral_deezer_popularity(
+    artists: List[Tuple[str, str]],
+    max_lookups: int = 80,
+    max_workers: int = 6,
+) -> Dict[str, int]:
+    """Resolve artist popularity on the fly via Deezer with a strictly in-memory TTL cache.
+
+    Never writes Deezer data to SQLite or disk.
+    """
+    dedup: Dict[str, str] = {}
+    for ak, aname in artists:
+        if ak and aname and ak not in dedup:
+            dedup[ak] = aname
+    if not dedup:
+        return {}
+
+    now_ts = int(time.time())
+    out: Dict[str, int] = {}
+    missing: List[Tuple[str, str]] = []
+
+    for ak, aname in dedup.items():
+        found, cached_pop = _deezer_pop_cache_get(ak, now_ts)
+        if found:
+            if cached_pop is not None:
+                out[ak] = cached_pop
+        elif len(missing) < max_lookups:
+            missing.append((ak, aname))
+
+    if not missing:
+        return out
+
+    try:
+        with httpx.Client(
+            headers={"User-Agent": USER_AGENT, "Accept": "application/json"},
+            timeout=5.0,
+        ) as client:
+            def _fetch_one(pair: Tuple[str, str]) -> Tuple[str, Optional[int], bool]:
+                ak, aname = pair
+                pop, ok = lookup_deezer_artist_popularity(client, aname)
+                return ak, pop, ok
+
+            workers = max(1, min(max_workers, len(missing)))
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                for ak, pop, ok in pool.map(_fetch_one, missing):
+                    if pop is not None:
+                        out[ak] = pop
+                        _deezer_pop_cache_set(ak, pop, DEEZER_POP_HIT_TTL_SECONDS, now_ts)
+                    elif ok:
+                        _deezer_pop_cache_set(ak, None, DEEZER_POP_MISS_TTL_SECONDS, now_ts)
+    except Exception:
+        pass
+
+    return out
 
 
 def lastfm_listeners_to_popularity(listeners: int) -> int:

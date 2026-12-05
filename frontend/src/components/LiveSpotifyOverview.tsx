@@ -394,7 +394,7 @@ export const LiveSpotifyOverview: React.FC<LiveSpotifyOverviewProps> = ({
                   {k.uniqueness_label} · avg pop <span className="mono">{k.avg_popularity}</span>
                 </>
               ) : (
-                "Sync to score via ListenBrainz"
+                "Sync to score on the fly via Deezer"
               )}
             </div>
           </div>
@@ -592,7 +592,7 @@ export const LiveSpotifyOverview: React.FC<LiveSpotifyOverviewProps> = ({
               </ResponsiveContainer>
             </div>
           ) : (
-            <div className="loading-state">Click Sync Live Data to score popularity via ListenBrainz.</div>
+            <div className="loading-state">Click Sync Live Data to score popularity on the fly via Deezer.</div>
           )}
         </div>
       </div>

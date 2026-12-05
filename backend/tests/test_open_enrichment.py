@@ -246,3 +246,51 @@ def test_entity_info_hydrates_open_catalog_bio_offline_without_network(tmp_path,
     assert info["short_description"] == "UK rock band"
     assert info["links"]["musicbrainz"] == "https://musicbrainz.org/artist/a74b1b7f-71a5-4011-9441-d0b5e4122711"
     assert "Open Catalog" in info["sources"]
+
+
+def test_ephemeral_deezer_popularity_caches_in_memory_and_never_writes_sqlite(tmp_path, monkeypatch):
+    _configure_three_tier_paths(tmp_path, monkeypatch)
+    db_mod.init_db()
+    popularity_mod.clear_deezer_popularity_cache()
+
+    calls = 0
+
+    def fake_handler(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        q = request.url.params.get("q", "").lower()
+        if "saya gray" in q:
+            return httpx.Response(200, json={"data": [{"name": "Saya Gray", "nb_fan": 4500}]})
+        if "radiohead" in q:
+            return httpx.Response(200, json={"data": [{"name": "Radiohead", "nb_fan": 4_500_000}]})
+        return httpx.Response(200, json={"data": []})
+
+    transport = httpx.MockTransport(fake_handler)
+    real_client_cls = httpx.Client
+    monkeypatch.setattr(
+        popularity_mod.httpx,
+        "Client",
+        lambda *a, **kw: real_client_cls(*a, **{**kw, "transport": transport}),
+    )
+
+    first = popularity_mod.resolve_ephemeral_deezer_popularity(
+        [("saya gray", "Saya Gray"), ("radiohead", "Radiohead")],
+        max_lookups=10,
+        max_workers=2,
+    )
+    assert calls == 2
+    assert first["saya gray"] < 45
+    assert 80 <= first["radiohead"] < 95
+
+    # Second call MUST hit in-memory cache with zero HTTP calls
+    second = popularity_mod.resolve_ephemeral_deezer_popularity(
+        [("saya gray", "Saya Gray"), ("radiohead", "Radiohead")],
+        max_lookups=10,
+    )
+    assert calls == 2
+    assert second == first
+
+    # Zero rows persisted to Runtime Cache
+    with db_mod.db_session() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM rtcache.rt_artist_metadata").fetchone()[0] == 0
+

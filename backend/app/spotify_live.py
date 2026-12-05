@@ -12,7 +12,12 @@ from .artwork import build_artwork_url
 from .db import db_session, resolve_artists
 from .graph import _label_propagation_communities
 from .ingest import normalize_key, parse_timestamp
-from .popularity import compute_uniqueness_profile, ensure_artists_popularity, uniqueness_tier_label
+from .popularity import (
+    compute_uniqueness_profile,
+    ensure_artists_popularity,
+    resolve_ephemeral_deezer_popularity,
+    uniqueness_tier_label,
+)
 from .spotify_auth import (
     SPOTIFY_API_BASE,
     SpotifyAuthError,
@@ -460,7 +465,8 @@ def get_live_overview(
             if ak and a.get("genres"):
                 sp_artist_genres_by_key.setdefault(ak, list(a["genres"]))
 
-    # Backfill global artist popularity via Open Catalog + Runtime Cache (MusicBrainz/ListenBrainz) when Spotify omits popularity
+    # Backfill global artist popularity ephemerally on the fly via Deezer (in-memory TTL only, zero SQLite writes)
+    # Falls back to Open Catalog ListenBrainz only if Deezer is completely unreachable.
     artist_pairs_for_pop: List[Tuple[str, str]] = []
     for a in raw_artists:
         ak = normalize_key(a.get("name"))
@@ -473,7 +479,14 @@ def get_live_overview(
         if ak and aname and not isinstance(t.get("popularity"), (int, float)):
             artist_pairs_for_pop.append((ak, str(aname)))
 
-    fallback_pops = ensure_artists_popularity(artist_pairs_for_pop, max_lookups=55) if artist_pairs_for_pop else {}
+    fallback_pops: Dict[str, int] = {}
+    used_deezer_pop = False
+    if artist_pairs_for_pop:
+        fallback_pops = resolve_ephemeral_deezer_popularity(artist_pairs_for_pop, max_lookups=60)
+        if fallback_pops:
+            used_deezer_pop = True
+        else:
+            fallback_pops = ensure_artists_popularity(artist_pairs_for_pop, max_lookups=25)
 
     # ── Top Artists ──────────────────────────────────────────────────────────
     artists_out: List[Dict[str, Any]] = []
@@ -766,7 +779,11 @@ def get_live_overview(
             "uniqueness_label": uniqueness_profile["uniqueness_label"],
             "obscurity_score": uniqueness_profile["obscurity_score"],
             "genre_diversity_score": uniqueness_profile["genre_diversity_score"],
-            "popularity_source": "spotify" if any(isinstance(a.get("popularity"), (int, float)) for a in raw_artists) else ("listenbrainz" if avg_popularity is not None else None),
+            "popularity_source": (
+                "spotify"
+                if any(isinstance(a.get("popularity"), (int, float)) for a in raw_artists)
+                else ("deezer" if used_deezer_pop else ("listenbrainz" if avg_popularity is not None else None))
+            ),
             "new_discoveries_count": new_discoveries,
             "median_release_year": median_year,
             "avg_release_year": avg_year,

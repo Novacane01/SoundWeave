@@ -62,6 +62,7 @@ import {
 } from "./timelineSliceState";
 import {
   distToSegment,
+  drawAudioWaveformBubble,
   drawEntityNode,
   easeOutCubic,
   getNodeRingColor,
@@ -630,7 +631,7 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
     }
     const start = performance.now();
     const tick = (now: number) => {
-      audioPulsePhaseRef.current = ((now - start) % 1200) / 1200;
+      audioPulsePhaseRef.current = (now - start) / 1000;
       drawRef.current();
       pulseRafRef.current = requestAnimationFrame(tick);
     };
@@ -1041,15 +1042,16 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
 
       // 3. Satellite nodes + Center focused node
       for (const sat of wings) {
+        const satColor = getNodeRingColor(sat.node, colorBy);
         if (playingNodeId === sat.node.id) {
-          const p = audioPulsePhaseRef.current;
-          ctx.save();
-          ctx.beginPath();
-          ctx.arc(sat.x, sat.y, sat.radius + (4 + p * 18) / Math.sqrt(Math.max(0.45, k)), 0, Math.PI * 2);
-          ctx.strokeStyle = `rgba(30, 215, 96, ${(1 - p) * 0.78})`;
-          ctx.lineWidth = 2.4 / Math.sqrt(Math.max(0.45, k));
-          ctx.stroke();
-          ctx.restore();
+          drawAudioWaveformBubble(ctx, {
+            x: sat.x,
+            y: sat.y,
+            radius: sat.radius,
+            color: satColor,
+            timeSec: audioPulsePhaseRef.current,
+            zoomK: k,
+          });
         }
         drawEntityNode(ctx, {
           x: sat.x,
@@ -1057,7 +1059,7 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
           radius: sat.radius,
           node: sat.node,
           nodeType,
-          ringColor: getNodeRingColor(sat.node, colorBy),
+          ringColor: satColor,
           imgCache: imgCacheRef.current,
           isFocused: false,
           isHovered: hoveredNodeId === sat.node.id,
@@ -1068,15 +1070,17 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
         });
       }
 
+      const centerColor = getNodeRingColor(center.node, colorBy);
       if (playingNodeId === center.node.id) {
-        const p = audioPulsePhaseRef.current;
-        ctx.save();
-        ctx.beginPath();
-        ctx.arc(center.x, center.y, center.radius + (6 + p * 22) / Math.sqrt(Math.max(0.45, k)), 0, Math.PI * 2);
-        ctx.strokeStyle = `rgba(30, 215, 96, ${(1 - p) * 0.8})`;
-        ctx.lineWidth = 2.6 / Math.sqrt(Math.max(0.45, k));
-        ctx.stroke();
-        ctx.restore();
+        drawAudioWaveformBubble(ctx, {
+          x: center.x,
+          y: center.y,
+          radius: center.radius,
+          color: centerColor,
+          timeSec: audioPulsePhaseRef.current,
+          zoomK: k,
+          prominent: true,
+        });
       }
 
       drawEntityNode(ctx, {
@@ -1085,7 +1089,7 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
         radius: center.radius,
         node: center.node,
         nodeType,
-        ringColor: getNodeRingColor(center.node, colorBy),
+        ringColor: centerColor,
         imgCache: imgCacheRef.current,
         isFocused: true,
         isHovered: hoveredNodeId === center.node.id,
@@ -1147,15 +1151,16 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
         node.radius >= 15 ||
         k >= 1.2;
 
+      const nodeColor = getNodeRingColor(node, colorBy);
       if (playingNodeId === node.id) {
-        const p = audioPulsePhaseRef.current;
-        ctx.save();
-        ctx.beginPath();
-        ctx.arc(node.x, node.y, node.radius + (4 + p * 18) / Math.sqrt(Math.max(0.45, k)), 0, Math.PI * 2);
-        ctx.strokeStyle = `rgba(30, 215, 96, ${(1 - p) * 0.8})`;
-        ctx.lineWidth = 2.4 / Math.sqrt(Math.max(0.45, k));
-        ctx.stroke();
-        ctx.restore();
+        drawAudioWaveformBubble(ctx, {
+          x: node.x,
+          y: node.y,
+          radius: node.radius,
+          color: nodeColor,
+          timeSec: audioPulsePhaseRef.current,
+          zoomK: k,
+        });
       }
 
       drawEntityNode(ctx, {
@@ -1164,7 +1169,7 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
         radius: node.radius,
         node,
         nodeType,
-        ringColor: getNodeRingColor(node, colorBy),
+        ringColor: nodeColor,
         imgCache: imgCacheRef.current,
         isFocused: false,
         isHovered: isHov,
@@ -1590,15 +1595,15 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
       {showLiveSpotify && activeEdgeMode === "session" && (graphData?.stats.edge_count ?? 0) < 3 && (
         <div className="notice-banner" style={{ marginBottom: 0 }}>
           <div>
-            <strong>Recent Sessions graph uses your locally archived Spotify plays</strong> ({liveRecentPlaysCount} archived so far).
-            Switch to <strong>Shared Genres</strong> or <strong>Window Momentum</strong> for a rich live graph right now, or keep syncing over time to grow session links.
+            <strong>Sessions graph uses your locally archived Spotify plays</strong> ({liveRecentPlaysCount} archived so far).
+            Switch to <strong>Genres</strong> or <strong>Era</strong> for a rich live graph right now, or keep syncing over time to grow session links.
           </div>
           <div style={{ display: "flex", gap: 8, flexShrink: 0 }}>
             <button className="btn btn-primary" onClick={() => setLiveEdgeMode("genre")}>
-              Shared Genres
+              Genres
             </button>
             <button className="btn" onClick={() => setLiveEdgeMode("era")}>
-              Window Momentum
+              Era
             </button>
           </div>
         </div>
@@ -1691,7 +1696,7 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
                   onClick={() => setActiveEdgeMode("session")}
                   style={{ fontSize: 11.5 }}
                 >
-                  {showLiveSpotify ? "Recent" : "Sessions"}
+                  Sessions
                 </button>
               </Tooltip>
               <Tooltip
@@ -1706,7 +1711,7 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
                   onClick={() => setActiveEdgeMode("era")}
                   style={{ fontSize: 11.5 }}
                 >
-                  {showLiveSpotify ? "Momentum" : "Era"}
+                  Era
                 </button>
               </Tooltip>
               <Tooltip content="Connects nodes sharing overlapping subgenre & broad genre tags.">

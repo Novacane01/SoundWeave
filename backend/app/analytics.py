@@ -8,7 +8,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from .artwork import build_artwork_url
 from .db import am_expr, artist_meta_joins, db_session
-from .popularity import compute_uniqueness_profile
+from .popularity import compute_uniqueness_profile, resolve_ephemeral_deezer_popularity
 
 
 @dataclass
@@ -246,12 +246,22 @@ def get_overview(f: FilterParams) -> Dict[str, Any]:
             params,
         ).fetchall()
 
+    # Resolve top artists' popularity ephemerally on the fly via Deezer (in-memory TTL only, zero SQLite writes)
+    # Fall back cleanly to Open Catalog ListenBrainz only if Deezer is completely unreachable (offline).
+    top_pop_pairs = [
+        (r["artist_key"], r["name"])
+        for r in artist_pop_rows[:80]
+        if r["artist_key"] and r["name"]
+    ]
+    deezer_pops = resolve_ephemeral_deezer_popularity(top_pop_pairs, max_lookups=80)
+    use_deezer = len(deezer_pops) > 0
+
     weighted_artists = [
         {
             "artist_key": r["artist_key"],
             "name": r["name"],
             "weight": float(r["hours"] or r["plays"] or 0),
-            "popularity": r["popularity"],
+            "popularity": deezer_pops.get(r["artist_key"]) if use_deezer else r["popularity"],
             "primary_genre": r["primary_genre"],
             "image_url": build_artwork_url("artist", r["name"]),
             "plays": int(r["plays"] or 0),
@@ -1427,6 +1437,17 @@ def get_entity_detail(f: FilterParams, entity_type: str, key: str) -> Dict[str, 
     elif entity_type == "track":
         entity_image_url = build_artwork_url("track", summary["track_name"] or key, summary["artist_name"])
 
+    resolved_pop: Optional[int] = None
+    if entity_type != "genre":
+        ak = summary["artist_key"]
+        aname = summary["artist_name"]
+        if ak and aname:
+            dz_single = resolve_ephemeral_deezer_popularity([(ak, aname)], max_lookups=1)
+            if ak in dz_single:
+                resolved_pop = dz_single[ak]
+        if resolved_pop is None and summary["popularity"] is not None:
+            resolved_pop = int(summary["popularity"])
+
     return {
         "entity_type": entity_type,
         "key": key,
@@ -1434,7 +1455,7 @@ def get_entity_detail(f: FilterParams, entity_type: str, key: str) -> Dict[str, 
         "subtitle": subtitle,
         "image_url": entity_image_url,
         "release_year": summary["release_year"] if entity_type == "track" else None,
-        "popularity": int(summary["popularity"]) if summary["popularity"] is not None and entity_type != "genre" else None,
+        "popularity": resolved_pop,
         "primary_genre": summary["primary_genre"] or "Unclassified" if entity_type != "genre" else key,
         "broad_genres": json.loads(summary["broad_genres_json"] or "[]") if summary["broad_genres_json"] and entity_type != "genre" else [],
         "raw_genres": json.loads(summary["raw_genres_json"] or "[]") if summary["raw_genres_json"] and entity_type != "genre" else [],

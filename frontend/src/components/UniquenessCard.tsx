@@ -43,7 +43,7 @@ export const UniquenessCard: React.FC<UniquenessCardProps> = ({
               <Compass size={16} color="#38bdf8" /> Taste Uniqueness &amp; Obscurity Index
             </h3>
             <p className="card-sub">
-              Combines global artist obscurity (75%) + broad genre diversity (25%) using CC0 ListenBrainz global listener counts
+              Combines global artist obscurity (75%) + broad genre diversity (25%) using on-the-fly Deezer global fan counts (in-memory only)
             </p>
           </div>
           <span className="pill">Not Scored Yet</span>
@@ -78,7 +78,9 @@ export const UniquenessCard: React.FC<UniquenessCardProps> = ({
   const sourceLabel =
     popularitySource === "spotify"
       ? "Spotify Popularity"
-      : "ListenBrainz Global Listener Index (CC0, 1–100 log scale)";
+      : popularitySource === "listenbrainz"
+        ? "ListenBrainz Global Listener Index (CC0 offline fallback)"
+        : "Deezer Global Fan Index (on-the-fly, 1–100 log scale)";
 
   return (
     <div className="card">

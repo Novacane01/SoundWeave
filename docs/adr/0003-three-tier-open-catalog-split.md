@@ -12,6 +12,6 @@ SoundWeave previously stored personal listening history, OAuth secrets, and thir
 ## Consequences
 
 - New users get instantaneous genre, ListenBrainz popularity, alias matching, and biographical context (origin, active years, artist type) for the top 100k global artists with zero API calls, and zero personal data is ever mixed into committed files.
-- All persisted popularity scores standardize on ListenBrainz (CC0, log-scaled 1–100) across both the **Open Catalog** and **Runtime Cache**, eliminating mixed-provider scale distortion.
+- Popularity for Taste Uniqueness & Entity Drawer resolves ephemerally on the fly via Deezer's public fan index (strictly in-memory TTL cache, zero Deezer rows written to SQLite) for well-calibrated mainstream-to-underground spread, falling back offline to **Open Catalog** ListenBrainz CC0 listener counts (which also power global catalog ranking and name-collision resolution).
 - Artist portraits and album covers resolve lazily through an in-memory TTL artwork endpoint (Deezer / Cover Art Archive / Wikimedia) rather than writing proprietary CDN URLs to disk, keeping the persistence layer ready for future public self-hosting.
 - Personal `genre_overrides.json` rules layer via a small override table in the **Personal Store** rather than mutating shared catalog rows in-place, and existing local `spotify_stats.db` installations migrate automatically on startup while preserving the legacy file as a backup.
