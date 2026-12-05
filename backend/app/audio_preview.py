@@ -91,21 +91,31 @@ def _preview_for_artist(client: httpx.Client, artist_name: str) -> Optional[Dict
     if not cleaned:
         return None
 
-    # 1. Exact artist lookup -> #1 top track
+    # 1. Exact artist lookup (break ties by highest nb_fan) -> #1 top track by this artist
     search = _deezer_get(client, "/search/artist", params={"q": cleaned, "limit": 6})
     artists = (search or {}).get("data") or []
     target_norm = _norm(cleaned)
-    chosen = None
-    for cand in artists:
-        if _norm(cand.get("name") or "") == target_norm:
-            chosen = cand
-            break
-    if not chosen and artists:
-        chosen = artists[0]
+    exact_matches = [cand for cand in artists if target_norm and _norm(cand.get("name") or "") == target_norm]
+    if exact_matches:
+        chosen = max(exact_matches, key=lambda c: int(c.get("nb_fan") or 0))
+    else:
+        chosen = artists[0] if artists else None
 
     if chosen and chosen.get("id"):
-        top = _deezer_get(client, f"/artist/{chosen['id']}/top", params={"limit": 6})
-        for tr in (top or {}).get("data") or []:
+        chosen_id = chosen["id"]
+        top = _deezer_get(client, f"/artist/{chosen_id}/top", params={"limit": 15})
+        top_tracks = (top or {}).get("data") or []
+
+        # Pass 1: Prefer tracks where the requested artist is the primary artist (skip features/collabs by others)
+        for tr in top_tracks:
+            tr_artist = tr.get("artist") or {}
+            if tr_artist.get("id") == chosen_id or (target_norm and _norm(tr_artist.get("name") or "") == target_norm):
+                found = _extract_track_preview(tr)
+                if found:
+                    return found
+
+        # Pass 2: Fallback to any playable track on the artist's top list (e.g. featured-only vocalists)
+        for tr in top_tracks:
             found = _extract_track_preview(tr)
             if found:
                 return found
