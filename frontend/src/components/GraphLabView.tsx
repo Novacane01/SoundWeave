@@ -2154,18 +2154,6 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
                   Genres
                 </button>
               </Tooltip>
-              {!showLiveSpotify && (
-                <Tooltip content="Directed intentional transitions (A → B): shows what you actively chose to play next after listening to an entity, ranked by Directed Lift.">
-                  <button
-                    type="button"
-                    className={`seg-btn ${activeEdgeMode === "transition" ? "active" : ""}`}
-                    onClick={() => setActiveEdgeMode("transition")}
-                    style={{ fontSize: 11.5 }}
-                  >
-                    Transitions
-                  </button>
-                </Tooltip>
-              )}
               <Tooltip
                 content={
                   showLiveSpotify
@@ -2182,6 +2170,18 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
                   Era
                 </button>
               </Tooltip>
+              {!showLiveSpotify && (
+                <Tooltip content="Directed intentional transitions (A → B): shows what you actively chose to play next after listening to an entity, ranked by Directed Lift.">
+                  <button
+                    type="button"
+                    className={`seg-btn ${activeEdgeMode === "transition" ? "active" : ""}`}
+                    onClick={() => setActiveEdgeMode("transition")}
+                    style={{ fontSize: 11.5 }}
+                  >
+                    Transitions
+                  </button>
+                </Tooltip>
+              )}
             </div>
 
             <div style={{ position: "relative" }}>

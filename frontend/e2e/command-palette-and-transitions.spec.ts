@@ -52,14 +52,14 @@ test.describe("Command Palette and Directed Intentional Transitions", () => {
     await page.keyboard.press("Enter");
     await expect(page.locator(".graph-stage-shell")).toBeVisible();
 
-    // Static Export edge tabs must be ordered: Genres | Transitions | Era (Genres active by default)
+    // Static Export edge tabs must be ordered: Genres | Era | Transitions (Genres active by default)
     const edgeButtons = page.locator(".graph-hud-col-left .seg-control").nth(1).locator("button.seg-btn");
-    await expect(edgeButtons).toHaveText(["Genres", "Transitions", "Era"]);
+    await expect(edgeButtons).toHaveText(["Genres", "Era", "Transitions"]);
     await expect(edgeButtons.nth(0)).toHaveClass(/active/);
 
     // Switch to Transitions tab and wait for directed graph data to hydrate
-    await edgeButtons.nth(1).click();
-    await expect(edgeButtons.nth(1)).toHaveClass(/active/);
+    await edgeButtons.nth(2).click();
+    await expect(edgeButtons.nth(2)).toHaveClass(/active/);
     await expect(page.locator(".graph-hud-col-left .pill", { hasText: "nodes" })).not.toContainText("0 nodes");
     await expect(page.locator(".graph-hud-col-left .pill", { hasText: "Updating" })).toBeHidden();
 
