@@ -1571,7 +1571,7 @@ input[type="checkbox"] {
   display: flex;
   flex-direction: column;
   gap: 5px;
-  max-height: 268px;
+  max-height: 280px;
 }
 
 .help-item-title {
@@ -1591,7 +1591,6 @@ input[type="checkbox"] {
   line-height: 1.55;
   max-width: 68ch;
   overflow-y: auto;
-  overscroll-behavior: contain;
   padding-inline-end: 4px;
 }
 
