@@ -653,10 +653,30 @@ export const HelpView: React.FC<HelpViewProps> = ({ onNavigateTab }) => {
               <code className="mono">A → B</code> transition between immediately adjacent runs within the{" "}
               <strong>Session Gap</strong> whenever you entered <code className="mono">B</code> outside of shuffle.{" "}
               <strong>Deliberate Picks</strong> (default in <em>Tune</em>) counts active selections (click, play,
-              replay), while <strong>All Non-Shuffle</strong> adds queued tracks, ordered playlists, and Next skips.
-              Edges are ranked by smoothed Directed Lift and display exact counts plus conditional share{" "}
-              <code className="mono">P(B | A)</code>; <strong>Focus View</strong> arranges neighbors into{" "}
-              <strong>Played Before</strong> (left) and <strong>Chose Next</strong> (right) flow wings:
+              replay), while <strong>All Non-Shuffle</strong> adds queued tracks, ordered playlists, and Next skips.{" "}
+              <strong>Focus View</strong> arranges neighbors into <strong>Played Before</strong> (left) and{" "}
+              <strong>Chose Next</strong> (right) flow wings. Each transition displays three distinct metrics:
+              <ul style={{ margin: "6px 0 6px 18px", padding: 0, lineHeight: 1.55 }}>
+                <li>
+                  <strong>Count (<code className="mono">N×</code>):</strong> Exact number of times you intentionally
+                  switched from <code className="mono">A</code> directly to <code className="mono">B</code>.
+                </li>
+                <li>
+                  <strong>Switch Rate (<code className="mono">P(B | A)</code>):</strong> Shown as the right-hand{" "}
+                  <code className="mono">%</code> in the Inspector&apos;s <em>Links</em> tab — the share of all
+                  intentional switches leaving <code className="mono">A</code> that went to <code className="mono">B</code>{" "}
+                  (outbound shares from <code className="mono">A</code> always sum to ≤ 100%).
+                </li>
+                <li>
+                  <strong>Directed Lift (<code className="mono">N× lift</code>) &amp; Normalized Edge Strength:</strong>{" "}
+                  Lift measures how much more often you choose <code className="mono">B</code> after{" "}
+                  <code className="mono">A</code> compared to <code className="mono">B</code>&apos;s overall frequency,
+                  so signature taste shifts stand out over globally top-played artists. SoundWeave rescales every
+                  edge&apos;s lift score relative to the single strongest edge in the current graph onto a{" "}
+                  <code className="mono">0.00–1.00</code> (<code className="mono">0%–100%</code>) <strong>Strength</strong>{" "}
+                  scale that controls line thickness and pruning:
+                </li>
+              </ul>
               <div className="help-formula">
                 score(A → B) = (count(A → B) / √((out_A + 2) × (in_B + 2))) × ln(1 + count(A → B))
               </div>
@@ -694,12 +714,14 @@ export const HelpView: React.FC<HelpViewProps> = ({ onNavigateTab }) => {
           </div>
 
           <div className="help-item">
-            <div className="help-item-title">Top Nodes, Min Plays &amp; Edge Threshold</div>
+            <div className="help-item-title">Top Nodes, Min Plays &amp; Edge Min (Normalized Edge Strength)</div>
             <div className="help-item-desc">
               <strong>Top Nodes</strong> (20–150) caps how many most-played nodes enter the graph. <strong>Min Plays</strong>{" "}
-              filters out rarely played items. <strong>Edge Threshold</strong> (0.04–0.75) hides weaker links; raising it
-              sharpens tight sub-clusters, while lowering it reveals looser bridges. Each node is capped at its top 6
-              strongest edges to prevent hairballs.
+              filters out rarely played items. <strong>Edge Min</strong> (<code className="mono">0.04–0.75</code>) is a
+              cutoff on <strong>Normalized Edge Strength</strong> (<code className="mono">0.00–1.00</code>, where{" "}
+              <code className="mono">1.00</code> is the strongest edge in the active view): lowering it reveals subtle,
+              occasional bridges between clusters, while raising it prunes weaker links so only your strongest signature
+              connections remain. Each node is also capped at its top 6 strongest edges to prevent hairballs.
             </div>
           </div>
 

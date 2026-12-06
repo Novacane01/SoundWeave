@@ -192,6 +192,39 @@ function getMutualControlPoint(sx: number, sy: number, tx: number, ty: number): 
   };
 }
 
+/**
+ * Finds the exact point on quadratic Bézier (p0 -> ctrl -> p2) at `distFromEnd`
+ * pixels from `p2`, together with the analytical curve tangent angle at that point.
+ */
+function findQuadPointAtEndDistance(
+  x0: number,
+  y0: number,
+  cx: number,
+  cy: number,
+  x2: number,
+  y2: number,
+  distFromEnd: number
+): { x: number; y: number; angle: number } {
+  let lo = 0;
+  let hi = 1;
+  for (let i = 0; i < 14; i++) {
+    const mid = (lo + hi) * 0.5;
+    const p = quadPoint(x0, y0, cx, cy, x2, y2, mid);
+    const d = Math.hypot(p.x - x2, p.y - y2);
+    if (d > distFromEnd) {
+      lo = mid;
+    } else {
+      hi = mid;
+    }
+  }
+  const t = (lo + hi) * 0.5;
+  const pt = quadPoint(x0, y0, cx, cy, x2, y2, t);
+  // Derivative of quadratic Bézier: B'(t) = 2(1-t)(P1 - P0) + 2t(P2 - P1)
+  const dtx = 2 * (1 - t) * (cx - x0) + 2 * t * (x2 - cx);
+  const dty = 2 * (1 - t) * (cy - y0) + 2 * t * (y2 - cy);
+  return { x: pt.x, y: pt.y, angle: Math.atan2(dty, dtx) };
+}
+
 const MINIMAP_PREF_KEY = "soundweave_graph_show_minimap";
 
 export const GraphLabView: React.FC<GraphLabViewProps> = ({
@@ -1285,21 +1318,24 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
         ctx.lineWidth = (hot ? 3.4 : 1.4 + w * 2.3) / Math.sqrt(k);
         ctx.stroke();
 
-        // Directional arrowhead on Focus View spokes
+        // Directional arrowhead seated directly on the quadratic Bézier spoke
         if (isDirected && animP > 0.3) {
           const endRadius = isInbound ? center.radius : sat.radius;
-          const tdx = endX - cx;
-          const tdy = endY - cy;
-          const tdist = Math.hypot(tdx, tdy) || 1;
-          const tipX = endX - (tdx / tdist) * (endRadius + 5);
-          const tipY = endY - (tdy / tdist) * (endRadius + 5);
-          const arrowAngle = Math.atan2(tdy, tdx);
+          const arrowTip = findQuadPointAtEndDistance(
+            startX,
+            startY,
+            cx,
+            cy,
+            endX,
+            endY,
+            endRadius + 5
+          );
           const arrowSize = (hot ? 11 : 8.5) / Math.pow(k, 0.35);
           drawArrowhead(
             ctx,
-            tipX,
-            tipY,
-            arrowAngle,
+            arrowTip.x,
+            arrowTip.y,
+            arrowTip.angle,
             arrowSize,
             hot ? endCol : hexToRgba(endCol, Math.min(0.95, spokeAlpha + 0.25))
           );
@@ -1486,16 +1522,18 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
       ctx.stroke();
 
       if (isDirected) {
-        const refX = ctrl ? ctrl.cx : s.x;
-        const refY = ctrl ? ctrl.cy : s.y;
-        const adx = t.x - refX;
-        const ady = t.y - refY;
-        const adist = Math.hypot(adx, ady) || 1;
-        const tipX = t.x - (adx / adist) * (t.radius + 4);
-        const tipY = t.y - (ady / adist) * (t.radius + 4);
-        const arrowAngle = Math.atan2(ady, adx);
         const arrowSize = (isHovEdge ? 10.5 : 7 + link.weight * 2.5) / Math.pow(k, 0.35);
-        drawArrowhead(ctx, tipX, tipY, arrowAngle, arrowSize, arrowFill);
+        if (ctrl) {
+          const arrowTip = findQuadPointAtEndDistance(s.x, s.y, ctrl.cx, ctrl.cy, t.x, t.y, t.radius + 4);
+          drawArrowhead(ctx, arrowTip.x, arrowTip.y, arrowTip.angle, arrowSize, arrowFill);
+        } else {
+          const adx = t.x - s.x;
+          const ady = t.y - s.y;
+          const adist = Math.hypot(adx, ady) || 1;
+          const tipX = t.x - (adx / adist) * (t.radius + 4);
+          const tipY = t.y - (ady / adist) * (t.radius + 4);
+          drawArrowhead(ctx, tipX, tipY, Math.atan2(ady, adx), arrowSize, arrowFill);
+        }
       }
     }
     ctx.globalAlpha = 1;
@@ -3105,7 +3143,7 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
             </div>
             <div style={{ color: hoveredEdge.isCrossLink ? "var(--accent-cyan)" : viewMode === "focus" ? readableAccent : "var(--accent)", fontSize: 11, marginTop: 2 }}>
               {hoveredEdge.isCrossLink ? "Neighbor Cross-Link · " : ""}
-              {hoveredEdge.context} · {Math.round(hoveredEdge.weight * 100)}%
+              {hoveredEdge.context} · {hoveredEdge.directed ? `Strength ${Math.round(hoveredEdge.weight * 100)}%` : `${Math.round(hoveredEdge.weight * 100)}%`}
             </div>
             {hoveredEdge.reverseContext && (
               <div style={{ color: "var(--ink-secondary)", fontSize: 10.5, marginTop: 2 }}>
@@ -3432,11 +3470,11 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
                                       )}
                                     </div>
                                     <div style={{ fontSize: 11, color: "var(--ink-muted)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                                      {nb.context} · {target.primary_genre}
+                                      {nb.raw_count}×{nb.lift != null ? ` · ${nb.lift.toFixed(1)}× lift` : ""} · {target.primary_genre}
                                     </div>
                                   </div>
                                   <span className="mono" style={{ fontSize: 11.5, color: readableAccent, fontWeight: 600, flexShrink: 0 }}>
-                                    {Math.round(nb.weight * 100)}% {group.arrow}
+                                    {Math.round(nb.share_pct ?? 0)}% {group.arrow}
                                   </span>
                                 </button>
                               );
