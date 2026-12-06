@@ -466,6 +466,17 @@ a {
   white-space: nowrap;
 }
 
+.filter-group-disabled {
+  opacity: 0.44;
+}
+
+.filter-group-disabled input,
+.filter-group-disabled select,
+.filter-group-disabled button,
+.filter-group-disabled label {
+  cursor: not-allowed;
+}
+
 .main-scroll {
   flex: 1;
   overflow-y: auto;

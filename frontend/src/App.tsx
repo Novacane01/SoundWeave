@@ -447,6 +447,8 @@ export default function App() {
               minDateBound={activeDataset.min_ts?.slice(0, 10) || ""}
               maxDateBound={activeDataset.max_ts?.slice(0, 10) || ""}
               availableBroadGenres={broadGenres}
+              isLiveSpotifyScope={scopeMode === "last12m" && Boolean(spotifyStatus?.connected)}
+              isDateLockedToLast12m={scopeMode === "last12m"}
               onChange={setFilters}
               onReset={handleResetFilters}
               onRefresh={handleRefreshData}
