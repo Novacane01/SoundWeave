@@ -652,16 +652,36 @@ export const HelpView: React.FC<HelpViewProps> = ({ onNavigateTab }) => {
               <span className="pill">Directed Lift</span>
             </div>
             <div className="help-item-desc">
-              Collapses consecutive plays into runs and links adjacent runs (<code className="mono">A → B</code>)
-              within the <strong>Session Gap</strong> when <code className="mono">B</code> starts outside shuffle (
-              <em>Deliberate Picks</em> = click/play/replay; <em>All Non-Shuffle</em> adds queues, playlists &amp; Next
-              skips). <strong>Focus View</strong> splits neighbors into <em>Played Before</em> (left) and{" "}
-              <em>Chose Next</em> (right). Metrics: <strong>Count (<code className="mono">N×</code>)</strong>,{" "}
-              <strong>Switch Rate (<code className="mono">P(B | A)</code>)</strong> on the Inspector right (outbound
-              shares sum to ≤ 100%), and <strong>Directed Lift (<code className="mono">N× lift</code>)</strong> rescaled
-              to <code className="mono">0–100%</code> <strong>Strength</strong> for thickness &amp; pruning:
+              Collapses consecutive plays of the same entity into runs and records a directed{" "}
+              <code className="mono">A → B</code> transition between immediately adjacent runs within the{" "}
+              <strong>Session Gap</strong> whenever you entered <code className="mono">B</code> outside of shuffle.{" "}
+              <strong>Deliberate Picks</strong> (default in <em>Tune</em>) counts active selections (click, play,
+              replay), while <strong>All Non-Shuffle</strong> adds queued tracks, ordered playlists, and Next skips.{" "}
+              <strong>Focus View</strong> arranges neighbors into <strong>Played Before</strong> (left) and{" "}
+              <strong>Chose Next</strong> (right) flow wings. Each transition displays three distinct metrics:
+              <ul style={{ margin: "6px 0 6px 18px", padding: 0, lineHeight: 1.55 }}>
+                <li>
+                  <strong>Count (<code className="mono">N×</code>):</strong> Exact number of times you intentionally
+                  switched from <code className="mono">A</code> directly to <code className="mono">B</code>.
+                </li>
+                <li>
+                  <strong>Switch Rate (<code className="mono">P(B | A)</code>):</strong> Shown as the right-hand{" "}
+                  <code className="mono">%</code> in the Inspector&apos;s <em>Links</em> tab — the share of all
+                  intentional switches leaving <code className="mono">A</code> that went to <code className="mono">B</code>{" "}
+                  (outbound shares from <code className="mono">A</code> always sum to ≤ 100%).
+                </li>
+                <li>
+                  <strong>Directed Lift (<code className="mono">N× lift</code>) &amp; Normalized Edge Strength:</strong>{" "}
+                  Lift measures how much more often you choose <code className="mono">B</code> after{" "}
+                  <code className="mono">A</code> compared to <code className="mono">B</code>&apos;s overall frequency,
+                  so signature taste shifts stand out over globally top-played artists. SoundWeave rescales every
+                  edge&apos;s lift score relative to the single strongest edge in the current graph onto a{" "}
+                  <code className="mono">0.00–1.00</code> (<code className="mono">0%–100%</code>) <strong>Strength</strong>{" "}
+                  scale that controls line thickness and pruning:
+                </li>
+              </ul>
               <div className="help-formula">
-                score(A → B) = (count / √((out_A + 2) × (in_B + 2))) × ln(1 + count)
+                score(A → B) = (count(A → B) / √((out_A + 2) × (in_B + 2))) × ln(1 + count(A → B))
               </div>
             </div>
           </div>
