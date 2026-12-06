@@ -50,6 +50,25 @@ function compareEdges(a: DirectedEdgeLike, b: DirectedEdgeLike): number {
   return b.raw_count - a.raw_count;
 }
 
+function toNeighborItem(
+  nodeId: string,
+  direction: "inbound" | "outbound",
+  edge: DirectedEdgeLike,
+  reverse?: DirectedEdgeLike
+): DirectedNeighborItem {
+  return {
+    nodeId,
+    direction,
+    weight: edge.weight,
+    raw_count: edge.raw_count,
+    context: edge.context,
+    share_pct: edge.share_pct,
+    lift: edge.lift,
+    mutual: Boolean(reverse),
+    reverse,
+  };
+}
+
 export function partitionDirectedNeighbors(
   focusId: string,
   edges: DirectedEdgeLike[],
@@ -74,37 +93,11 @@ export function partitionDirectedNeighbors(
 
   const outbound: DirectedNeighborItem[] = Array.from(outByTarget.values())
     .sort(compareEdges)
-    .map((e) => {
-      const rev = inBySource.get(e.target);
-      return {
-        nodeId: e.target,
-        direction: "outbound",
-        weight: e.weight,
-        raw_count: e.raw_count,
-        context: e.context,
-        share_pct: e.share_pct,
-        lift: e.lift,
-        mutual: Boolean(rev),
-        reverse: rev,
-      };
-    });
+    .map((e) => toNeighborItem(e.target, "outbound", e, inBySource.get(e.target)));
 
   const inbound: DirectedNeighborItem[] = Array.from(inBySource.values())
     .sort(compareEdges)
-    .map((e) => {
-      const rev = outByTarget.get(e.source);
-      return {
-        nodeId: e.source,
-        direction: "inbound",
-        weight: e.weight,
-        raw_count: e.raw_count,
-        context: e.context,
-        share_pct: e.share_pct,
-        lift: e.lift,
-        mutual: Boolean(rev),
-        reverse: rev,
-      };
-    });
+    .map((e) => toNeighborItem(e.source, "inbound", e, outByTarget.get(e.source)));
 
   // Flow Wings: place each mutual neighbor ONCE on whichever wing has stronger weight
   // (tie-breaking on raw_count, then outbound / right wing).
@@ -122,65 +115,15 @@ export function partitionDirectedNeighbors(
       const preferLeft =
         inEdge.weight > outEdge.weight ||
         (inEdge.weight === outEdge.weight && inEdge.raw_count > outEdge.raw_count);
-      if (preferLeft) {
-        candidates.push({
-          side: "left",
-          item: {
-            nodeId: nid,
-            direction: "inbound",
-            weight: inEdge.weight,
-            raw_count: inEdge.raw_count,
-            context: inEdge.context,
-            share_pct: inEdge.share_pct,
-            lift: inEdge.lift,
-            mutual: true,
-            reverse: outEdge,
-          },
-        });
-      } else {
-        candidates.push({
-          side: "right",
-          item: {
-            nodeId: nid,
-            direction: "outbound",
-            weight: outEdge.weight,
-            raw_count: outEdge.raw_count,
-            context: outEdge.context,
-            share_pct: outEdge.share_pct,
-            lift: outEdge.lift,
-            mutual: true,
-            reverse: inEdge,
-          },
-        });
-      }
+      candidates.push(
+        preferLeft
+          ? { side: "left", item: toNeighborItem(nid, "inbound", inEdge, outEdge) }
+          : { side: "right", item: toNeighborItem(nid, "outbound", outEdge, inEdge) }
+      );
     } else if (inEdge) {
-      candidates.push({
-        side: "left",
-        item: {
-          nodeId: nid,
-          direction: "inbound",
-          weight: inEdge.weight,
-          raw_count: inEdge.raw_count,
-          context: inEdge.context,
-          share_pct: inEdge.share_pct,
-          lift: inEdge.lift,
-          mutual: false,
-        },
-      });
+      candidates.push({ side: "left", item: toNeighborItem(nid, "inbound", inEdge) });
     } else if (outEdge) {
-      candidates.push({
-        side: "right",
-        item: {
-          nodeId: nid,
-          direction: "outbound",
-          weight: outEdge.weight,
-          raw_count: outEdge.raw_count,
-          context: outEdge.context,
-          share_pct: outEdge.share_pct,
-          lift: outEdge.lift,
-          mutual: false,
-        },
-      });
+      candidates.push({ side: "right", item: toNeighborItem(nid, "outbound", outEdge) });
     }
   }
 

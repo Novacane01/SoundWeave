@@ -111,11 +111,10 @@ export const SidebarContent: React.FC<SidebarProps> = ({
         className="sidebar-jump-btn"
         onClick={onOpenCommandPalette}
         aria-label={`Open Command Palette (${shortcutLabel})`}
-        title={`Open Command Palette (${shortcutLabel})`}
       >
         <span className="sidebar-jump-left">
           <Search size={14} aria-hidden="true" />
-          <span>Quick jump…</span>
+          <span>Command Palette…</span>
         </span>
         <kbd className="cmd-kbd mono">{shortcutLabel}</kbd>
       </button>

@@ -68,7 +68,9 @@ test("live-first entity merging deduplicates export matches and tags live-only e
           followers: 200,
           image_url: "https://img/cc.jpg",
           spotify_url: "https://open.spotify.com/artist/cc",
-          entity_key: null,
+          entity_key: "crumb collective",
+          in_static_dataset: false,
+          static_plays: 0,
         },
       ],
       top_tracks: [

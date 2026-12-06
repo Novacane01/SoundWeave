@@ -105,7 +105,7 @@ export const HelpView: React.FC<HelpViewProps> = ({ onNavigateTab }) => {
             <div className="help-item-title">Command Palette (Cmd/Ctrl + K)</div>
             <div className="help-item-desc">
               Press <code className="mono">⌘K</code> / <code className="mono">Ctrl+K</code> (or click{" "}
-              <strong>Quick jump…</strong> in the sidebar) from any view to open the zero-animation{" "}
+              <strong>Command Palette…</strong> in the sidebar) from any view to open the zero-animation{" "}
               <strong>Command Palette</strong>. Jump straight to any of the nine views, search across artists, tracks,
               albums, and genres to open the <strong>Entity Drawer</strong> in place, or trigger global actions like
               switching <strong>Listening Scope</strong>, resetting filters, and refreshing cached data.

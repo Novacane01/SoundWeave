@@ -2,7 +2,7 @@ import json
 import math
 from collections import Counter, defaultdict
 from dataclasses import replace
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, NamedTuple, Optional, Tuple
 
 from .analytics import FilterParams, build_where_clause
 from .artwork import build_artwork_url
@@ -11,6 +11,23 @@ from .db import am_expr, artist_meta_joins, db_session, resolve_artists
 DELIBERATE_START_REASONS = frozenset({"clickrow", "playbtn", "backbtn", "remote"})
 VALID_EDGE_MODES = frozenset({"genre", "transition", "era", "session"})
 VALID_INTENT_MODES = frozenset({"deliberate", "non_shuffle"})
+
+
+class StreamEvent(NamedTuple):
+    ts_epoch: int
+    ms_played: int
+    node_id: str
+    shuffle: int
+    reason_start: Optional[str]
+
+
+class EntityRun(NamedTuple):
+    node_id: str
+    first_ts: int
+    first_ms: int
+    first_shuffle: int
+    first_reason: Optional[str]
+    last_ts: int
 
 
 def _label_propagation_communities(
@@ -80,8 +97,7 @@ def build_relationship_graph(
     node_max_year: Dict[str, int] = {}
     node_tags: Dict[str, Counter] = defaultdict(Counter)
     node_artists_set: Dict[str, set] = defaultdict(set)  # for genre-mode shared artist calculation
-    # (ts_epoch, ms_played, node_id, shuffle, reason_start)
-    stream_seq: List[Tuple[int, int, str, int, Optional[str]]] = []
+    stream_seq: List[StreamEvent] = []
 
     with db_session() as conn:
         # Available years for playback scrubber
@@ -157,7 +173,7 @@ def build_relationship_graph(
                             node_meta[g]["min_year"] = yr
                         if yr > node_meta[g]["max_year"]:
                             node_meta[g]["max_year"] = yr
-                stream_seq.append((ts_epoch, ms_played, g_list[0], int(shuffle_val or 0), reason_start))
+                stream_seq.append(StreamEvent(ts_epoch, ms_played, g_list[0], int(shuffle_val or 0), reason_start))
 
             eligible = [nid for nid, c in node_plays.most_common() if c >= min_plays][:top_n]
             eligible_set = set(eligible)
@@ -199,7 +215,7 @@ def build_relationship_graph(
                 prev_max = node_max_year.get(nid)
                 if prev_max is None or yr > prev_max:
                     node_max_year[nid] = yr
-                stream_seq.append((ts_epoch, ms_played, nid, int(shuffle_val or 0), reason_start))
+                stream_seq.append(StreamEvent(ts_epoch, ms_played, nid, int(shuffle_val or 0), reason_start))
 
             eligible = [nid for nid, c in node_plays.most_common() if c >= min_plays][:top_n]
             eligible_set = set(eligible)
@@ -313,34 +329,35 @@ def build_relationship_graph(
 
         # Collapse consecutive plays of the same entity into runs while preserving
         # each run's first play metadata (intent entry) and last play timestamp (exit).
-        runs: List[Tuple[str, int, int, int, Optional[str], int]] = []
-        for ts_epoch, ms_played, nid, shuffle_val, reason_start in stream_seq:
-            if runs and runs[-1][0] == nid:
-                r_nid, f_ts, f_ms, f_shuf, f_reason, _l_ts = runs[-1]
-                runs[-1] = (r_nid, f_ts, f_ms, f_shuf, f_reason, ts_epoch)
+        runs: List[EntityRun] = []
+        for ev in stream_seq:
+            if runs and runs[-1].node_id == ev.node_id:
+                runs[-1] = runs[-1]._replace(last_ts=ev.ts_epoch)
             else:
-                runs.append((nid, ts_epoch, ms_played, shuffle_val, reason_start, ts_epoch))
+                runs.append(EntityRun(ev.node_id, ev.ts_epoch, ev.ms_played, ev.shuffle, ev.reason_start, ev.ts_epoch))
 
         dir_counts: Counter = Counter()
         out_total: Counter = Counter()
         in_total: Counter = Counter()
 
         for i in range(len(runs) - 1):
-            u, _u_fts, _u_fms, _u_shuf, _u_reason, u_last_ts = runs[i]
-            v, v_first_ts, v_first_ms, v_shuffle, v_reason, _v_last_ts = runs[i + 1]
+            prev_run = runs[i]
+            next_run = runs[i + 1]
+            u = prev_run.node_id
+            v = next_run.node_id
             if u == v:
                 continue
 
-            v_start_ts = v_first_ts - (max(0, v_first_ms) // 1000)
-            idle_gap = max(0, v_start_ts - u_last_ts)
+            v_start_ts = next_run.first_ts - (max(0, next_run.first_ms) // 1000)
+            idle_gap = max(0, v_start_ts - prev_run.last_ts)
             if idle_gap > gap_sec:
                 continue
 
             if effective_intent_mode == "deliberate":
-                reason_norm = (v_reason or "").strip().lower()
-                is_intentional = v_shuffle == 0 and reason_norm in DELIBERATE_START_REASONS
+                reason_norm = (next_run.first_reason or "").strip().lower()
+                is_intentional = next_run.first_shuffle == 0 and reason_norm in DELIBERATE_START_REASONS
             else:
-                is_intentional = v_shuffle == 0
+                is_intentional = next_run.first_shuffle == 0
 
             if not is_intentional:
                 continue
@@ -469,37 +486,21 @@ def build_relationship_graph(
     # Prune to top max_edges_per_node per endpoint so graph stays readable and fast
     raw_edges.sort(key=lambda e: (-e[2], -e[3]))
     final_edges: List[Dict[str, Any]] = []
-    if is_directed:
-        out_deg_cap: Counter = Counter()
-        in_deg_cap: Counter = Counter()
-        for u, v, w, rc, ctx, extra in raw_edges:
-            if out_deg_cap[u] >= max_edges_per_node and in_deg_cap[v] >= max_edges_per_node:
-                continue
-            out_deg_cap[u] += 1
-            in_deg_cap[v] += 1
-            final_edges.append({
-                "source": u,
-                "target": v,
-                "weight": round(float(w), 3),
-                "raw_count": rc,
-                "context": ctx,
-                **extra,
-            })
-    else:
-        deg_cap: Counter = Counter()
-        for u, v, w, rc, ctx, extra in raw_edges:
-            if deg_cap[u] >= max_edges_per_node and deg_cap[v] >= max_edges_per_node:
-                continue
-            deg_cap[u] += 1
-            deg_cap[v] += 1
-            final_edges.append({
-                "source": u,
-                "target": v,
-                "weight": round(float(w), 3),
-                "raw_count": rc,
-                "context": ctx,
-                **extra,
-            })
+    source_cap: Counter = Counter()
+    target_cap: Counter = Counter() if is_directed else source_cap
+    for u, v, w, rc, ctx, extra in raw_edges:
+        if source_cap[u] >= max_edges_per_node and target_cap[v] >= max_edges_per_node:
+            continue
+        source_cap[u] += 1
+        target_cap[v] += 1
+        final_edges.append({
+            "source": u,
+            "target": v,
+            "weight": round(float(w), 3),
+            "raw_count": rc,
+            "context": ctx,
+            **extra,
+        })
 
     communities = _label_propagation_communities(eligible, final_edges)
     degree_count: Counter = Counter()

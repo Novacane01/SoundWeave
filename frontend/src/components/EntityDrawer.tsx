@@ -296,6 +296,7 @@ export const EntityDrawer: React.FC<EntityDrawerProps> = ({
                   hours={detail.hours}
                   neighborLabels={detail.neighbors.map((nb) => nb.name)}
                   detail={detail}
+                  showLiveSpotify={Boolean(entity.liveOnly)}
                   layout="vertical"
                   accent={accent}
                   onClickGenre={(g) => onInspect({ type: "genre", key: g })}

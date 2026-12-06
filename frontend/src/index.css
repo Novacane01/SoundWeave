@@ -1870,7 +1870,7 @@ input[type="checkbox"] {
 }
 
 /* ============================================================================
-   Command Palette (Zero-Animation Keyboard Launcher)
+   Command Palette (Zero-Animation Keyboard Overlay)
    ============================================================================ */
 .sidebar-jump-btn {
   display: flex;
@@ -1958,6 +1958,11 @@ input[type="checkbox"] {
   padding: 13px 15px;
   border-bottom: 1px solid var(--border-hairline);
   background: var(--bg-surface);
+}
+
+.cmd-palette-search-row:focus-within {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
 }
 
 .cmd-palette-search-icon {

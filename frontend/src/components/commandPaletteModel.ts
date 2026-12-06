@@ -41,6 +41,7 @@ export interface LiveOverviewSnapshotLike {
     image_url?: string | null;
     spotify_url?: string | null;
     entity_key?: string | null;
+    in_static_dataset?: boolean;
     static_plays?: number;
   }[];
   top_tracks?: {
@@ -52,6 +53,7 @@ export interface LiveOverviewSnapshotLike {
     image_url?: string | null;
     spotify_url?: string | null;
     entity_key?: string | null;
+    in_static_dataset?: boolean;
     static_plays?: number;
   }[];
   top_albums?: {
@@ -61,6 +63,7 @@ export interface LiveOverviewSnapshotLike {
     image_url?: string | null;
     spotify_url?: string | null;
     entity_key?: string | null;
+    in_static_dataset?: boolean;
     static_plays?: number;
   }[];
   recently_played?: {
@@ -174,7 +177,7 @@ export function filterLiveEntities(
     const dedup = normalizeText(a.entity_key || a.name);
     if (seenArtists.has(dedup)) continue;
     seenArtists.add(dedup);
-    const liveOnly = !a.entity_key;
+    const liveOnly = a.in_static_dataset === false || !a.entity_key;
     artists.push({
       type: "artist",
       key: a.entity_key || normalizeText(a.name),
@@ -204,6 +207,7 @@ export function filterLiveEntities(
     imageUrl: string | null;
     spotifyUrl: string | null;
     entityKey: string | null;
+    inStaticDataset?: boolean;
     staticPlays?: number;
   }) => {
     const score = matchScore(q, t.name);
@@ -212,7 +216,7 @@ export function filterLiveEntities(
     const dedup = normalizeText(t.entityKey || fallbackKey);
     if (seenTracks.has(dedup)) return;
     seenTracks.add(dedup);
-    const liveOnly = !t.entityKey;
+    const liveOnly = t.inStaticDataset === false || !t.entityKey;
     tracks.push({
       type: "track",
       key: t.entityKey || fallbackKey,
@@ -239,6 +243,7 @@ export function filterLiveEntities(
       imageUrl: t.image_url ?? null,
       spotifyUrl: t.spotify_url ?? null,
       entityKey: t.entity_key ?? null,
+      inStaticDataset: t.in_static_dataset,
       staticPlays: t.static_plays,
     });
   }
@@ -263,7 +268,7 @@ export function filterLiveEntities(
     const dedup = normalizeText(al.entity_key || fallbackKey);
     if (seenAlbums.has(dedup)) continue;
     seenAlbums.add(dedup);
-    const liveOnly = !al.entity_key;
+    const liveOnly = al.in_static_dataset === false || !al.entity_key;
     albums.push({
       type: "album",
       key: al.entity_key || fallbackKey,

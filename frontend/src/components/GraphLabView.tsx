@@ -3426,7 +3426,7 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
                                         {target.label}
                                       </span>
                                       {nb.mutual && (
-                                        <span className="mono" title="Mutual intentional transition" style={{ fontSize: 10.5, color: "var(--accent)", flexShrink: 0 }}>
+                                        <span className="mono" aria-label="Mutual transition" style={{ fontSize: 10.5, color: "var(--accent)", flexShrink: 0 }}>
                                           ⇄
                                         </span>
                                       )}
