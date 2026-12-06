@@ -1151,8 +1151,11 @@ input[type="checkbox"] {
   }
 }
 
+.ui-tooltip-positioner {
+  z-index: 120;
+}
+
 .ui-tooltip {
-  z-index: 9999;
   padding: 8px 11px;
   border-radius: var(--radius-sm);
   background: var(--charcoal-750);

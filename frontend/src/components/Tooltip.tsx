@@ -39,7 +39,12 @@ export const Tooltip: React.FC<TooltipProps> = ({
         {children}
       </BaseTooltip.Trigger>
       <BaseTooltip.Portal>
-        <BaseTooltip.Positioner side={placement} sideOffset={8} collisionPadding={12}>
+        <BaseTooltip.Positioner
+          className="ui-tooltip-positioner"
+          side={placement}
+          sideOffset={8}
+          collisionPadding={12}
+        >
           <BaseTooltip.Popup className="ui-tooltip" style={{ maxWidth }}>
             {content}
           </BaseTooltip.Popup>

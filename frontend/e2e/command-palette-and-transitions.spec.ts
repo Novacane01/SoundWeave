@@ -80,8 +80,50 @@ test.describe("Command Palette and Directed Intentional Transitions", () => {
     await expect(rail).toContainText("Played Before");
 
     // Switching Listening Scope to Last 12 Months hides Transitions tab (Genres | Era only)
+    // and disables export-only Global Filter Bar controls
     await page.locator("button.seg-btn", { hasText: "Last 12 Months" }).click();
     const liveEdgeButtons = page.locator(".graph-hud-col-left .seg-control").nth(1).locator("button.seg-btn");
     await expect(liveEdgeButtons).toHaveText(["Genres", "Era"]);
+    await expect(page.locator("#filter-broad-genre")).toBeDisabled();
+    await expect(page.locator("#filter-playback-mode")).toBeDisabled();
+
+    // Regression check: Base UI tooltips over Global Filter Bar and Graph Lab HUD must paint
+    // on top of sticky bars (never occluded behind z-index stacking contexts).
+    const assertTooltipNotOccluded = async (
+      trigger: ReturnType<typeof page.locator>,
+      expectedText: string
+    ) => {
+      await trigger.hover();
+      const tip = page.locator(".ui-tooltip[data-open]", { hasText: expectedText }).first();
+      await expect(tip).toBeVisible();
+      const occluded = await tip.evaluate((el) => {
+        const r = el.getBoundingClientRect();
+        const points = [
+          [r.left + 6, r.top + 6],
+          [r.right - 6, r.top + 6],
+          [r.left + r.width / 2, r.top + r.height / 2],
+          [r.left + 6, r.bottom - 6],
+          [r.right - 6, r.bottom - 6],
+        ];
+        const blockers: string[] = [];
+        for (const [px, py] of points) {
+          const hit = document.elementFromPoint(px, py);
+          if (!hit || (!el.contains(hit) && hit !== el)) {
+            blockers.push(hit ? `${hit.tagName}.${hit.className}` : "null");
+          }
+        }
+        return blockers;
+      });
+      expect(occluded).toEqual([]);
+    };
+
+    await assertTooltipNotOccluded(
+      page.locator(".filter-bar .tooltip-trigger").nth(4),
+      "Applies to All-Time Export only"
+    );
+    await assertTooltipNotOccluded(
+      liveEdgeButtons.nth(0),
+      "overlapping subgenre"
+    );
   });
 });
