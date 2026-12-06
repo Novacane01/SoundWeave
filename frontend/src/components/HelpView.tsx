@@ -107,8 +107,11 @@ export const HelpView: React.FC<HelpViewProps> = ({ onNavigateTab }) => {
               Press <code className="mono">⌘K</code> / <code className="mono">Ctrl+K</code> (or click{" "}
               <strong>Command Palette…</strong> in the sidebar) from any view to open the zero-animation{" "}
               <strong>Command Palette</strong>. Jump straight to any of the nine views, search across artists, tracks,
-              albums, and genres to open the <strong>Entity Drawer</strong> in place, or trigger global actions like
-              switching <strong>Listening Scope</strong>, resetting filters, and refreshing cached data.
+              albums, and genres (ignoring temporary date filters) to open the <strong>Entity Drawer</strong> in place,
+              or trigger global actions like switching <strong>Listening Scope</strong> (synced across Analytics &amp;
+              Listening tabs), switching datasets, toggling playback filters, resetting filters, or refreshing cache.
+              Brand-new Live Spotify entities not yet in your Static Export open in a lightweight drawer with bio info
+              and a direct Spotify link.
             </div>
           </div>
 
@@ -704,12 +707,14 @@ export const HelpView: React.FC<HelpViewProps> = ({ onNavigateTab }) => {
         </div>
         <div className="help-item-list">
           <div className="help-item">
-            <div className="help-item-title">Node Size &amp; Community Clusters</div>
+            <div className="help-item-title">Node Size &amp; Clusters</div>
             <div className="help-item-desc">
               Node radius scales with the square root of plays (<code className="mono">5.5 + √(plays / max) × 16.5</code>)
-              so visual area reflects volume without hiding smaller nodes. Clusters are found using deterministic{" "}
-              <strong>Weighted Label Propagation</strong> — each node iteratively adopts the cluster label with the highest
-              total edge weight among its neighbors.
+              so visual area reflects volume without hiding smaller nodes. <strong>Clusters</strong> are tightly
+              connected neighborhoods detected via deterministic <strong>Weighted Label Propagation</strong> — sonic
+              pockets in <em>Genres</em>, listening-mood neighborhoods in <em>Transitions</em>, or time-period pockets in{" "}
+              <em>Era</em>. Each cluster is named by its top two anchor nodes with its dominant broad genre and size
+              underneath across both Listening Scopes.
             </div>
           </div>
 

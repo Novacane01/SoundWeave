@@ -121,6 +121,13 @@ def test_run_collapsing_knower_shuffle_to_crumb_deliberate_and_excludes_shuffled
     assert ("knower", "random band") not in edges_by_pair
     assert ("radiohead", "radiohead") not in edges_by_pair
 
+    # Unified cluster summary names multi-node clusters by their top 2 anchors (no "cluster" suffix)
+    multi = [c for c in result["communities"] if c["size"] >= 2]
+    assert len(multi) >= 1
+    assert " & " in multi[0]["name"]
+    assert "cluster" not in multi[0]["name"].lower()
+    assert len(multi[0]["top_nodes"]) == 2
+
 
 def test_deliberate_vs_non_shuffle_and_session_gap_cutoff(temp_db):
     base = 1_714_560_000

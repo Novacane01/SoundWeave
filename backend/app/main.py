@@ -405,7 +405,7 @@ def api_graph(
         "min_edge_weight": min_edge_weight,
         "session_gap_minutes": session_gap_minutes,
         "max_edges_per_node": max_edges_per_node,
-        "v": 2,
+        "v": 3,
     }
     return _serve_cached(
         response,

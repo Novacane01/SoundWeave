@@ -2989,11 +2989,20 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
                     fontSize: 12,
                   }}
                 >
-                  <span style={{ display: "flex", alignItems: "center", gap: 7, minWidth: 0 }}>
+                  <span style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0, flex: 1 }}>
                     <span style={{ width: 8, height: 8, borderRadius: 99, background: col, flexShrink: 0 }} />
-                    <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{c.name}</span>
+                    <span style={{ display: "flex", flexDirection: "column", minWidth: 0, textAlign: "start" }}>
+                      <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontWeight: 500 }}>
+                        {c.name}
+                      </span>
+                      <span style={{ fontSize: 10.5, color: "var(--ink-muted)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                        {c.subtitle ? `${c.subtitle} · ` : ""}
+                        {c.size} {nodeType}
+                        {c.size === 1 ? "" : "s"}
+                      </span>
+                    </span>
                   </span>
-                  <span className="mono" style={{ color: "var(--ink-muted)", fontSize: 11 }}>{c.size}</span>
+                  <span className="mono" style={{ color: "var(--ink-muted)", fontSize: 11, flexShrink: 0 }}>{c.size}</span>
                 </button>
               );
             })}

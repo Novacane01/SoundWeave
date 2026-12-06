@@ -30,6 +30,51 @@ class EntityRun(NamedTuple):
     last_ts: int
 
 
+def format_community_summary(
+    cid: int,
+    members: List[Tuple[str, float, Optional[str]]],
+    node_type: str,
+) -> Dict[str, Any]:
+    """Build a unified cluster summary across Static Export and Live Spotify scopes.
+
+    Each member tuple is (label, score_or_plays, primary_broad_genre).
+    """
+    ordered = sorted(members, key=lambda m: (-m[1], m[0].lower()))
+    top_nodes: List[str] = []
+    for lbl, _score, _genre in ordered:
+        if lbl and lbl not in top_nodes:
+            top_nodes.append(lbl)
+        if len(top_nodes) >= 2:
+            break
+
+    if len(top_nodes) >= 2:
+        cname = f"{top_nodes[0]} & {top_nodes[1]}"
+    elif len(top_nodes) == 1:
+        cname = top_nodes[0]
+    else:
+        cname = f"Cluster {cid + 1}"
+
+    genres_c = Counter(
+        g
+        for _lbl, _score, g in ordered
+        if g and g != "Unclassified"
+    )
+    top_genre = genres_c.most_common(1)[0][0] if genres_c else None
+    if node_type == "genre" and top_genre and any(top_genre.lower() == n.lower() for n in top_nodes):
+        subtitle: Optional[str] = None
+    else:
+        subtitle = top_genre
+
+    return {
+        "id": cid,
+        "name": cname,
+        "subtitle": subtitle,
+        "size": len(members),
+        "top_node": top_nodes[0] if top_nodes else cname,
+        "top_nodes": top_nodes,
+    }
+
+
 def _label_propagation_communities(
     node_ids: List[str],
     edges: List[Dict[str, Any]],
@@ -515,20 +560,11 @@ def build_relationship_graph(
 
     community_summaries = []
     for cid, members in sorted(comm_nodes.items()):
-        genres_c = Counter(
-            node_meta[m]["primary_genre"]
+        member_entries = [
+            (node_meta[m]["label"], float(node_plays[m]), node_meta[m]["primary_genre"])
             for m in members
-            if node_meta[m]["primary_genre"] and node_meta[m]["primary_genre"] != "Unclassified"
-        )
-        top_member = max(members, key=lambda m: node_plays[m])
-        top_genre = genres_c.most_common(1)[0][0] if genres_c else None
-        cname = f"{top_genre} ({node_meta[top_member]['label']})" if top_genre else f"Cluster: {node_meta[top_member]['label']}"
-        community_summaries.append({
-            "id": cid,
-            "name": cname,
-            "size": len(members),
-            "top_node": node_meta[top_member]["label"],
-        })
+        ]
+        community_summaries.append(format_community_summary(cid, member_entries, node_type))
 
     nodes_out = []
     for nid in eligible:

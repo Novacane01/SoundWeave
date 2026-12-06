@@ -10,7 +10,7 @@ import httpx
 
 from .artwork import build_artwork_url
 from .db import db_session, resolve_artists
-from .graph import _label_propagation_communities
+from .graph import _label_propagation_communities, format_community_summary
 from .ingest import normalize_key, parse_timestamp
 from .popularity import (
     compute_uniqueness_profile,
@@ -1292,13 +1292,13 @@ def get_live_graph(
     cur_year = datetime.now(timezone.utc).year
 
     nodes_out: List[Dict[str, Any]] = []
-    comm_members: Dict[int, List[Tuple[str, float]]] = defaultdict(list)
+    comm_members: Dict[int, List[Tuple[str, float, Optional[str]]]] = defaultdict(list)
 
     for nid in ranked_ids:
         meta = node_meta[nid]
         sc = round(node_scores[nid], 1)
         cid = comm_map.get(nid, 0)
-        comm_members[cid].append((meta["label"], sc))
+        comm_members[cid].append((meta["label"], sc, meta.get("primary_genre")))
         nodes_out.append({
             "id": nid,
             "label": meta["label"],
@@ -1318,14 +1318,7 @@ def get_live_graph(
 
     communities_out = []
     for cid, members in sorted(comm_members.items(), key=lambda kv: -len(kv[1])):
-        members.sort(key=lambda x: -x[1])
-        top_lbl = members[0][0] if members else f"Cluster {cid + 1}"
-        communities_out.append({
-            "id": cid,
-            "name": f"{top_lbl} cluster",
-            "size": len(members),
-            "top_node": top_lbl,
-        })
+        communities_out.append(format_community_summary(cid, members, node_type))
 
     needs_genres = (
         edge_mode == "genre"

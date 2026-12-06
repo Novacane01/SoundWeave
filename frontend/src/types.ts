@@ -182,7 +182,14 @@ export interface GraphResponse {
   intent_mode?: GraphIntentMode | null;
   nodes: GraphNode[];
   edges: GraphEdge[];
-  communities: { id: number; name: string; size: number; top_node: string }[];
+  communities: {
+    id: number;
+    name: string;
+    subtitle?: string | null;
+    size: number;
+    top_node: string;
+    top_nodes?: string[];
+  }[];
   available_years: number[];
   stats: {
     node_count: number;

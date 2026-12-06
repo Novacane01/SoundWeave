@@ -1571,6 +1571,7 @@ input[type="checkbox"] {
   display: flex;
   flex-direction: column;
   gap: 5px;
+  max-height: 268px;
 }
 
 .help-item-title {
@@ -1581,6 +1582,7 @@ input[type="checkbox"] {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  flex-shrink: 0;
 }
 
 .help-item-desc {
@@ -1588,6 +1590,9 @@ input[type="checkbox"] {
   color: var(--ink-secondary);
   line-height: 1.55;
   max-width: 68ch;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-inline-end: 4px;
 }
 
 /* ============================================================================
