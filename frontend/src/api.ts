@@ -4,10 +4,13 @@ import type {
   EnrichmentStatus,
   EntityDetail,
   EntityExternalInfo,
+  EntitySearchApiResponse,
   EntityTimelineSlice,
   GenreTimelineResponse,
   GlobalFilters,
   GraphAudioPreview,
+  GraphEdgeMode,
+  GraphIntentMode,
   GraphResponse,
   HabitsResponse,
   HomeRecentResponse,
@@ -396,7 +399,8 @@ export const api = {
     filters: GlobalFilters,
     opts: {
       nodeType: "artist" | "track" | "genre";
-      edgeMode: "session" | "era" | "genre";
+      edgeMode: GraphEdgeMode;
+      intentMode?: GraphIntentMode;
       topN: number;
       minPlays: number;
       minEdgeWeight: number;
@@ -416,6 +420,7 @@ export const api = {
       `/api/analytics/graph?${buildQuery(f2, {
         node_type: opts.nodeType,
         edge_mode: opts.edgeMode,
+        intent_mode: opts.intentMode ?? "deliberate",
         top_n: opts.topN,
         min_plays: opts.minPlays,
         min_edge_weight: opts.minEdgeWeight,
@@ -424,6 +429,25 @@ export const api = {
       })}`,
       bypassCache
     );
+  },
+
+  searchEntities: (
+    datasetId: number,
+    query: string,
+    opts?: {
+      entityType?: "all" | "artist" | "track" | "album" | "genre";
+      limit?: number;
+      signal?: AbortSignal;
+    }
+  ): Promise<EntitySearchApiResponse> => {
+    const params = new URLSearchParams();
+    params.set("dataset_id", String(datasetId));
+    params.set("q", query);
+    params.set("entity_type", opts?.entityType ?? "all");
+    params.set("limit", String(opts?.limit ?? 6));
+    return fetchJson<EntitySearchApiResponse>(`/api/analytics/search?${params.toString()}`, {
+      signal: opts?.signal,
+    });
   },
 
   getEntityDetail: (

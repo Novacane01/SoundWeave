@@ -1,8 +1,9 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { Dialog } from "@base-ui/react/dialog";
-import { Menu, Radio, X } from "lucide-react";
-import { Toaster } from "sonner";
+import { Menu, Radio, Search, X } from "lucide-react";
+import { toast, Toaster } from "sonner";
 import { api, clearClientAnalyticsCache, subscribeDataVersionChange } from "./api";
+import { CommandPalette } from "./components/CommandPalette";
 import { DatasetsView } from "./components/DatasetsView";
 import { EntityDrawer, type SelectedEntity } from "./components/EntityDrawer";
 import { FilterBar } from "./components/FilterBar";
@@ -64,6 +65,7 @@ export default function App() {
   const [spotifyAuthNotice, setSpotifyAuthNotice] = useState<SpotifyAuthNotice | null>(null);
   const [broadGenres, setBroadGenres] = useState<string[]>([]);
   const [selectedEntity, setSelectedEntity] = useState<SelectedEntity | null>(null);
+  const [paletteOpen, setPaletteOpen] = useState<boolean>(false);
   const [bootError, setBootError] = useState<string | null>(null);
   const [bootLoaded, setBootLoaded] = useState<boolean>(false);
 
@@ -84,9 +86,9 @@ export default function App() {
     document.title = `${labelForTab(activeTab)} · SoundWeave`;
   }, [activeTab]);
 
-  // Expose open modal state so global window Escape handlers (e.g. Graph Lab) yield to dialogs
+  // Expose open modal state so global window Escape/shortcut handlers yield to dialogs
   useEffect(() => {
-    if (selectedEntity || mobileNavOpen) {
+    if (selectedEntity || mobileNavOpen || paletteOpen) {
       document.body.dataset.modalOpen = "true";
     } else {
       delete document.body.dataset.modalOpen;
@@ -94,7 +96,22 @@ export default function App() {
     return () => {
       delete document.body.dataset.modalOpen;
     };
-  }, [selectedEntity, mobileNavOpen]);
+  }, [selectedEntity, mobileNavOpen, paletteOpen]);
+
+  // Global Cmd/Ctrl+K trigger for zero-animation Command Palette
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === "k") {
+        // Yield if a destructive AlertDialog is active
+        if (document.querySelector('[role="alertdialog"]')) return;
+        e.preventDefault();
+        setMobileNavOpen(false);
+        setPaletteOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
 
   const initFiltersForDataset = useCallback((ds: Dataset): GlobalFilters => {
     return {
@@ -205,7 +222,7 @@ export default function App() {
         () =>
           api.getGraph(filters, {
             nodeType: "artist",
-            edgeMode: "session",
+            edgeMode: "genre",
             topN: 75,
             minPlays: 5,
             minEdgeWeight: 0.14,
@@ -233,18 +250,21 @@ export default function App() {
     setUseDatasetLatest12m(false);
   }, [activeDataset?.id, spotifyStatus?.connected]);
 
-  const handleSelectDataset = (id: number) => {
-    const ds = datasets.find((d) => d.id === id);
-    if (ds) {
-      setFilters(initFiltersForDataset(ds));
-    }
-  };
+  const handleSelectDataset = useCallback(
+    (id: number) => {
+      const ds = datasets.find((d) => d.id === id);
+      if (ds) {
+        setFilters(initFiltersForDataset(ds));
+      }
+    },
+    [datasets, initFiltersForDataset]
+  );
 
-  const handleResetFilters = () => {
+  const handleResetFilters = useCallback(() => {
     if (activeDataset) {
       setFilters(initFiltersForDataset(activeDataset));
     }
-  };
+  }, [activeDataset, initFiltersForDataset]);
 
   const handleRefreshData = useCallback(async () => {
     if (refreshing) return;
@@ -263,6 +283,59 @@ export default function App() {
       setRefreshing(false);
     }
   }, [refreshing, refreshEnrichment]);
+
+  const handlePaletteSwitchScope = useCallback(
+    (next: ScopeMode) => {
+      setScopeMode(next);
+      setListeningSource(next === "export" ? "export" : "auto");
+      toast.success(
+        next === "export" ? "Switched to All-Time Export" : "Switched to Last 12 Months"
+      );
+    },
+    []
+  );
+
+  const handlePaletteResetFilters = useCallback(() => {
+    handleResetFilters();
+    toast.success("Global filters reset");
+  }, [handleResetFilters]);
+
+  const handlePaletteRefreshData = useCallback(() => {
+    handleRefreshData();
+    toast("Refreshing cached analytics…");
+  }, [handleRefreshData]);
+
+  const handlePaletteToggleShuffleMode = useCallback(
+    (mode: "all" | "intentional_only" | "shuffle_only") => {
+      setFilters((prev) => (prev ? { ...prev, shuffleMode: mode } : prev));
+      const label =
+        mode === "intentional_only"
+          ? "Intentional Plays Only"
+          : mode === "shuffle_only"
+          ? "Shuffle Plays Only"
+          : "All Plays";
+      toast.success(`Playback filter: ${label}`);
+    },
+    []
+  );
+
+  const handlePaletteToggleIncludeSkipped = useCallback(() => {
+    setFilters((prev) => {
+      if (!prev) return prev;
+      const nextVal = !prev.includeSkipped;
+      toast.success(nextVal ? "Including skipped plays" : "Excluding skipped plays");
+      return { ...prev, includeSkipped: nextVal };
+    });
+  }, []);
+
+  const handlePaletteSelectDataset = useCallback(
+    (id: number) => {
+      const ds = datasets.find((d) => d.id === id);
+      handleSelectDataset(id);
+      if (ds) toast.success(`Active dataset: ${ds.name}`);
+    },
+    [datasets, handleSelectDataset]
+  );
 
   if (bootError) {
     return (
@@ -296,6 +369,7 @@ export default function App() {
         <Sidebar
           activeTab={activeTab}
           onSelectTab={handleSelectTab}
+          onOpenCommandPalette={() => setPaletteOpen(true)}
           datasets={datasets}
           activeDatasetId={filters?.datasetId ?? null}
           onSelectDataset={handleSelectDataset}
@@ -321,11 +395,21 @@ export default function App() {
               <span style={{ fontWeight: 600, fontSize: "0.92rem" }}>{labelForTab(activeTab)}</span>
             </div>
           </div>
-          {spotifyStatus?.connected && (
-            <span className="pill pill-emerald" style={{ fontSize: "0.7rem" }}>
-              <span className="live-dot" aria-hidden="true" /> Live
-            </span>
-          )}
+          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <button
+              type="button"
+              className="btn btn-icon"
+              aria-label="Open Command Palette"
+              onClick={() => setPaletteOpen(true)}
+            >
+              <Search size={16} aria-hidden="true" />
+            </button>
+            {spotifyStatus?.connected && (
+              <span className="pill pill-emerald" style={{ fontSize: "0.7rem" }}>
+                <span className="live-dot" aria-hidden="true" /> Live
+              </span>
+            )}
+          </div>
         </div>
 
         {/* Slide-over Navigation Drawer for narrow viewports (< 1040px) */}
@@ -341,6 +425,10 @@ export default function App() {
               <SidebarContent
                 activeTab={activeTab}
                 onSelectTab={handleSelectTab}
+                onOpenCommandPalette={() => {
+                  setMobileNavOpen(false);
+                  setPaletteOpen(true);
+                }}
                 datasets={datasets}
                 activeDatasetId={filters?.datasetId ?? null}
                 onSelectDataset={handleSelectDataset}
@@ -546,7 +634,7 @@ export default function App() {
           </main>
         </div>
 
-        {filters && (
+        {(filters || selectedEntity?.liveOnly) && (
           <EntityDrawer
             entity={selectedEntity}
             filters={filters}
@@ -555,6 +643,25 @@ export default function App() {
             onInspect={setSelectedEntity}
           />
         )}
+
+        <CommandPalette
+          open={paletteOpen}
+          onOpenChange={setPaletteOpen}
+          activeTab={activeTab}
+          onSelectTab={handleSelectTab}
+          onInspectEntity={setSelectedEntity}
+          datasets={datasets}
+          activeDatasetId={filters?.datasetId ?? null}
+          onSelectDataset={handlePaletteSelectDataset}
+          filters={filters}
+          scopeMode={scopeMode}
+          spotifyStatus={spotifyStatus}
+          onSwitchScope={handlePaletteSwitchScope}
+          onResetFilters={handlePaletteResetFilters}
+          onRefreshData={handlePaletteRefreshData}
+          onToggleShuffleMode={handlePaletteToggleShuffleMode}
+          onToggleIncludeSkipped={handlePaletteToggleIncludeSkipped}
+        />
       </div>
 
       <Toaster

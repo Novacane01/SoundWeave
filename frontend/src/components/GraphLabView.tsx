@@ -47,6 +47,8 @@ import type {
   Dataset,
   EntityDetail,
   GlobalFilters,
+  GraphEdgeMode,
+  GraphIntentMode,
   GraphNode,
   GraphResponse,
   ScopeMode,
@@ -55,6 +57,12 @@ import type {
 import type { SelectedEntity } from "./EntityDrawer";
 import { EntityInfoTab } from "./EntityInfoTab";
 import { InteractiveEntityTimeline, useEntityTimelineSlice } from "./InteractiveEntityTimeline";
+import {
+  buildMutualEdgeSet,
+  edgePairKey,
+  partitionDirectedNeighbors,
+  type DirectedNeighborItem,
+} from "./graphTransitions";
 import {
   EMPTY_TIMELINE_SLICE_STATE,
   cloneSliceState,
@@ -120,6 +128,9 @@ interface SpotlightNode {
   isFocus: boolean;
   edgeWeight?: number;
   edgeContext?: string;
+  direction?: "inbound" | "outbound";
+  mutual?: boolean;
+  reverseContext?: string;
   ctrlX?: number;
   ctrlY?: number;
 }
@@ -138,9 +149,47 @@ interface HoveredEdgeInfo {
   targetLabel: string;
   weight: number;
   context: string;
+  directed?: boolean;
+  mutual?: boolean;
+  reverseContext?: string;
   isCrossLink?: boolean;
   screenX: number;
   screenY: number;
+}
+
+function drawArrowhead(
+  ctx: CanvasRenderingContext2D,
+  tipX: number,
+  tipY: number,
+  angle: number,
+  size: number,
+  fillStyle: string
+) {
+  ctx.save();
+  ctx.translate(tipX, tipY);
+  ctx.rotate(angle);
+  ctx.beginPath();
+  ctx.moveTo(0, 0);
+  ctx.lineTo(-size, -size * 0.48);
+  ctx.lineTo(-size * 0.78, 0);
+  ctx.lineTo(-size, size * 0.48);
+  ctx.closePath();
+  ctx.fillStyle = fillStyle;
+  ctx.fill();
+  ctx.restore();
+}
+
+function getMutualControlPoint(sx: number, sy: number, tx: number, ty: number): { cx: number; cy: number } {
+  const dx = tx - sx;
+  const dy = ty - sy;
+  const dist = Math.hypot(dx, dy) || 1;
+  const offset = Math.min(34, Math.max(14, dist * 0.16));
+  const nx = -dy / dist;
+  const ny = dx / dist;
+  return {
+    cx: (sx + tx) / 2 + nx * offset,
+    cy: (sy + ty) / 2 + ny * offset,
+  };
 }
 
 const MINIMAP_PREF_KEY = "soundweave_graph_show_minimap";
@@ -159,8 +208,9 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
   onGoToEnrichment,
 }) => {
   const [nodeType, setNodeType] = useState<"artist" | "track" | "genre">("artist");
-  const [edgeMode, setEdgeMode] = useState<"session" | "era" | "genre">("session");
-  const [liveEdgeMode, setLiveEdgeMode] = useState<"session" | "era" | "genre">("genre");
+  const [edgeMode, setEdgeMode] = useState<"genre" | "transition" | "era">("genre");
+  const [liveEdgeMode, setLiveEdgeMode] = useState<"genre" | "era">("genre");
+  const [intentMode, setIntentMode] = useState<GraphIntentMode>("deliberate");
   const [colorBy, setColorBy] = useState<"community" | "genre">("community");
   const [topN, setTopN] = useState<number>(75);
   const [minPlays, setMinPlays] = useState<number>(5);
@@ -175,7 +225,6 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
 
   // Graph data & loading state
   const [graphData, setGraphData] = useState<GraphResponse | null>(null);
-  const [liveRecentPlaysCount, setLiveRecentPlaysCount] = useState<number>(0);
   const [liveRefreshNonce, setLiveRefreshNonce] = useState<number>(0);
   const [loading, setLoading] = useState<boolean>(true);
   const [graphError, setGraphError] = useState<string | null>(null);
@@ -221,14 +270,15 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
     useDatasetLatest12m
   );
   const { showLiveSpotify, showEmptyLast12mFallback, effectiveStaticFilters } = resolved;
-  const activeEdgeMode = showLiveSpotify ? liveEdgeMode : edgeMode;
-  const setActiveEdgeMode = (m: "session" | "era" | "genre") => {
+  const activeEdgeMode: GraphEdgeMode = showLiveSpotify ? liveEdgeMode : edgeMode;
+  const setActiveEdgeMode = (m: "genre" | "transition" | "era") => {
     if (showLiveSpotify) {
-      setLiveEdgeMode(m);
+      if (m === "genre" || m === "era") setLiveEdgeMode(m);
     } else {
       setEdgeMode(m);
     }
   };
+  const isDirected = Boolean(!showLiveSpotify && (graphData?.directed || activeEdgeMode === "transition"));
 
   // Canvas & simulation refs
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -404,7 +454,7 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
         api
           .getSpotifyLiveGraph({
             nodeType,
-            edgeMode: activeEdgeMode,
+            edgeMode: liveEdgeMode,
             topN,
             minEdgeWeight,
             sessionGapMinutes,
@@ -414,7 +464,6 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
             if (!active) return;
             lastKeyRef.current = reqKey;
             setGraphData(res);
-            setLiveRecentPlaysCount(res.recent_plays_count || 0);
             setFocusedNodeId((prev) => {
               if (prev && res.nodes.some((n) => n.id === prev)) return prev;
               setViewMode("full");
@@ -445,6 +494,7 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
       effectiveStaticFilters,
       nodeType,
       edgeMode: activeEdgeMode,
+      intentMode: activeEdgeMode === "transition" ? intentMode : "none",
       topN,
       minPlays: resolvedMinPlays,
       minEdgeWeight,
@@ -464,6 +514,7 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
         .getGraph(effectiveStaticFilters, {
           nodeType,
           edgeMode: activeEdgeMode,
+          intentMode,
           topN,
           minPlays: resolvedMinPlays,
           minEdgeWeight,
@@ -504,6 +555,8 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
     showEmptyLast12mFallback,
     nodeType,
     activeEdgeMode,
+    liveEdgeMode,
+    intentMode,
     topN,
     minPlays,
     minEdgeWeight,
@@ -567,6 +620,17 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
 
   const focusedNode = focusedNodeId ? nodeById.get(focusedNodeId) || null : null;
   const focusedNeighbors = focusedNodeId ? adjacency.get(focusedNodeId) || [] : [];
+  const mutualEdgeSet = useMemo(
+    () => (isDirected ? buildMutualEdgeSet(graphData?.edges || []) : new Set<string>()),
+    [isDirected, graphData]
+  );
+  const directedPartition = useMemo(
+    () =>
+      isDirected && focusedNodeId
+        ? partitionDirectedNeighbors(focusedNodeId, graphData?.edges || [], 6)
+        : null,
+    [isDirected, focusedNodeId, graphData]
+  );
   const hoveredNode = hoveredNodeId ? nodeById.get(hoveredNodeId) || null : null;
 
   const hoverAudio = useHoverAudioPreview({
@@ -865,38 +929,78 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
     ];
     const byId = new Map<string, SpotlightNode>();
 
-    nbrs.forEach((nb, idx) => {
-      const target = nodeById.get(nb.neighborId);
-      if (!target) return;
-      const side = idx % 2 === 0 ? 1 : -1;
-      const rankOnSide = Math.floor(idx / 2);
-      const totalOnSide = Math.ceil(nbrs.length / 2);
-      const spreadY = totalOnSide <= 1 ? 0 : (rankOnSide / (totalOnSide - 1) - 0.5) * 280;
-      const distX = 205 + (1 - Math.min(1, nb.weight)) * 105 + (rankOnSide % 2) * 28;
-      const tx = side * distX;
-      const ty = spreadY;
-      const tr = 18 + Math.min(1, nb.weight) * 11;
+    if (isDirected && directedPartition) {
+      const placeWing = (items: DirectedNeighborItem[], side: -1 | 1) => {
+        const total = items.length;
+        items.forEach((nb, rankOnSide) => {
+          const target = nodeById.get(nb.nodeId);
+          if (!target) return;
+          const spreadY = total <= 1 ? 0 : (rankOnSide / (total - 1) - 0.5) * 280;
+          const distX = 215 + (1 - Math.min(1, nb.weight)) * 100 + (rankOnSide % 2) * 26;
+          const tx = side * distX;
+          const ty = spreadY;
+          const tr = 18 + Math.min(1, nb.weight) * 11;
 
-      const existing = startMap.get(target.id);
-      const sx = existing ? existing.x : focusOrigin.x + side * 42;
-      const sy = existing ? existing.y : focusOrigin.y + spreadY * 0.25;
-      const sr = existing ? existing.r : 6;
+          const existing = startMap.get(target.id);
+          const sx = existing ? existing.x : focusOrigin.x + side * 42;
+          const sy = existing ? existing.y : focusOrigin.y + spreadY * 0.25;
+          const sr = existing ? existing.r : 6;
 
-      const item: SpotlightNode = {
-        node: target,
-        x: sx,
-        y: sy,
-        radius: sr,
-        isFocus: false,
-        edgeWeight: nb.weight,
-        edgeContext: nb.context,
-        ctrlX: (targetCenter.x + sx) / 2,
-        ctrlY: (targetCenter.y + sy) / 2,
+          const item: SpotlightNode = {
+            node: target,
+            x: sx,
+            y: sy,
+            radius: sr,
+            isFocus: false,
+            edgeWeight: nb.weight,
+            edgeContext: nb.context,
+            direction: nb.direction,
+            mutual: nb.mutual,
+            reverseContext: nb.reverse?.context,
+            ctrlX: (targetCenter.x + sx) / 2,
+            ctrlY: (targetCenter.y + sy) / 2,
+          };
+          list.push(item);
+          byId.set(target.id, item);
+          tweens.push({ ref: item, sx, sy, sr, tx, ty, tr, side });
+        });
       };
-      list.push(item);
-      byId.set(target.id, item);
-      tweens.push({ ref: item, sx, sy, sr, tx, ty, tr, side });
-    });
+      placeWing(directedPartition.leftWing, -1);
+      placeWing(directedPartition.rightWing, 1);
+    } else {
+      nbrs.forEach((nb, idx) => {
+        const target = nodeById.get(nb.neighborId);
+        if (!target) return;
+        const side = idx % 2 === 0 ? 1 : -1;
+        const rankOnSide = Math.floor(idx / 2);
+        const totalOnSide = Math.ceil(nbrs.length / 2);
+        const spreadY = totalOnSide <= 1 ? 0 : (rankOnSide / (totalOnSide - 1) - 0.5) * 280;
+        const distX = 205 + (1 - Math.min(1, nb.weight)) * 105 + (rankOnSide % 2) * 28;
+        const tx = side * distX;
+        const ty = spreadY;
+        const tr = 18 + Math.min(1, nb.weight) * 11;
+
+        const existing = startMap.get(target.id);
+        const sx = existing ? existing.x : focusOrigin.x + side * 42;
+        const sy = existing ? existing.y : focusOrigin.y + spreadY * 0.25;
+        const sr = existing ? existing.r : 6;
+
+        const item: SpotlightNode = {
+          node: target,
+          x: sx,
+          y: sy,
+          radius: sr,
+          isFocus: false,
+          edgeWeight: nb.weight,
+          edgeContext: nb.context,
+          ctrlX: (targetCenter.x + sx) / 2,
+          ctrlY: (targetCenter.y + sy) / 2,
+        };
+        list.push(item);
+        byId.set(target.id, item);
+        tweens.push({ ref: item, sx, sy, sr, tx, ty, tr, side });
+      });
+    }
 
     const crosses: CrossLinkGeom[] = [];
     for (const e of graphData.edges) {
@@ -966,7 +1070,7 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
 
     animRafRef.current = requestAnimationFrame(tick);
     return () => cancelAnim();
-  }, [viewMode, focusedNode, focusedNeighbors, nodeById, graphData, cancelAnim, animateCameraTo]);
+  }, [viewMode, focusedNode, focusedNeighbors, isDirected, directedPartition, nodeById, graphData, cancelAnim, animateCameraTo]);
 
   // Smoothly zoom camera to cluster bounding box in Cluster Focus
   useEffect(() => {
@@ -1103,6 +1207,23 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
       ctx.beginPath();
       ctx.arc(center.x, center.y, 270, 0, Math.PI * 2);
       ctx.fill();
+
+      // Flow Wings directional headers when in directed Transitions mode
+      if (isDirected && pillAlpha > 0.05) {
+        ctx.globalAlpha = pillAlpha * 0.8;
+        ctx.font = `600 ${10.5 / Math.pow(k, 0.25)}px Inter, sans-serif`;
+        ctx.fillStyle = "#968e83";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        const hasLeft = wings.some((w) => w.direction === "inbound");
+        const hasRight = wings.some((w) => w.direction === "outbound");
+        if (hasLeft) {
+          ctx.fillText("PLAYED BEFORE →", -250, -182);
+        }
+        if (hasRight) {
+          ctx.fillText("→ CHOSE NEXT", 250, -182);
+        }
+      }
       ctx.restore();
 
       // 1. Subtle dashed Neighbor Cross-Links (pill-free until hovered)
@@ -1140,28 +1261,57 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
 
         const satColor = getNodeRingColor(sat.node, colorBy);
         const spokeAlpha = 0.34 + w * 0.3;
+        const isInbound = isDirected && sat.direction === "inbound";
+        const startX = isInbound ? sat.x : center.x;
+        const startY = isInbound ? sat.y : center.y;
+        const endX = isInbound ? center.x : sat.x;
+        const endY = isInbound ? center.y : sat.y;
+        const startCol = isInbound ? satColor : centerColor;
+        const endCol = isInbound ? centerColor : satColor;
 
         ctx.save();
         ctx.globalAlpha = Math.max(0.25, animP);
         ctx.beginPath();
-        ctx.moveTo(center.x, center.y);
-        ctx.quadraticCurveTo(cx, cy, sat.x, sat.y);
-        if (centerColor === satColor) {
-          ctx.strokeStyle = hot ? centerColor : hexToRgba(centerColor, spokeAlpha);
+        ctx.moveTo(startX, startY);
+        ctx.quadraticCurveTo(cx, cy, endX, endY);
+        if (startCol === endCol) {
+          ctx.strokeStyle = hot ? startCol : hexToRgba(startCol, spokeAlpha);
         } else {
-          const grad = ctx.createLinearGradient(center.x, center.y, sat.x, sat.y);
-          grad.addColorStop(0, hot ? centerColor : hexToRgba(centerColor, spokeAlpha));
-          grad.addColorStop(1, hot ? satColor : hexToRgba(satColor, spokeAlpha));
+          const grad = ctx.createLinearGradient(startX, startY, endX, endY);
+          grad.addColorStop(0, hot ? startCol : hexToRgba(startCol, spokeAlpha));
+          grad.addColorStop(1, hot ? endCol : hexToRgba(endCol, spokeAlpha));
           ctx.strokeStyle = grad;
         }
         ctx.lineWidth = (hot ? 3.4 : 1.4 + w * 2.3) / Math.sqrt(k);
         ctx.stroke();
 
+        // Directional arrowhead on Focus View spokes
+        if (isDirected && animP > 0.3) {
+          const endRadius = isInbound ? center.radius : sat.radius;
+          const tdx = endX - cx;
+          const tdy = endY - cy;
+          const tdist = Math.hypot(tdx, tdy) || 1;
+          const tipX = endX - (tdx / tdist) * (endRadius + 5);
+          const tipY = endY - (tdy / tdist) * (endRadius + 5);
+          const arrowAngle = Math.atan2(tdy, tdx);
+          const arrowSize = (hot ? 11 : 8.5) / Math.pow(k, 0.35);
+          drawArrowhead(
+            ctx,
+            tipX,
+            tipY,
+            arrowAngle,
+            arrowSize,
+            hot ? endCol : hexToRgba(endCol, Math.min(0.95, spokeAlpha + 0.25))
+          );
+        }
+
         if (pillAlpha > 0.05) {
           ctx.globalAlpha = pillAlpha;
           const mid = quadPoint(center.x, center.y, cx, cy, sat.x, sat.y, 0.52);
           const rawCtx = sat.edgeContext || `${Math.round(w * 100)}%`;
-          const shortCtx = rawCtx.length > 18 ? `${rawCtx.slice(0, 16)}…` : rawCtx;
+          const prefix = isDirected && sat.mutual ? "⇄ " : "";
+          const baseCtx = `${prefix}${rawCtx}`;
+          const shortCtx = baseCtx.length > 20 ? `${baseCtx.slice(0, 18)}…` : baseCtx;
           const pillText = hot ? `→ ${sat.node.label.slice(0, 15)}` : shortCtx;
 
           ctx.font = `${hot ? "700" : "500"} ${10 / Math.pow(k, 0.28)}px Inter, sans-serif`;
@@ -1285,8 +1435,10 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
 
       const isHovEdge =
         hoveredEdge &&
-        ((hoveredEdge.sourceId === s.id && hoveredEdge.targetId === t.id) ||
-          (hoveredEdge.targetId === s.id && hoveredEdge.sourceId === t.id));
+        (isDirected
+          ? hoveredEdge.sourceId === s.id && hoveredEdge.targetId === t.id
+          : (hoveredEdge.sourceId === s.id && hoveredEdge.targetId === t.id) ||
+            (hoveredEdge.targetId === s.id && hoveredEdge.sourceId === t.id));
       const isHoverIncident = Boolean(activeHoverId && (s.id === activeHoverId || t.id === activeHoverId));
       const isSearchDim = hasSearch && !searchMatches.has(s.id) && !searchMatches.has(t.id);
       const baseEdgeAlpha = isSearchDim ? 0.04 : 0.16 + link.weight * 0.3;
@@ -1298,20 +1450,30 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
         ? baseEdgeAlpha + (0.04 - baseEdgeAlpha) * dimFactor
         : baseEdgeAlpha;
 
+      const isMutualPair = isDirected && mutualEdgeSet.has(edgePairKey(s.id, t.id));
+      const ctrl = isMutualPair ? getMutualControlPoint(s.x, s.y, t.x, t.y) : null;
+
       ctx.beginPath();
       ctx.moveTo(s.x, s.y);
-      ctx.lineTo(t.x, t.y);
+      if (ctrl) {
+        ctx.quadraticCurveTo(ctrl.cx, ctrl.cy, t.x, t.y);
+      } else {
+        ctx.lineTo(t.x, t.y);
+      }
       ctx.globalAlpha = edgeAlpha * fullAlpha;
+      const sColor = getNodeRingColor(s, colorBy);
+      const tColor = getNodeRingColor(t, colorBy);
+      let arrowFill = "rgba(186, 179, 168, 0.92)";
       if (isHovEdge || (isHoverIncident && dimFactor > 0.05)) {
-        const sColor = getNodeRingColor(s, colorBy);
-        const tColor = getNodeRingColor(t, colorBy);
         if (sColor === tColor) {
           ctx.strokeStyle = sColor;
+          arrowFill = sColor;
         } else {
           const grad = ctx.createLinearGradient(s.x, s.y, t.x, t.y);
           grad.addColorStop(0, sColor);
           grad.addColorStop(1, tColor);
           ctx.strokeStyle = grad;
+          arrowFill = tColor;
         }
       } else {
         ctx.strokeStyle = "rgba(186, 179, 168, 0.85)";
@@ -1322,6 +1484,19 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
         (isHovEdge ? 3 : isHoverIncident ? baseWidth + (hoverWidth - baseWidth) * dimFactor : baseWidth) /
         Math.sqrt(k);
       ctx.stroke();
+
+      if (isDirected) {
+        const refX = ctrl ? ctrl.cx : s.x;
+        const refY = ctrl ? ctrl.cy : s.y;
+        const adx = t.x - refX;
+        const ady = t.y - refY;
+        const adist = Math.hypot(adx, ady) || 1;
+        const tipX = t.x - (adx / adist) * (t.radius + 4);
+        const tipY = t.y - (ady / adist) * (t.radius + 4);
+        const arrowAngle = Math.atan2(ady, adx);
+        const arrowSize = (isHovEdge ? 10.5 : 7 + link.weight * 2.5) / Math.pow(k, 0.35);
+        drawArrowhead(ctx, tipX, tipY, arrowAngle, arrowSize, arrowFill);
+      }
     }
     ctx.globalAlpha = 1;
 
@@ -1385,6 +1560,8 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
     hoveredEdge,
     hoveredNodeId,
     imgCacheRef,
+    isDirected,
+    mutualEdgeSet,
     nodeType,
     playingNodeId,
     searchMatches,
@@ -1513,24 +1690,32 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
       const mid = quadPoint(center.x, center.y, cx, cy, sat.x, sat.y, 0.52);
       const hitPill = Math.abs(wx - mid.x) <= 60 / Math.sqrt(k) && Math.abs(wy - mid.y) <= 13 / Math.sqrt(k);
       if (hitPill) {
+        const isInbound = isDirected && sat.direction === "inbound";
         return {
           kind: "edge" as const,
-          source: center.node,
-          target: sat.node,
+          source: isInbound ? sat.node : center.node,
+          target: isInbound ? center.node : sat.node,
+          traverseTarget: sat.node,
           weight: sat.edgeWeight ?? 0.5,
           context: sat.edgeContext ?? "",
+          mutual: sat.mutual,
+          reverseContext: sat.reverseContext,
           isCrossLink: false,
         };
       }
       for (let step = 1; step <= 8; step++) {
         const p = quadPoint(center.x, center.y, cx, cy, sat.x, sat.y, step / 9);
         if (Math.hypot(wx - p.x, wy - p.y) <= 14 / Math.sqrt(k)) {
+          const isInbound = isDirected && sat.direction === "inbound";
           return {
             kind: "edge" as const,
-            source: center.node,
-            target: sat.node,
+            source: isInbound ? sat.node : center.node,
+            target: isInbound ? center.node : sat.node,
+            traverseTarget: sat.node,
             weight: sat.edgeWeight ?? 0.5,
             context: sat.edgeContext ?? "",
+            mutual: sat.mutual,
+            reverseContext: sat.reverseContext,
             isCrossLink: false,
           };
         }
@@ -1570,7 +1755,18 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
       const s = link.source as SimNode;
       const t = link.target as SimNode;
       if (isCluster && (s.community !== activeClusterId || t.community !== activeClusterId)) continue;
-      const d = distToSegment(wx, wy, s.x, s.y, t.x, t.y);
+      let d: number;
+      if (isDirected && mutualEdgeSet.has(edgePairKey(s.id, t.id))) {
+        const ctrl = getMutualControlPoint(s.x, s.y, t.x, t.y);
+        d = Infinity;
+        for (let step = 1; step <= 8; step++) {
+          const p = quadPoint(s.x, s.y, ctrl.cx, ctrl.cy, t.x, t.y, step / 9);
+          const pd = Math.hypot(wx - p.x, wy - p.y);
+          if (pd < d) d = pd;
+        }
+      } else {
+        d = distToSegment(wx, wy, s.x, s.y, t.x, t.y);
+      }
       if (d <= 9 / Math.sqrt(k) && (!best || d < best.d)) best = { link, s, t, d };
     }
     return best ? { kind: "edge" as const, ...best } : null;
@@ -1646,6 +1842,9 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
           targetLabel: "otherLabel" in hit && hit.otherLabel ? hit.otherLabel : hit.target.label,
           weight: hit.weight,
           context: hit.context,
+          directed: isDirected,
+          mutual: "mutual" in hit ? hit.mutual : false,
+          reverseContext: "reverseContext" in hit ? hit.reverseContext : undefined,
           isCrossLink: hit.isCrossLink,
           screenX: sx,
           screenY: sy,
@@ -1670,6 +1869,8 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
         targetLabel: hit.t.label,
         weight: hit.link.weight,
         context: hit.link.context,
+        directed: isDirected,
+        mutual: isDirected && mutualEdgeSet.has(edgePairKey(hit.s.id, hit.t.id)),
         screenX: sx,
         screenY: sy,
       });
@@ -1700,7 +1901,8 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
         if (hit?.kind === "node") {
           if (hit.node.id !== focusedNodeId) focusNode(hit.node.id);
         } else if (hit?.kind === "edge") {
-          focusNode(hit.target.id);
+          const nextNode = "traverseTarget" in hit && hit.traverseTarget ? hit.traverseTarget : hit.target;
+          focusNode(nextNode.id);
         } else {
           returnToFullGraph();
         }
@@ -1797,19 +1999,10 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
         />
       )}
 
-      {showLiveSpotify && activeEdgeMode === "session" && (graphData?.stats.edge_count ?? 0) < 3 && (
+      {!showLiveSpotify && graphData?.stats.shuffle_filter_overridden && (
         <div className="notice-banner" style={{ marginBottom: 0 }}>
           <div>
-            <strong>Sessions graph uses your locally archived Spotify plays</strong> ({liveRecentPlaysCount} archived so far).
-            Switch to <strong>Genres</strong> or <strong>Era</strong> for a rich live graph right now, or keep syncing over time to grow session links.
-          </div>
-          <div style={{ display: "flex", gap: 8, flexShrink: 0 }}>
-            <button className="btn btn-primary" onClick={() => setLiveEdgeMode("genre")}>
-              Genres
-            </button>
-            <button className="btn" onClick={() => setLiveEdgeMode("era")}>
-              Era
-            </button>
+            <strong>Transitions exclude shuffle.</strong> Your global <em>Shuffle Only</em> filter is paused on this tab so intentional switches remain visible.
           </div>
         </div>
       )}
@@ -1818,7 +2011,7 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
         <div className="notice-banner" style={{ marginBottom: 0 }}>
           <div>
             <strong>Genre graph needs enriched genre tags.</strong> Switch Edge Mode to{" "}
-            <strong>Session Co-listening</strong> or <strong>Era Co-occurrence</strong> to explore right now, or run Enrichment to populate genres!
+            {!showLiveSpotify && <><strong>Transitions</strong> or </>}<strong>Era</strong> to explore right now, or run Enrichment to populate genres!
           </div>
           <button className="btn btn-primary" onClick={onGoToEnrichment}>
             <Sparkles size={14} /> Enrich Genres
@@ -1913,22 +2106,28 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
             </div>
 
             <div className="seg-control">
-              <Tooltip
-                content={
-                  showLiveSpotify
-                    ? `Connects nodes co-played in your locally archived Spotify recent sessions (${liveRecentPlaysCount} plays archived).`
-                    : "Connects nodes played within 4 tracks of each other in the same listening session."
-                }
-              >
+              <Tooltip content="Connects nodes sharing overlapping subgenre & broad genre tags.">
                 <button
                   type="button"
-                  className={`seg-btn ${activeEdgeMode === "session" ? "active" : ""}`}
-                  onClick={() => setActiveEdgeMode("session")}
+                  className={`seg-btn ${activeEdgeMode === "genre" ? "active" : ""}`}
+                  onClick={() => setActiveEdgeMode("genre")}
                   style={{ fontSize: 11.5 }}
                 >
-                  Sessions
+                  Genres
                 </button>
               </Tooltip>
+              {!showLiveSpotify && (
+                <Tooltip content="Directed intentional transitions (A → B): shows what you actively chose to play next after listening to an entity, ranked by Directed Lift.">
+                  <button
+                    type="button"
+                    className={`seg-btn ${activeEdgeMode === "transition" ? "active" : ""}`}
+                    onClick={() => setActiveEdgeMode("transition")}
+                    style={{ fontSize: 11.5 }}
+                  >
+                    Transitions
+                  </button>
+                </Tooltip>
+              )}
               <Tooltip
                 content={
                   showLiveSpotify
@@ -1943,16 +2142,6 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
                   style={{ fontSize: 11.5 }}
                 >
                   Era
-                </button>
-              </Tooltip>
-              <Tooltip content="Connects nodes sharing overlapping subgenre & broad genre tags.">
-                <button
-                  type="button"
-                  className={`seg-btn ${activeEdgeMode === "genre" ? "active" : ""}`}
-                  onClick={() => setActiveEdgeMode("genre")}
-                  style={{ fontSize: 11.5 }}
-                >
-                  Genres
                 </button>
               </Tooltip>
             </div>
@@ -2130,18 +2319,44 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
                 onChange={(e) => setMinEdgeWeight(Number(e.target.value))}
               />
             </label>
-            {activeEdgeMode === "session" && (
-              <label style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                <span>Session Gap ({sessionGapMinutes}m)</span>
-                <input
-                  type="range"
-                  min={5}
-                  max={90}
-                  step={5}
-                  value={sessionGapMinutes}
-                  onChange={(e) => setSessionGapMinutes(Number(e.target.value))}
-                />
-              </label>
+            {!showLiveSpotify && activeEdgeMode === "transition" && (
+              <>
+                <div style={{ display: "flex", flexDirection: "column", gap: 5 }}>
+                  <span style={{ color: "var(--ink-secondary)", fontWeight: 500 }}>Transition Intent</span>
+                  <div className="seg-control" style={{ width: "100%", display: "grid", gridTemplateColumns: "1fr 1fr" }}>
+                    <button
+                      type="button"
+                      className={`seg-btn ${intentMode === "deliberate" ? "active" : ""}`}
+                      onClick={() => setIntentMode("deliberate")}
+                    >
+                      Deliberate Picks
+                    </button>
+                    <button
+                      type="button"
+                      className={`seg-btn ${intentMode === "non_shuffle" ? "active" : ""}`}
+                      onClick={() => setIntentMode("non_shuffle")}
+                    >
+                      All Non-Shuffle
+                    </button>
+                  </div>
+                  <span style={{ fontSize: 11, color: "var(--ink-muted)", lineHeight: 1.35 }}>
+                    {intentMode === "deliberate"
+                      ? "Counts active picks (click/play/replay) outside shuffle."
+                      : "Adds queued tracks, ordered playlists, and Next skips outside shuffle."}
+                  </span>
+                </div>
+                <label style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                  <span>Session Gap ({sessionGapMinutes}m)</span>
+                  <input
+                    type="range"
+                    min={5}
+                    max={90}
+                    step={5}
+                    value={sessionGapMinutes}
+                    onChange={(e) => setSessionGapMinutes(Number(e.target.value))}
+                  />
+                </label>
+              </>
             )}
             <div className="seg-control" style={{ width: "100%", display: "grid", gridTemplateColumns: "1fr 1fr" }}>
               <button type="button" className={`seg-btn ${colorBy === "community" ? "active" : ""}`} onClick={() => setColorBy("community")}>
@@ -2883,15 +3098,23 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
             }}
           >
             <div style={{ fontWeight: 700, color: "var(--ink-primary)" }}>
-              {hoveredEdge.sourceLabel} ↔ {hoveredEdge.targetLabel}
+              {hoveredEdge.sourceLabel} {hoveredEdge.directed ? "→" : "↔"} {hoveredEdge.targetLabel}
+              {hoveredEdge.mutual && (
+                <span style={{ marginLeft: 5, color: "var(--accent)", fontWeight: 600 }}>⇄</span>
+              )}
             </div>
             <div style={{ color: hoveredEdge.isCrossLink ? "var(--accent-cyan)" : viewMode === "focus" ? readableAccent : "var(--accent)", fontSize: 11, marginTop: 2 }}>
               {hoveredEdge.isCrossLink ? "Neighbor Cross-Link · " : ""}
               {hoveredEdge.context} · {Math.round(hoveredEdge.weight * 100)}%
             </div>
+            {hoveredEdge.reverseContext && (
+              <div style={{ color: "var(--ink-secondary)", fontSize: 10.5, marginTop: 2 }}>
+                Reverse ({hoveredEdge.targetLabel} → {hoveredEdge.sourceLabel}): {hoveredEdge.reverseContext}
+              </div>
+            )}
             <div style={{ color: "var(--ink-muted)", fontSize: 10.5, marginTop: 3 }}>
               {viewMode === "focus" && !hoveredEdge.isCrossLink
-                ? `Click edge to traverse to ${hoveredEdge.targetLabel}`
+                ? `Click edge to traverse to ${hoveredEdge.sourceId === focusedNodeId ? hoveredEdge.targetLabel : hoveredEdge.sourceLabel}`
                 : "Click edge to focus nearest node"}
             </div>
           </div>
@@ -3070,7 +3293,15 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
                 <div className="seg-control" style={{ width: "100%", display: "grid", gridTemplateColumns: "1fr 1fr 1fr" }}>
                   {(
                     [
-                      { id: "connections", label: `Links (${focusedNeighbors.length})`, icon: GitBranch },
+                      {
+                        id: "connections",
+                        label: `Links (${
+                          isDirected && directedPartition
+                            ? directedPartition.outbound.length + directedPartition.inbound.length
+                            : focusedNeighbors.length
+                        })`,
+                        icon: GitBranch,
+                      },
                       { id: "timeline", label: "Timeline", icon: TrendingUp },
                       {
                         id: "info",
@@ -3112,72 +3343,186 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
               {/* Right Rail Scrollable Body */}
               <div style={{ flex: 1, padding: "12px 14px", overflowY: "auto", overscrollBehavior: "contain" }}>
                 {inspectorTab === "connections" && (
-                  <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-                    {focusedNeighbors.map((nb) => {
-                      const target = nodeById.get(nb.neighborId);
-                      if (!target) return null;
-                      const tCol = getNodeRingColor(target, colorBy);
-                      return (
-                        <button
-                          key={nb.neighborId}
-                          type="button"
-                          onClick={() => focusNode(nb.neighborId)}
-                          style={{
-                            width: "100%",
-                            padding: "10px 11px",
-                            borderRadius: 10,
-                            background: "rgba(245, 241, 234, 0.028)",
-                            border: "1px solid var(--border-subtle)",
-                            color: "var(--ink-primary)",
-                            cursor: "pointer",
-                            display: "flex",
-                            alignItems: "center",
-                            gap: 10,
-                            textAlign: "start",
-                          }}
-                        >
-                          {target.image_url ? (
-                            <img
-                              src={target.image_url}
-                              alt={target.label}
-                              style={{ width: 34, height: 34, borderRadius: "50%", objectFit: "cover", border: `2px solid ${tCol}`, flexShrink: 0 }}
-                            />
-                          ) : (
-                            <div
+                  <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+                    {isDirected && directedPartition ? (
+                      <>
+                        {(
+                          [
+                            {
+                              key: "outbound",
+                              heading: `Chose Next (${directedPartition.outbound.length})`,
+                              sub: `After ${focusedNode.label}, you chose`,
+                              items: directedPartition.outbound,
+                              arrow: "→",
+                            },
+                            {
+                              key: "inbound",
+                              heading: `Played Before (${directedPartition.inbound.length})`,
+                              sub: `Led you to ${focusedNode.label}`,
+                              items: directedPartition.inbound,
+                              arrow: "←",
+                            },
+                          ] as const
+                        ).map((group) => (
+                          <div key={group.key} style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", padding: "2px 2px 0" }}>
+                              <span style={{ fontSize: 11, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.06em", color: "var(--ink-secondary)" }}>
+                                {group.heading}
+                              </span>
+                              <span style={{ fontSize: 10.5, color: "var(--ink-muted)" }}>
+                                {group.sub}
+                              </span>
+                            </div>
+                            {group.items.map((nb) => {
+                              const target = nodeById.get(nb.nodeId);
+                              if (!target) return null;
+                              const tCol = getNodeRingColor(target, colorBy);
+                              return (
+                                <button
+                                  key={`${group.key}-${nb.nodeId}`}
+                                  type="button"
+                                  onClick={() => focusNode(nb.nodeId)}
+                                  style={{
+                                    width: "100%",
+                                    padding: "9px 11px",
+                                    borderRadius: 10,
+                                    background: "rgba(245, 241, 234, 0.028)",
+                                    border: "1px solid var(--border-subtle)",
+                                    color: "var(--ink-primary)",
+                                    cursor: "pointer",
+                                    display: "flex",
+                                    alignItems: "center",
+                                    gap: 10,
+                                    textAlign: "start",
+                                  }}
+                                >
+                                  {target.image_url ? (
+                                    <img
+                                      src={target.image_url}
+                                      alt={target.label}
+                                      style={{ width: 32, height: 32, borderRadius: "50%", objectFit: "cover", border: `2px solid ${tCol}`, flexShrink: 0 }}
+                                    />
+                                  ) : (
+                                    <div
+                                      style={{
+                                        width: 32,
+                                        height: 32,
+                                        borderRadius: "50%",
+                                        background: tCol,
+                                        color: "#0e0d0c",
+                                        display: "grid",
+                                        placeItems: "center",
+                                        fontWeight: 700,
+                                        fontSize: 11,
+                                        flexShrink: 0,
+                                      }}
+                                    >
+                                      {target.label.slice(0, 2).toUpperCase()}
+                                    </div>
+                                  )}
+                                  <div style={{ minWidth: 0, flex: 1 }}>
+                                    <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                                      <span style={{ fontWeight: 600, fontSize: 13, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                                        {target.label}
+                                      </span>
+                                      {nb.mutual && (
+                                        <span className="mono" title="Mutual intentional transition" style={{ fontSize: 10.5, color: "var(--accent)", flexShrink: 0 }}>
+                                          ⇄
+                                        </span>
+                                      )}
+                                    </div>
+                                    <div style={{ fontSize: 11, color: "var(--ink-muted)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                                      {nb.context} · {target.primary_genre}
+                                    </div>
+                                  </div>
+                                  <span className="mono" style={{ fontSize: 11.5, color: readableAccent, fontWeight: 600, flexShrink: 0 }}>
+                                    {Math.round(nb.weight * 100)}% {group.arrow}
+                                  </span>
+                                </button>
+                              );
+                            })}
+                            {group.items.length === 0 && (
+                              <div style={{ fontSize: 11.5, color: "var(--ink-muted)", padding: "4px 2px" }}>
+                                None above current threshold.
+                              </div>
+                            )}
+                          </div>
+                        ))}
+                        {directedPartition.outbound.length === 0 && directedPartition.inbound.length === 0 && (
+                          <div style={{ fontSize: 12.5, color: "var(--ink-muted)", padding: "4px 2px", lineHeight: 1.5 }}>
+                            No intentional transitions above current threshold ({minEdgeWeight.toFixed(2)}). Open <strong>Tune</strong> to lower Edge Min or switch to <strong>All Non-Shuffle</strong>.
+                          </div>
+                        )}
+                      </>
+                    ) : (
+                      <>
+                        {focusedNeighbors.map((nb) => {
+                          const target = nodeById.get(nb.neighborId);
+                          if (!target) return null;
+                          const tCol = getNodeRingColor(target, colorBy);
+                          return (
+                            <button
+                              key={nb.neighborId}
+                              type="button"
+                              onClick={() => focusNode(nb.neighborId)}
                               style={{
-                                width: 34,
-                                height: 34,
-                                borderRadius: "50%",
-                                background: tCol,
-                                color: "#0e0d0c",
-                                display: "grid",
-                                placeItems: "center",
-                                fontWeight: 700,
-                                fontSize: 11,
-                                flexShrink: 0,
+                                width: "100%",
+                                padding: "10px 11px",
+                                borderRadius: 10,
+                                background: "rgba(245, 241, 234, 0.028)",
+                                border: "1px solid var(--border-subtle)",
+                                color: "var(--ink-primary)",
+                                cursor: "pointer",
+                                display: "flex",
+                                alignItems: "center",
+                                gap: 10,
+                                textAlign: "start",
                               }}
                             >
-                              {target.label.slice(0, 2).toUpperCase()}
-                            </div>
-                          )}
-                          <div style={{ minWidth: 0, flex: 1 }}>
-                            <div style={{ fontWeight: 600, fontSize: 13, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                              {target.label}
-                            </div>
-                            <div style={{ fontSize: 11, color: "var(--ink-muted)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                              {nb.context} · {target.primary_genre}
-                            </div>
+                              {target.image_url ? (
+                                <img
+                                  src={target.image_url}
+                                  alt={target.label}
+                                  style={{ width: 34, height: 34, borderRadius: "50%", objectFit: "cover", border: `2px solid ${tCol}`, flexShrink: 0 }}
+                                />
+                              ) : (
+                                <div
+                                  style={{
+                                    width: 34,
+                                    height: 34,
+                                    borderRadius: "50%",
+                                    background: tCol,
+                                    color: "#0e0d0c",
+                                    display: "grid",
+                                    placeItems: "center",
+                                    fontWeight: 700,
+                                    fontSize: 11,
+                                    flexShrink: 0,
+                                  }}
+                                >
+                                  {target.label.slice(0, 2).toUpperCase()}
+                                </div>
+                              )}
+                              <div style={{ minWidth: 0, flex: 1 }}>
+                                <div style={{ fontWeight: 600, fontSize: 13, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                                  {target.label}
+                                </div>
+                                <div style={{ fontSize: 11, color: "var(--ink-muted)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                                  {nb.context} · {target.primary_genre}
+                                </div>
+                              </div>
+                              <span className="mono" style={{ fontSize: 11.5, color: readableAccent, fontWeight: 600, flexShrink: 0 }}>
+                                {Math.round(nb.weight * 100)}% →
+                              </span>
+                            </button>
+                          );
+                        })}
+                        {focusedNeighbors.length === 0 && (
+                          <div style={{ fontSize: 12.5, color: "var(--ink-muted)", padding: "8px 2px", lineHeight: 1.5 }}>
+                            No edges above current threshold ({minEdgeWeight.toFixed(2)}). Open <strong>Tune</strong> to lower Edge Min.
                           </div>
-                          <span className="mono" style={{ fontSize: 11.5, color: readableAccent, fontWeight: 600, flexShrink: 0 }}>
-                            {Math.round(nb.weight * 100)}% →
-                          </span>
-                        </button>
-                      );
-                    })}
-                    {focusedNeighbors.length === 0 && (
-                      <div style={{ fontSize: 12.5, color: "var(--ink-muted)", padding: "8px 2px", lineHeight: 1.5 }}>
-                        No edges above current threshold ({minEdgeWeight.toFixed(2)}). Open <strong>Tune</strong> to lower Edge Min.
-                      </div>
+                        )}
+                      </>
                     )}
                   </div>
                 )}

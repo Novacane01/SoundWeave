@@ -102,7 +102,18 @@ export const HelpView: React.FC<HelpViewProps> = ({ onNavigateTab }) => {
           </div>
 
           <div className="help-item">
-            <div className="help-item-title">Entity Inspector Drawer</div>
+            <div className="help-item-title">Command Palette (Cmd/Ctrl + K)</div>
+            <div className="help-item-desc">
+              Press <code className="mono">⌘K</code> / <code className="mono">Ctrl+K</code> (or click{" "}
+              <strong>Quick jump…</strong> in the sidebar) from any view to open the zero-animation{" "}
+              <strong>Command Palette</strong>. Jump straight to any of the nine views, search across artists, tracks,
+              albums, and genres to open the <strong>Entity Drawer</strong> in place, or trigger global actions like
+              switching <strong>Listening Scope</strong>, resetting filters, and refreshing cached data.
+            </div>
+          </div>
+
+          <div className="help-item">
+            <div className="help-item-title">Entity Drawer</div>
             <div className="help-item-desc">
               Click any recent album/artist/track on <strong>Home</strong>, any row in <strong>Rankings &amp; Stats</strong>,{" "}
               <strong>Zero-Skip Gems</strong>, <strong>Most Skipped</strong>, <strong>Forgotten Favorites</strong>, or the{" "}
@@ -619,17 +630,35 @@ export const HelpView: React.FC<HelpViewProps> = ({ onNavigateTab }) => {
         <div className="help-item-list" style={{ marginBottom: 14 }}>
           <div className="help-item">
             <div className="help-item-title">
-              <span>Session Co-listening</span>
+              <span>Shared Genres</span>
               <span className="pill pill-emerald">Default</span>
             </div>
             <div className="help-item-desc">
-              Scans your chronological stream history and looks up to <strong>4 plays ahead</strong> within the{" "}
-              <strong>Session Gap</strong> window. Back-to-back plays earn <code className="mono">+2.0</code>; plays 2–4
-              steps apart earn <code className="mono">+1/offset</code> (0.5, 0.33, 0.25). Raw scores are normalized by the
-              geometric mean of both nodes&apos; play counts (so mega-popular artists don&apos;t dominate everything) and
-              scaled to <code className="mono">0–1</code>:
+              For Artists &amp; Tracks, computes weighted cosine similarity over genre tags (raw subgenres weighted{" "}
+              <code className="mono">2×</code>, broad genres weighted <code className="mono">1×</code>). In{" "}
+              <strong>Genres</strong> node mode, connects genres that co-occur on the same artists using Ochiai similarity:
               <div className="help-formula">
-                lift(u, v) = session_score(u, v) / √(plays_u × plays_v)
+                sim(g₁, g₂) = |artists(g₁) ∩ artists(g₂)| / √(|g₁| × |g₂|)
+              </div>
+            </div>
+          </div>
+
+          <div className="help-item">
+            <div className="help-item-title">
+              <span>Intentional Transitions (Static Export)</span>
+              <span className="pill">Directed Lift</span>
+            </div>
+            <div className="help-item-desc">
+              Collapses consecutive plays of the same entity into runs and records a directed{" "}
+              <code className="mono">A → B</code> transition between immediately adjacent runs within the{" "}
+              <strong>Session Gap</strong> whenever you entered <code className="mono">B</code> outside of shuffle.{" "}
+              <strong>Deliberate Picks</strong> (default in <em>Tune</em>) counts active selections (click, play,
+              replay), while <strong>All Non-Shuffle</strong> adds queued tracks, ordered playlists, and Next skips.
+              Edges are ranked by smoothed Directed Lift and display exact counts plus conditional share{" "}
+              <code className="mono">P(B | A)</code>; <strong>Focus View</strong> arranges neighbors into{" "}
+              <strong>Played Before</strong> (left) and <strong>Chose Next</strong> (right) flow wings:
+              <div className="help-formula">
+                score(A → B) = (count(A → B) / √((out_A + 2) × (in_B + 2))) × ln(1 + count(A → B))
               </div>
             </div>
           </div>
@@ -645,21 +674,6 @@ export const HelpView: React.FC<HelpViewProps> = ({ onNavigateTab }) => {
               back-to-back:
               <div className="help-formula">
                 sim(u, v) = (vec_u · vec_v) / (‖vec_u‖ × ‖vec_v‖)
-              </div>
-            </div>
-          </div>
-
-          <div className="help-item">
-            <div className="help-item-title">
-              <span>Shared Genres</span>
-              <span className="pill">Tag Overlap</span>
-            </div>
-            <div className="help-item-desc">
-              For Artists &amp; Tracks, computes weighted cosine similarity over genre tags (raw subgenres weighted{" "}
-              <code className="mono">2×</code>, broad genres weighted <code className="mono">1×</code>). In{" "}
-              <strong>Genres</strong> node mode, connects genres that co-occur on the same artists using Ochiai similarity:
-              <div className="help-formula">
-                sim(g₁, g₂) = |artists(g₁) ∩ artists(g₂)| / √(|g₁| × |g₂|)
               </div>
             </div>
           </div>
@@ -690,12 +704,13 @@ export const HelpView: React.FC<HelpViewProps> = ({ onNavigateTab }) => {
           </div>
 
           <div className="help-item">
-            <div className="help-item-title">Session Gap, Color Mode &amp; Year Animation</div>
+            <div className="help-item-title">Session Gap, Intent Strictness, Color Mode &amp; Year Animation</div>
             <div className="help-item-desc">
-              <strong>Session Gap</strong> (5–90m) defines how long a pause breaks a listening session (used in Session
-              Co-listening mode). <strong>Color: Cluster vs. Genre</strong> switches node colors between detected
-              communities and primary broad genre. <strong>Animate</strong> steps year-by-year through your history
-              (automatically halving <em>Min Plays</em> down to at least 2 so single-year graphs stay rich).
+              <strong>Session Gap</strong> (5–90m) and <strong>Transition Intent</strong> (<em>Deliberate Picks</em> vs.{" "}
+              <em>All Non-Shuffle</em>) control how consecutive runs connect in <strong>Transitions</strong> mode.{" "}
+              <strong>Color: Cluster vs. Genre</strong> switches node colors between detected communities and primary
+              broad genre. <strong>Animate</strong> steps year-by-year through your history (automatically halving{" "}
+              <em>Min Plays</em> down to at least 2 so single-year graphs stay rich).
             </div>
           </div>
         </div>

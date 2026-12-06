@@ -1,9 +1,10 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Dialog } from "@base-ui/react/dialog";
-import { BookOpen, Calendar, Link2, Music2, RefreshCw, RotateCcw, TrendingUp, X } from "lucide-react";
+import { BookOpen, Calendar, ExternalLink, Link2, Music2, RefreshCw, RotateCcw, TrendingUp, X } from "lucide-react";
 import { api } from "../api";
 import { colorForGenre } from "../colors";
 import type { EntityDetail, GlobalFilters } from "../types";
+import type { LiveEntityFallback } from "./commandPaletteModel";
 import { EntityInfoTab } from "./EntityInfoTab";
 import { InteractiveEntityTimeline, useEntityTimelineSlice } from "./InteractiveEntityTimeline";
 import {
@@ -18,11 +19,13 @@ export interface SelectedEntity {
   type: "artist" | "track" | "album" | "genre";
   key: string;
   initialTimelineSlice?: TimelineSliceState;
+  liveOnly?: boolean;
+  liveFallback?: LiveEntityFallback;
 }
 
 interface EntityDrawerProps {
   entity: SelectedEntity | null;
-  filters: GlobalFilters;
+  filters: GlobalFilters | null;
   cacheEpoch: number;
   onClose: () => void;
   onInspect: (next: SelectedEntity) => void;
@@ -46,7 +49,7 @@ export const EntityDrawer: React.FC<EntityDrawerProps> = ({
   const [retryNonce, setRetryNonce] = useState(0);
   const [activeTab, setActiveTab] = useState<"timeline" | "info">("timeline");
   const [sliceState, setSliceState] = useState<TimelineSliceState>(EMPTY_TIMELINE_SLICE_STATE);
-  const prevFiltersRef = useRef<GlobalFilters>(filters);
+  const prevFiltersRef = useRef<GlobalFilters | null>(filters);
 
   useEffect(() => {
     if (!entity) {
@@ -54,6 +57,7 @@ export const EntityDrawer: React.FC<EntityDrawerProps> = ({
       setError(null);
       return;
     }
+    setActiveTab(entity.liveOnly ? "info" : "timeline");
     setSliceState(
       entity.initialTimelineSlice
         ? cloneSliceState(entity.initialTimelineSlice)
@@ -74,6 +78,38 @@ export const EntityDrawer: React.FC<EntityDrawerProps> = ({
 
   useEffect(() => {
     if (!entity) return;
+    if (entity.liveOnly || !filters) {
+      const fb = entity.liveFallback;
+      setDetail({
+        entity_type: entity.type,
+        key: entity.key,
+        title: fb?.title ?? entity.key,
+        subtitle: fb?.subtitle ?? "Live Spotify",
+        image_url: fb?.imageUrl ?? null,
+        release_year: null,
+        popularity: null,
+        primary_genre: fb?.primaryGenre ?? "Unclassified",
+        broad_genres: [],
+        raw_genres: [],
+        plays: 0,
+        hours: 0,
+        first_played: null,
+        last_played: null,
+        peak_month: null,
+        peak_label: null,
+        peak_month_plays: 0,
+        skip_rate: 0,
+        shuffle_rate: 0,
+        timeline_granularity: "month",
+        timeline: [],
+        children_type: "track",
+        top_children: [],
+        neighbors: [],
+      });
+      setLoading(false);
+      setError(null);
+      return;
+    }
     let active = true;
     setLoading(true);
     setError(null);
@@ -102,9 +138,18 @@ export const EntityDrawer: React.FC<EntityDrawerProps> = ({
     isSliceLoading,
     metrics,
   } = useEntityTimelineSlice({
-    entityType: entity?.type ?? null,
-    entityKey: entity?.key ?? null,
-    filters,
+    entityType: entity && !entity.liveOnly && filters ? entity.type : null,
+    entityKey: entity && !entity.liveOnly && filters ? entity.key : null,
+    filters: filters ?? {
+      datasetId: 0,
+      startDate: "",
+      endDate: "",
+      minSeconds: 30,
+      includeSkipped: false,
+      shuffleMode: "all",
+      mediaTypes: ["music"],
+      broadGenre: "",
+    },
     detail,
     sliceState,
     cacheEpoch,
@@ -163,6 +208,11 @@ export const EntityDrawer: React.FC<EntityDrawerProps> = ({
                       <span className="pill" style={{ textTransform: "capitalize", fontSize: "0.7rem", padding: "2px 8px" }}>
                         {entity.type}
                       </span>
+                      {entity.liveOnly && (
+                        <span className="pill pill-emerald" style={{ fontSize: "0.68rem", padding: "2px 8px" }}>
+                          Live only
+                        </span>
+                      )}
                       {detail?.subtitle && (
                         <span style={{ fontSize: "var(--text-xs)", color: "var(--ink-secondary)" }}>
                           {detail.subtitle}
@@ -176,6 +226,26 @@ export const EntityDrawer: React.FC<EntityDrawerProps> = ({
                 </Dialog.Close>
               </div>
 
+              {entity.liveOnly && (
+                <div className="info-banner" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}>
+                  <span style={{ fontSize: "var(--text-xs)", color: "var(--ink-secondary)" }}>
+                    Appears in your Live Spotify snapshot with no plays in your loaded Static Export yet.
+                  </span>
+                  {entity.liveFallback?.spotifyUrl && (
+                    <a
+                      href={entity.liveFallback.spotifyUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="btn"
+                      style={{ fontSize: "0.74rem", padding: "4px 9px", textDecoration: "none" }}
+                    >
+                      Open in Spotify <ExternalLink size={12} aria-hidden="true" />
+                    </a>
+                  )}
+                </div>
+              )}
+
+              {!entity.liveOnly && (
               <div
                 className="seg-control"
                 role="tablist"
@@ -203,6 +273,7 @@ export const EntityDrawer: React.FC<EntityDrawerProps> = ({
                   <BookOpen size={13} aria-hidden="true" /> {infoLabel}
                 </button>
               </div>
+              )}
 
               {error ? (
                 <div className="error-banner" role="alert">

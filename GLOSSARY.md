@@ -18,6 +18,10 @@ _Avoid_: Hover sound, hover clip, autoplay snippet
 The global slide-over detail panel opened when inspecting any **Entity** (artist, track, album, or genre) from anywhere in SoundWeave, showing its listening timeline, KPIs, top children, session companions, and encyclopedic info.
 _Avoid_: Information window, detail modal, entity popup
 
+**Command Palette**:
+The zero-animation global overlay used to jump directly to any view, search across artists, tracks, albums, and genres, or trigger global actions from anywhere in SoundWeave.
+_Avoid_: Quick jump, search modal, launcher
+
 **Timeline Slice**:
 A local date period or contiguous start–end date range selected on an **Entity**'s timeline inside **Entity Drawer** or **Graph Inspector**, filtering its KPIs and top children without modifying the app's global filters.
 _Avoid_: Chart filter, date brush, local date mode
@@ -73,8 +77,12 @@ A group of tightly connected **Entity** nodes detected automatically from **Edge
 _Avoid_: Community, group, bubble
 
 **Edge**:
-A weighted connection between two **Entity** nodes derived from session co-listening, shared era momentum, or overlapping genres.
+A weighted connection between two **Entity** nodes derived from **Intentional Transition** patterns, shared era momentum, or overlapping genres.
 _Avoid_: Link, line, tie
+
+**Intentional Transition**:
+A directed **Edge** from one **Entity** run to the next within a listening session where the listener chose the next **Entity** outside of shuffle.
+_Avoid_: Co-occurrence, session link, shuffle pair
 
 **Edge Traversal**:
 Clicking an **Edge** attached to the currently focused **Entity** to move **Focus View** directly across to the opposite **Entity**.

@@ -593,6 +593,7 @@ export const TimeMachineView: React.FC<TimeMachineViewProps> = ({
   useEffect(() => {
     if (!isActive || periods.length === 0) return;
     const onKeyDown = (e: KeyboardEvent) => {
+      if (document.body.dataset.modalOpen === "true") return;
       const target = e.target as HTMLElement | null;
       if (
         target &&

@@ -1,11 +1,16 @@
 import json
 import math
 from collections import Counter, defaultdict
+from dataclasses import replace
 from typing import Any, Dict, List, Optional, Tuple
 
 from .analytics import FilterParams, build_where_clause
 from .artwork import build_artwork_url
 from .db import am_expr, artist_meta_joins, db_session, resolve_artists
+
+DELIBERATE_START_REASONS = frozenset({"clickrow", "playbtn", "backbtn", "remote"})
+VALID_EDGE_MODES = frozenset({"genre", "transition", "era", "session"})
+VALID_INTENT_MODES = frozenset({"deliberate", "non_shuffle"})
 
 
 def _label_propagation_communities(
@@ -48,14 +53,22 @@ def _label_propagation_communities(
 def build_relationship_graph(
     f: FilterParams,
     node_type: str = "artist",       # artist | track | genre
-    edge_mode: str = "session",      # session | era | genre
+    edge_mode: str = "genre",        # genre | transition | era (legacy alias: session -> transition)
     top_n: int = 75,
     min_plays: int = 5,
     min_edge_weight: float = 0.12,
     session_gap_minutes: int = 30,
     max_edges_per_node: int = 6,
+    intent_mode: str = "deliberate", # deliberate | non_shuffle
 ) -> Dict[str, Any]:
-    where_sql, params, needs_join = build_where_clause(f)
+    effective_edge_mode = "transition" if edge_mode == "session" else edge_mode
+    effective_intent_mode = intent_mode if intent_mode in VALID_INTENT_MODES else "deliberate"
+    is_directed = effective_edge_mode == "transition"
+
+    shuffle_filter_overridden = is_directed and f.shuffle_mode == "shuffle_only"
+    effective_f = replace(f, shuffle_mode="all") if shuffle_filter_overridden else f
+
+    where_sql, params, needs_join = build_where_clause(effective_f)
     join_sql = artist_meta_joins("s.artist_key")
 
     # 1. Aggregate candidate nodes using compact tuple scans (no wide metadata repeated per stream)
@@ -67,7 +80,8 @@ def build_relationship_graph(
     node_max_year: Dict[str, int] = {}
     node_tags: Dict[str, Counter] = defaultdict(Counter)
     node_artists_set: Dict[str, set] = defaultdict(set)  # for genre-mode shared artist calculation
-    stream_seq: List[Tuple[int, str]] = []  # (ts_epoch, node_id)
+    # (ts_epoch, ms_played, node_id, shuffle, reason_start)
+    stream_seq: List[Tuple[int, int, str, int, Optional[str]]] = []
 
     with db_session() as conn:
         # Available years for playback scrubber
@@ -107,7 +121,7 @@ def build_relationship_graph(
 
             rows = cur.execute(
                 f"""
-                SELECT s.ts_epoch, s.year, s.year_month, s.ms_played, s.artist_key
+                SELECT s.ts_epoch, s.year, s.year_month, s.ms_played, s.artist_key, s.shuffle, s.reason_start
                 FROM streams s
                 {join_sql if needs_join else ""}
                 WHERE {where_sql} AND s.artist_key IS NOT NULL
@@ -116,7 +130,7 @@ def build_relationship_graph(
                 params,
             ).fetchall()
 
-            for ts_epoch, yr, ym, ms_played, artist_key in rows:
+            for ts_epoch, yr, ym, ms_played, artist_key, shuffle_val, reason_start in rows:
                 info = artist_genres.get(artist_key)
                 if info is None:
                     continue
@@ -143,7 +157,7 @@ def build_relationship_graph(
                             node_meta[g]["min_year"] = yr
                         if yr > node_meta[g]["max_year"]:
                             node_meta[g]["max_year"] = yr
-                stream_seq.append((ts_epoch, g_list[0]))
+                stream_seq.append((ts_epoch, ms_played, g_list[0], int(shuffle_val or 0), reason_start))
 
             eligible = [nid for nid, c in node_plays.most_common() if c >= min_plays][:top_n]
             eligible_set = set(eligible)
@@ -166,7 +180,7 @@ def build_relationship_graph(
             key_col = "track_key" if node_type == "track" else "artist_key"
             rows = cur.execute(
                 f"""
-                SELECT s.ts_epoch, s.year, s.year_month, s.ms_played, s.{key_col}
+                SELECT s.ts_epoch, s.year, s.year_month, s.ms_played, s.{key_col}, s.shuffle, s.reason_start
                 FROM streams s
                 {join_sql if needs_join else ""}
                 WHERE {where_sql} AND s.{key_col} IS NOT NULL
@@ -175,7 +189,7 @@ def build_relationship_graph(
                 params,
             ).fetchall()
 
-            for ts_epoch, yr, ym, ms_played, nid in rows:
+            for ts_epoch, yr, ym, ms_played, nid, shuffle_val, reason_start in rows:
                 node_plays[nid] += 1
                 node_ms[nid] += ms_played
                 node_months[nid][ym] += 1
@@ -185,7 +199,7 @@ def build_relationship_graph(
                 prev_max = node_max_year.get(nid)
                 if prev_max is None or yr > prev_max:
                     node_max_year[nid] = yr
-                stream_seq.append((ts_epoch, nid))
+                stream_seq.append((ts_epoch, ms_played, nid, int(shuffle_val or 0), reason_start))
 
             eligible = [nid for nid, c in node_plays.most_common() if c >= min_plays][:top_n]
             eligible_set = set(eligible)
@@ -289,55 +303,88 @@ def build_relationship_graph(
                         "max_year": node_max_year.get(nid, 0),
                     }
 
-    # 2. Compute edges according to edge_mode
-    raw_edges: List[Tuple[str, str, float, int, str]] = []  # (u, v, norm_weight, raw_count, reason)
+    # 2. Compute edges according to effective_edge_mode
+    # (u, v, norm_weight, raw_count, reason, extra_fields)
+    raw_edges: List[Tuple[str, str, float, int, str, Dict[str, Any]]] = []
+    total_transitions = 0
 
-    if edge_mode == "session":
+    if effective_edge_mode == "transition":
         gap_sec = max(60, session_gap_minutes * 60)
-        pair_score: Dict[Tuple[str, str], float] = defaultdict(float)
-        pair_direct: Counter = Counter()
 
-        # Filter stream sequence to eligible nodes, while keeping real timestamps
-        n_seq = len(stream_seq)
-        for i in range(n_seq):
-            t_i, u = stream_seq[i]
-            if u not in eligible_set:
+        # Collapse consecutive plays of the same entity into runs while preserving
+        # each run's first play metadata (intent entry) and last play timestamp (exit).
+        runs: List[Tuple[str, int, int, int, Optional[str], int]] = []
+        for ts_epoch, ms_played, nid, shuffle_val, reason_start in stream_seq:
+            if runs and runs[-1][0] == nid:
+                r_nid, f_ts, f_ms, f_shuf, f_reason, _l_ts = runs[-1]
+                runs[-1] = (r_nid, f_ts, f_ms, f_shuf, f_reason, ts_epoch)
+            else:
+                runs.append((nid, ts_epoch, ms_played, shuffle_val, reason_start, ts_epoch))
+
+        dir_counts: Counter = Counter()
+        out_total: Counter = Counter()
+        in_total: Counter = Counter()
+
+        for i in range(len(runs) - 1):
+            u, _u_fts, _u_fms, _u_shuf, _u_reason, u_last_ts = runs[i]
+            v, v_first_ts, v_first_ms, v_shuffle, v_reason, _v_last_ts = runs[i + 1]
+            if u == v:
                 continue
-            # Look ahead up to 4 plays within the same session
-            for offset in range(1, 5):
-                j = i + offset
-                if j >= n_seq:
-                    break
-                t_j, v = stream_seq[j]
-                if t_j - t_i > gap_sec:
-                    break
-                if v == u or v not in eligible_set:
-                    continue
-                pair = (u, v) if u < v else (v, u)
-                bonus = 2.0 if offset == 1 else (1.0 / offset)
-                pair_score[pair] += bonus
-                if offset == 1:
-                    pair_direct[pair] += 1
 
-        if pair_score:
-            # Normalize by geometric mean of plays (cosine-like lift)
+            v_start_ts = v_first_ts - (max(0, v_first_ms) // 1000)
+            idle_gap = max(0, v_start_ts - u_last_ts)
+            if idle_gap > gap_sec:
+                continue
+
+            if effective_intent_mode == "deliberate":
+                reason_norm = (v_reason or "").strip().lower()
+                is_intentional = v_shuffle == 0 and reason_norm in DELIBERATE_START_REASONS
+            else:
+                is_intentional = v_shuffle == 0
+
+            if not is_intentional:
+                continue
+
+            out_total[u] += 1
+            in_total[v] += 1
+            total_transitions += 1
+            if u in eligible_set and v in eligible_set:
+                dir_counts[(u, v)] += 1
+
+        if dir_counts and total_transitions > 0:
             scored = []
-            max_lift = 0.0
-            for (u, v), sc in pair_score.items():
-                if sc < 1.5:
-                    continue
-                lift = sc / math.sqrt(node_plays[u] * node_plays[v])
-                if lift > max_lift:
-                    max_lift = lift
-                scored.append((u, v, lift, int(round(sc)), pair_direct[(u, v)]))
-            if max_lift > 0:
-                for u, v, lift, sc_int, direct in scored:
-                    w = min(1.0, lift / max_lift)
-                    if w >= min_edge_weight:
-                        ctx = f"{direct} direct transitions, {sc_int} session links" if direct else f"{sc_int} same-session plays"
-                        raw_edges.append((u, v, w, sc_int, ctx))
+            max_score = 0.0
+            for (u, v), cnt in dir_counts.items():
+                out_u = out_total[u]
+                in_v = in_total[v]
+                p_b_given_a = cnt / out_u
+                p_b = in_v / total_transitions
+                raw_lift = (p_b_given_a / p_b) if p_b > 0 else 1.0
+                # Smoothed Directed Lift weighted by log frequency: penalizes globally ubiquitous
+                # targets without letting 1-off flukes outrank repeated habits.
+                score = (cnt / math.sqrt((out_u + 2.0) * (in_v + 2.0))) * math.log1p(cnt)
+                if score > max_score:
+                    max_score = score
+                scored.append((u, v, score, cnt, p_b_given_a * 100.0, raw_lift))
 
-    elif edge_mode == "era":
+            if max_score > 0:
+                for u, v, score, cnt, share_pct, raw_lift in scored:
+                    w = min(1.0, score / max_score)
+                    if w >= min_edge_weight:
+                        ctx = f"{cnt}× · {round(share_pct)}% of switches"
+                        raw_edges.append((
+                            u,
+                            v,
+                            w,
+                            cnt,
+                            ctx,
+                            {
+                                "share_pct": round(share_pct, 1),
+                                "lift": round(float(raw_lift), 2),
+                            },
+                        ))
+
+    elif effective_edge_mode == "era":
         # Cosine similarity over monthly listening profiles
         norms: Dict[str, float] = {}
         for nid in eligible:
@@ -366,9 +413,9 @@ def build_relationship_graph(
                 sim = dot / (norms[u] * norms[v])
                 if sim >= min_edge_weight:
                     ctx = f"Peaked together around {best_m}" if best_m else "Shared listening era"
-                    raw_edges.append((u, v, sim, int(round(sim * 100)), ctx))
+                    raw_edges.append((u, v, sim, int(round(sim * 100)), ctx, {}))
 
-    elif edge_mode == "genre":
+    elif effective_edge_mode == "genre":
         if node_type == "genre":
             # Connect genres that co-occur on the same artists
             for i in range(len(eligible)):
@@ -386,7 +433,7 @@ def build_relationship_graph(
                         continue
                     sim = inter / math.sqrt(len(su) * len(sv))
                     if sim >= min_edge_weight:
-                        raw_edges.append((u, v, min(1.0, sim), inter, f"{inter} shared artists"))
+                        raw_edges.append((u, v, min(1.0, sim), inter, f"{inter} shared artists", {}))
         else:
             # Weighted cosine similarity on artist/track genre tags
             norms = {}
@@ -417,24 +464,42 @@ def build_relationship_graph(
                     sim = dot / (norms[u] * norms[v])
                     if sim >= min_edge_weight:
                         label_tags = ", ".join(shared[:3]) if shared else node_meta[u]["primary_genre"]
-                        raw_edges.append((u, v, min(1.0, sim), len(shared) or 1, f"Shared: {label_tags}"))
+                        raw_edges.append((u, v, min(1.0, sim), len(shared) or 1, f"Shared: {label_tags}", {}))
 
     # Prune to top max_edges_per_node per endpoint so graph stays readable and fast
-    raw_edges.sort(key=lambda e: -e[2])
-    deg_cap: Counter = Counter()
+    raw_edges.sort(key=lambda e: (-e[2], -e[3]))
     final_edges: List[Dict[str, Any]] = []
-    for u, v, w, rc, ctx in raw_edges:
-        if deg_cap[u] >= max_edges_per_node and deg_cap[v] >= max_edges_per_node:
-            continue
-        deg_cap[u] += 1
-        deg_cap[v] += 1
-        final_edges.append({
-            "source": u,
-            "target": v,
-            "weight": round(float(w), 3),
-            "raw_count": rc,
-            "context": ctx,
-        })
+    if is_directed:
+        out_deg_cap: Counter = Counter()
+        in_deg_cap: Counter = Counter()
+        for u, v, w, rc, ctx, extra in raw_edges:
+            if out_deg_cap[u] >= max_edges_per_node and in_deg_cap[v] >= max_edges_per_node:
+                continue
+            out_deg_cap[u] += 1
+            in_deg_cap[v] += 1
+            final_edges.append({
+                "source": u,
+                "target": v,
+                "weight": round(float(w), 3),
+                "raw_count": rc,
+                "context": ctx,
+                **extra,
+            })
+    else:
+        deg_cap: Counter = Counter()
+        for u, v, w, rc, ctx, extra in raw_edges:
+            if deg_cap[u] >= max_edges_per_node and deg_cap[v] >= max_edges_per_node:
+                continue
+            deg_cap[u] += 1
+            deg_cap[v] += 1
+            final_edges.append({
+                "source": u,
+                "target": v,
+                "weight": round(float(w), 3),
+                "raw_count": rc,
+                "context": ctx,
+                **extra,
+            })
 
     communities = _label_propagation_communities(eligible, final_edges)
     degree_count: Counter = Counter()
@@ -487,7 +552,9 @@ def build_relationship_graph(
 
     return {
         "node_type": node_type,
-        "edge_mode": edge_mode,
+        "edge_mode": effective_edge_mode,
+        "directed": is_directed,
+        "intent_mode": effective_intent_mode if is_directed else None,
         "nodes": nodes_out,
         "edges": final_edges,
         "communities": community_summaries,
@@ -497,7 +564,9 @@ def build_relationship_graph(
             "edge_count": len(final_edges),
             "community_count": len(community_summaries),
             "needs_genre_enrichment": (
-                (node_type == "genre" or edge_mode == "genre") and len(final_edges) == 0
+                (node_type == "genre" or effective_edge_mode == "genre") and len(final_edges) == 0
             ),
+            "shuffle_filter_overridden": shuffle_filter_overridden,
+            "total_transitions": total_transitions if is_directed else 0,
         },
     }

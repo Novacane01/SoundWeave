@@ -7,7 +7,7 @@ from datetime import date, datetime, timedelta
 from typing import Any, Dict, List, Optional, Tuple
 
 from .artwork import build_artwork_url
-from .db import am_expr, artist_meta_joins, db_session
+from .db import am_expr, artist_meta_joins, db_session, resolve_artists
 from .popularity import compute_uniqueness_profile, resolve_ephemeral_deezer_popularity
 
 
@@ -1956,4 +1956,253 @@ def hydrate_entity_detail_deezer_popularity(payload: Dict[str, Any]) -> Dict[str
     if ak in dz:
         out["popularity"] = dz[ak]
     return out
+
+
+def _escape_like(value: str) -> str:
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def _search_rank_key(name: str, q_lower: str, plays: int) -> Tuple[int, int, str]:
+    n_low = name.strip().lower()
+    if n_low == q_lower:
+        tier = 0
+    elif n_low.startswith(q_lower):
+        tier = 1
+    else:
+        tier = 2
+    return (tier, -plays, n_low)
+
+
+def search_entities(
+    dataset_id: int,
+    q: str,
+    entity_type: str = "all",
+    limit: int = 6,
+) -> Dict[str, Any]:
+    """Search artists, tracks, albums, and genres across all dates in a dataset."""
+    query = (q or "").strip()
+    empty = {
+        "query": query,
+        "artists": [],
+        "tracks": [],
+        "albums": [],
+        "genres": [],
+    }
+    if not query:
+        return empty
+
+    q_lower = query.lower()
+    escaped = _escape_like(q_lower)
+    contains_pat = f"%{escaped}%"
+    prefix_pat = f"{escaped}%"
+    want_all = entity_type == "all"
+    lim = max(1, min(25, int(limit)))
+
+    artists_out: List[Dict[str, Any]] = []
+    tracks_out: List[Dict[str, Any]] = []
+    albums_out: List[Dict[str, Any]] = []
+    genres_out: List[Dict[str, Any]] = []
+
+    with db_session() as conn:
+        if want_all or entity_type == "artist":
+            p_genre = am_expr("primary_broad_genre")
+            join_sql = artist_meta_joins("a.artist_key")
+            rows = conn.execute(
+                f"""
+                WITH a AS (
+                    SELECT
+                        s.artist_key,
+                        MAX(s.artist_name) AS artist_name,
+                        COUNT(*) AS plays,
+                        COALESCE(SUM(s.ms_played), 0) / 3600000.0 AS hours
+                    FROM streams s
+                    WHERE s.dataset_id = ? AND s.media_type = 'music'
+                      AND s.artist_key IS NOT NULL
+                      AND (LOWER(s.artist_name) LIKE ? ESCAPE '\\' OR s.artist_key LIKE ? ESCAPE '\\')
+                    GROUP BY s.artist_key
+                )
+                SELECT
+                    a.artist_key,
+                    a.artist_name,
+                    a.plays,
+                    a.hours,
+                    {p_genre} AS primary_genre
+                FROM a
+                {join_sql}
+                ORDER BY
+                    CASE
+                        WHEN LOWER(a.artist_name) = ? THEN 0
+                        WHEN LOWER(a.artist_name) LIKE ? ESCAPE '\\' THEN 1
+                        ELSE 2
+                    END ASC,
+                    a.plays DESC,
+                    LOWER(a.artist_name) ASC
+                LIMIT ?
+                """,
+                (dataset_id, contains_pat, contains_pat, q_lower, prefix_pat, lim),
+            ).fetchall()
+            for r in rows:
+                name = r["artist_name"] or r["artist_key"]
+                artists_out.append({
+                    "type": "artist",
+                    "key": r["artist_key"],
+                    "name": name,
+                    "subtitle": r["primary_genre"] or "Artist",
+                    "plays": int(r["plays"] or 0),
+                    "hours": round(float(r["hours"] or 0.0), 2),
+                    "image_url": build_artwork_url("artist", name),
+                })
+
+        if want_all or entity_type == "track":
+            rows = conn.execute(
+                """
+                SELECT
+                    s.track_key,
+                    MAX(s.track_name) AS track_name,
+                    MAX(s.artist_name) AS artist_name,
+                    COUNT(*) AS plays,
+                    COALESCE(SUM(s.ms_played), 0) / 3600000.0 AS hours
+                FROM streams s
+                WHERE s.dataset_id = ? AND s.media_type = 'music'
+                  AND s.track_key IS NOT NULL
+                  AND LOWER(s.track_name) LIKE ? ESCAPE '\\'
+                GROUP BY s.track_key
+                ORDER BY
+                    CASE
+                        WHEN LOWER(MAX(s.track_name)) = ? THEN 0
+                        WHEN LOWER(MAX(s.track_name)) LIKE ? ESCAPE '\\' THEN 1
+                        ELSE 2
+                    END ASC,
+                    plays DESC,
+                    LOWER(MAX(s.track_name)) ASC
+                LIMIT ?
+                """,
+                (dataset_id, contains_pat, q_lower, prefix_pat, lim),
+            ).fetchall()
+            for r in rows:
+                tname = r["track_name"] or r["track_key"]
+                aname = r["artist_name"] or ""
+                tracks_out.append({
+                    "type": "track",
+                    "key": r["track_key"],
+                    "name": tname,
+                    "subtitle": aname,
+                    "plays": int(r["plays"] or 0),
+                    "hours": round(float(r["hours"] or 0.0), 2),
+                    "image_url": build_artwork_url("track", tname, aname),
+                })
+
+        if want_all or entity_type == "album":
+            rows = conn.execute(
+                """
+                SELECT
+                    s.album_key,
+                    MAX(s.album_name) AS album_name,
+                    MAX(s.artist_name) AS artist_name,
+                    COUNT(*) AS plays,
+                    COALESCE(SUM(s.ms_played), 0) / 3600000.0 AS hours
+                FROM streams s
+                WHERE s.dataset_id = ? AND s.media_type = 'music'
+                  AND s.album_key IS NOT NULL
+                  AND LOWER(s.album_name) LIKE ? ESCAPE '\\'
+                GROUP BY s.album_key
+                ORDER BY
+                    CASE
+                        WHEN LOWER(MAX(s.album_name)) = ? THEN 0
+                        WHEN LOWER(MAX(s.album_name)) LIKE ? ESCAPE '\\' THEN 1
+                        ELSE 2
+                    END ASC,
+                    plays DESC,
+                    LOWER(MAX(s.album_name)) ASC
+                LIMIT ?
+                """,
+                (dataset_id, contains_pat, q_lower, prefix_pat, lim),
+            ).fetchall()
+            for r in rows:
+                alname = r["album_name"] or r["album_key"]
+                aname = r["artist_name"] or ""
+                albums_out.append({
+                    "type": "album",
+                    "key": r["album_key"],
+                    "name": alname,
+                    "subtitle": aname,
+                    "plays": int(r["plays"] or 0),
+                    "hours": round(float(r["hours"] or 0.0), 2),
+                    "image_url": build_artwork_url("album", alname, aname),
+                })
+
+        if want_all or entity_type == "genre":
+            artist_rows = conn.execute(
+                """
+                SELECT s.artist_key, COUNT(*) AS plays, COALESCE(SUM(s.ms_played), 0) AS ms_total
+                FROM streams s
+                WHERE s.dataset_id = ? AND s.media_type = 'music' AND s.artist_key IS NOT NULL
+                GROUP BY s.artist_key
+                """,
+                (dataset_id,),
+            ).fetchall()
+            artist_stats = {r["artist_key"]: (int(r["plays"] or 0), int(r["ms_total"] or 0)) for r in artist_rows}
+            resolved = resolve_artists(conn, artist_stats.keys())
+
+            # Deduplicate genre labels case-insensitively (preferring broad genre casing when both exist)
+            genre_plays: Dict[str, int] = defaultdict(int)
+            genre_ms: Dict[str, int] = defaultdict(int)
+            genre_display: Dict[str, str] = {}
+            genre_is_broad: Dict[str, bool] = {}
+
+            for ak, (plays_c, ms_c) in artist_stats.items():
+                meta = resolved.get(ak)
+                if not meta:
+                    continue
+                seen_for_artist: set = set()
+                broad_list = []
+                if meta.get("primary_broad_genre"):
+                    broad_list.append(meta["primary_broad_genre"])
+                for bg in meta.get("broad_genres") or []:
+                    if bg not in broad_list:
+                        broad_list.append(bg)
+                for g in broad_list:
+                    g_low = g.strip().lower()
+                    if not g_low or g_low in seen_for_artist:
+                        continue
+                    seen_for_artist.add(g_low)
+                    genre_display[g_low] = g.strip()
+                    genre_is_broad[g_low] = True
+                    genre_plays[g_low] += plays_c
+                    genre_ms[g_low] += ms_c
+                for rg in meta.get("raw_genres") or []:
+                    g_low = rg.strip().lower()
+                    if not g_low or g_low in seen_for_artist:
+                        continue
+                    seen_for_artist.add(g_low)
+                    if g_low not in genre_display:
+                        genre_display[g_low] = rg.strip()
+                        genre_is_broad[g_low] = False
+                    genre_plays[g_low] += plays_c
+                    genre_ms[g_low] += ms_c
+
+            matched_genres = [
+                (g_low, genre_display[g_low], genre_plays[g_low], genre_ms[g_low], genre_is_broad.get(g_low, False))
+                for g_low in genre_plays
+                if q_lower in g_low
+            ]
+            matched_genres.sort(key=lambda item: _search_rank_key(item[1], q_lower, item[2]))
+            for _g_low, disp, plays_c, ms_c, is_broad in matched_genres[:lim]:
+                genres_out.append({
+                    "type": "genre",
+                    "key": disp,
+                    "name": disp,
+                    "subtitle": "Broad Genre" if is_broad else "Genre",
+                    "plays": plays_c,
+                    "hours": round(ms_c / 3600000.0, 2),
+                    "image_url": None,
+                })
+
+    return {
+        "query": query,
+        "artists": artists_out,
+        "tracks": tracks_out,
+        "albums": albums_out,
+        "genres": genres_out,
+    }
 

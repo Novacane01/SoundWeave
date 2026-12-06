@@ -162,17 +162,24 @@ export interface GraphNode {
   image_urls?: string[];
 }
 
+export type GraphEdgeMode = "genre" | "transition" | "era" | "session";
+export type GraphIntentMode = "deliberate" | "non_shuffle";
+
 export interface GraphEdge {
   source: string;
   target: string;
   weight: number;
   raw_count: number;
   context: string;
+  share_pct?: number;
+  lift?: number;
 }
 
 export interface GraphResponse {
   node_type: "artist" | "track" | "genre";
-  edge_mode: "session" | "era" | "genre";
+  edge_mode: GraphEdgeMode;
+  directed?: boolean;
+  intent_mode?: GraphIntentMode | null;
   nodes: GraphNode[];
   edges: GraphEdge[];
   communities: { id: number; name: string; size: number; top_node: string }[];
@@ -182,7 +189,27 @@ export interface GraphResponse {
     edge_count: number;
     community_count: number;
     needs_genre_enrichment: boolean;
+    shuffle_filter_overridden?: boolean;
+    total_transitions?: number;
   };
+}
+
+export interface SearchEntityResult {
+  type: "artist" | "track" | "album" | "genre";
+  key: string;
+  name: string;
+  subtitle: string;
+  plays: number;
+  hours: number;
+  image_url: string | null;
+}
+
+export interface EntitySearchApiResponse {
+  query: string;
+  artists: SearchEntityResult[];
+  tracks: SearchEntityResult[];
+  albums: SearchEntityResult[];
+  genres: SearchEntityResult[];
 }
 
 export interface HabitsResponse {

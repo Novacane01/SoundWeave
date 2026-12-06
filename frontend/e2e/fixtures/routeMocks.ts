@@ -229,8 +229,98 @@ export async function installOfflineFixtures(
 
     if (pathname === "/api/analytics/graph") {
       const nodeType = (url.searchParams.get("node_type") || "artist") as "artist" | "track" | "genre";
-      const edgeMode = (url.searchParams.get("edge_mode") || "session") as "session" | "era" | "genre";
-      await fulfillJson(route, { ...MOCK_GRAPH_STATIC, node_type: nodeType, edge_mode: edgeMode });
+      const rawMode = url.searchParams.get("edge_mode") || "genre";
+      const edgeMode = (rawMode === "session" ? "transition" : rawMode) as "genre" | "transition" | "era";
+      const intentMode = (url.searchParams.get("intent_mode") || "deliberate") as "deliberate" | "non_shuffle";
+      const isTransition = edgeMode === "transition";
+      await fulfillJson(route, {
+        ...MOCK_GRAPH_STATIC,
+        node_type: nodeType,
+        edge_mode: edgeMode,
+        directed: isTransition,
+        intent_mode: isTransition ? intentMode : null,
+        edges: isTransition
+          ? MOCK_GRAPH_STATIC.edges.map((e, idx) => ({
+              ...e,
+              share_pct: 25 + (idx % 3) * 12,
+              lift: 2.1,
+              context: `${e.raw_count}× · ${25 + (idx % 3) * 12}% of switches`,
+            }))
+          : MOCK_GRAPH_STATIC.edges,
+        stats: {
+          ...MOCK_GRAPH_STATIC.stats,
+          shuffle_filter_overridden: isTransition && url.searchParams.get("shuffle_mode") === "shuffle_only",
+          total_transitions: isTransition ? 42 : 0,
+        },
+      });
+      return;
+    }
+
+    if (pathname === "/api/analytics/search") {
+      const q = (url.searchParams.get("q") || "").trim().toLowerCase();
+      const entityType = url.searchParams.get("entity_type") || "all";
+      const wantAll = entityType === "all";
+      const artists =
+        q && (wantAll || entityType === "artist")
+          ? MOCK_GRAPH_STATIC.nodes
+              .filter((n) => n.label.toLowerCase().includes(q))
+              .slice(0, 5)
+              .map((n) => ({
+                type: "artist" as const,
+                key: n.id,
+                name: n.label,
+                subtitle: n.primary_genre,
+                plays: n.plays,
+                hours: n.hours,
+                image_url: n.image_url,
+              }))
+          : [];
+      const tracks =
+        q && (wantAll || entityType === "track")
+          ? MOCK_OVERVIEW_STATIC.top_tracks
+              .filter((t) => t.name.toLowerCase().includes(q))
+              .slice(0, 5)
+              .map((t) => ({
+                type: "track" as const,
+                key: t.key,
+                name: t.name,
+                subtitle: t.artist,
+                plays: t.plays,
+                hours: t.hours,
+                image_url: null,
+              }))
+          : [];
+      const albums =
+        q && (wantAll || entityType === "album")
+          ? MOCK_OVERVIEW_STATIC.top_albums
+              .filter((al) => al.name.toLowerCase().includes(q))
+              .slice(0, 5)
+              .map((al) => ({
+                type: "album" as const,
+                key: al.key,
+                name: al.name,
+                subtitle: al.artist,
+                plays: al.plays,
+                hours: al.hours,
+                image_url: null,
+              }))
+          : [];
+      const genres =
+        q && (wantAll || entityType === "genre")
+          ? MOCK_TAXONOMY.broad_genres
+              .filter((g) => g.toLowerCase().includes(q))
+              .slice(0, 5)
+              .map((g) => ({
+                type: "genre" as const,
+                key: g,
+                name: g,
+                subtitle: "Broad Genre",
+                plays: 120,
+                hours: 8.5,
+                image_url: null,
+              }))
+          : [];
+      await fulfillJson(route, { query: q, artists, tracks, albums, genres });
       return;
     }
 

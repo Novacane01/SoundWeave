@@ -11,6 +11,7 @@ import {
   Link2,
   Network,
   Radio,
+  Search,
   Sparkles,
   type LucideIcon,
 } from "lucide-react";
@@ -30,6 +31,7 @@ export type TabId =
 export interface SidebarProps {
   activeTab: TabId;
   onSelectTab: (tab: TabId) => void;
+  onOpenCommandPalette: () => void;
   datasets: Dataset[];
   activeDatasetId: number | null;
   onSelectDataset: (id: number) => void;
@@ -71,6 +73,7 @@ export const NAV_GROUPS: {
 export const SidebarContent: React.FC<SidebarProps> = ({
   activeTab,
   onSelectTab,
+  onOpenCommandPalette,
   datasets,
   activeDatasetId,
   onSelectDataset,
@@ -81,6 +84,8 @@ export const SidebarContent: React.FC<SidebarProps> = ({
   const activeDs = datasets.find((d) => d.id === activeDatasetId);
   const spAccount = spotifyStatus?.account || null;
   const selectId = `${idPrefix}-dataset-select`;
+  const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent);
+  const shortcutLabel = isMac ? "⌘K" : "Ctrl K";
 
   return (
     <>
@@ -100,6 +105,20 @@ export const SidebarContent: React.FC<SidebarProps> = ({
           </span>
         )}
       </div>
+
+      <button
+        type="button"
+        className="sidebar-jump-btn"
+        onClick={onOpenCommandPalette}
+        aria-label={`Open Command Palette (${shortcutLabel})`}
+        title={`Open Command Palette (${shortcutLabel})`}
+      >
+        <span className="sidebar-jump-left">
+          <Search size={14} aria-hidden="true" />
+          <span>Quick jump…</span>
+        </span>
+        <kbd className="cmd-kbd mono">{shortcutLabel}</kbd>
+      </button>
 
       <div>
         <label htmlFor={selectId} className="nav-section-label">

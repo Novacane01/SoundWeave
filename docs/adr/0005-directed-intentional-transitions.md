@@ -1,0 +1,17 @@
+# Replace undirected session co-occurrence with directed Intentional Transitions
+
+SoundWeave's Relationship Graph previously built its `Sessions` edge mode by collapsing 1–4 play lookahead windows into undirected pairs (`A ↔ B`), which conflated random shuffle adjacency with deliberate taste shifts. We will replace `Sessions` with a directed **Transitions** edge mode (ordered `Genres` | `Transitions` | `Era`, defaulting to `Genres`) that collapses consecutive plays of the same **Entity** into runs and records a directed **Intentional Transition** (`A → B`) between immediately adjacent runs within the session gap whenever the listener enters `B` outside of shuffle. Because Spotify's Extended Streaming History logs manually queued tracks identically to ordered playlists and autoplay (`shuffle = 0`, `reason_start = "trackdone"`), **Transitions** defaults to **Deliberate Picks** (`B` started via `clickrow`, `playbtn`, `backbtn`, or `remote` with `shuffle = 0`) and offers a Tune toggle to **All Non-Shuffle** (`B` started with `shuffle = 0`, adding `fwdbtn`, queues, and ordered playlists); `A` may be any qualifying listened run (including a shuffled track that sparked the decision to pick `B`). Edges are weighted by **Directed Lift** while displaying raw counts and conditional share (`P(B | A)`), rendered as opposing curved arrows for mutual pairs in **Full Graph** and **Flow Wings** (Left = *Played Before*, Right = *Chose Next*) in **Focus View**, and the **Transitions** tab is omitted in **Live Spotify (Last 12 Months)** scope because Spotify's `/me/player/recently-played` API omits `shuffle` and `reason_start`.
+
+## Considered Options
+
+- **Keep legacy undirected session co-occurrence alongside Transitions:** Preserves shuffle-polluted pairings, but adds a fourth edge-mode tab whose signal the listener considers analytically noisy compared to directed intent.
+- **Require both `A` and `B` to be non-shuffle or deliberate picks:** Drops genuine taste-shift transitions where a shuffled track or an album/playlist auto-advance (`trackdone`) inspired the listener to intentionally pick `B`, and breaks run end-timestamps when album tracks 2–N auto-advance.
+- **Approximate Transitions in Live Spotify scope from `/me/player/recently-played`:** Only ~50 plays exist and none carry `shuffle` or `reason_start`, so displaying a `Transitions` tab in Live Spotify would silently degrade back into unverified shuffle adjacency.
+- **Rank edges by raw transition count or unadjusted `P(B | A)`:** Raw count biases every node toward globally top-played entities; Directed Lift surfaces signature pairings while tooltips and **Graph Inspector** still report exact counts and `P(B | A)`.
+
+## Consequences
+
+- `GET /api/analytics/graph` returns directed edges (`directed: true`) with per-direction counts and conditional share metadata for `edge_mode = "session"` / `"transition"`, and **Transitions** ignores global `Mode = Shuffle Only` with an inline notice rather than returning an empty graph.
+- **Focus View** introduces a directional **Flow Wings** layout for **Transitions** (placing mutual entities once on their stronger wing with a `⇄` badge, while **Graph Inspector** lists both *"Chose Next"* and *"Played Before"*).
+- Community detection (`Cluster` grouping) continues to run on symmetrized edge weights so directional mood neighborhoods remain clusterable.
+- If Spotify's Web API ever exposes playback intent metadata for recent plays, **Transitions** can be re-enabled in Live Spotify scope without changing the Static Export data model.

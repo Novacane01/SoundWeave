@@ -19,6 +19,7 @@ from .analytics import (
     get_time_machine,
     hydrate_entity_detail_deezer_popularity,
     hydrate_overview_deezer_popularity,
+    search_entities,
 )
 from .artwork import resolve_artwork_url
 from .audio_preview import get_graph_audio_preview
@@ -376,7 +377,8 @@ def api_graph(
     response: Response,
     dataset_id: int = Query(...),
     node_type: str = Query("artist"),
-    edge_mode: str = Query("session"),
+    edge_mode: str = Query("genre"),
+    intent_mode: str = Query("deliberate", pattern="^(deliberate|non_shuffle)$"),
     top_n: int = Query(75, ge=15, le=200),
     min_plays: int = Query(5, ge=1),
     min_edge_weight: float = Query(0.12, ge=0.01, le=0.95),
@@ -392,15 +394,18 @@ def api_graph(
     refresh: bool = False,
 ) -> Dict[str, Any]:
     f = _parse_filters(dataset_id, start_date, end_date, min_seconds, include_skipped, shuffle_mode, media_types, broad_genre)
+    normalized_edge_mode = "transition" if edge_mode == "session" else edge_mode
     params = {
         **_filter_cache_dict(f),
         "node_type": node_type,
-        "edge_mode": edge_mode,
+        "edge_mode": normalized_edge_mode,
+        "intent_mode": intent_mode if normalized_edge_mode == "transition" else "none",
         "top_n": top_n,
         "min_plays": min_plays,
         "min_edge_weight": min_edge_weight,
         "session_gap_minutes": session_gap_minutes,
         "max_edges_per_node": max_edges_per_node,
+        "v": 2,
     }
     return _serve_cached(
         response,
@@ -410,15 +415,26 @@ def api_graph(
         compute_fn=lambda: build_relationship_graph(
             f,
             node_type=node_type,
-            edge_mode=edge_mode,
+            edge_mode=normalized_edge_mode,
             top_n=top_n,
             min_plays=min_plays,
             min_edge_weight=min_edge_weight,
             session_gap_minutes=session_gap_minutes,
             max_edges_per_node=max_edges_per_node,
+            intent_mode=intent_mode,
         ),
         refresh=refresh,
     )
+
+
+@app.get("/api/analytics/search")
+def api_search_entities(
+    dataset_id: int = Query(...),
+    q: str = Query(""),
+    entity_type: str = Query("all", pattern="^(all|artist|track|album|genre)$"),
+    limit: int = Query(6, ge=1, le=25),
+) -> Dict[str, Any]:
+    return search_entities(dataset_id=dataset_id, q=q, entity_type=entity_type, limit=limit)
 
 
 @app.get("/api/analytics/entity")
