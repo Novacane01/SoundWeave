@@ -253,25 +253,27 @@ export const FilterBar: React.FC<FilterBarProps> = ({
             {refreshing ? "Refreshing…" : "Refresh"}
           </button>
         </Tooltip>
-        <Tooltip
-          placement="bottom"
-          content={
-            exportFiltersDisabled
-              ? LIVE_DISABLED_TIP
-              : "Reset all global filters back to the active dataset's defaults."
-          }
-        >
-          <button
-            type="button"
-            className="btn btn-ghost"
-            onClick={onReset}
-            disabled={exportFiltersDisabled}
-            style={{ padding: "5px 9px" }}
+        <span className={exportFiltersDisabled ? "filter-bar-disabled-wrap" : undefined}>
+          <Tooltip
+            placement="bottom"
+            content={
+              exportFiltersDisabled
+                ? LIVE_DISABLED_TIP
+                : "Reset all global filters back to the active dataset's defaults."
+            }
           >
-            <RotateCcw size={13} aria-hidden="true" />
-            Reset
-          </button>
-        </Tooltip>
+            <button
+              type="button"
+              className="btn btn-ghost"
+              onClick={onReset}
+              disabled={exportFiltersDisabled}
+              style={{ padding: "5px 9px" }}
+            >
+              <RotateCcw size={13} aria-hidden="true" />
+              Reset
+            </button>
+          </Tooltip>
+        </span>
       </div>
     </header>
   );

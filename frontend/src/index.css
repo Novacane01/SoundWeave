@@ -470,11 +470,14 @@ a {
   opacity: 0.44;
 }
 
-.filter-group-disabled input,
-.filter-group-disabled select,
-.filter-group-disabled button,
-.filter-group-disabled label {
+.filter-group-disabled .tooltip-trigger,
+.filter-bar-disabled-wrap .tooltip-trigger {
   cursor: not-allowed;
+}
+
+.filter-group-disabled :disabled,
+.filter-bar-disabled-wrap :disabled {
+  pointer-events: none;
 }
 
 .main-scroll {

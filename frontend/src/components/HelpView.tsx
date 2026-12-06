@@ -666,7 +666,7 @@ export const HelpView: React.FC<HelpViewProps> = ({ onNavigateTab }) => {
                 </li>
                 <li>
                   <strong>Switch Rate (<code className="mono">P(B | A)</code>):</strong> Shown as the right-hand{" "}
-                  <code className="mono">%</code> in the Inspector&apos;s <em>Links</em> tab — the share of all
+                  <code className="mono">%</code> in the <strong>Graph Inspector</strong>&apos;s <em>Links</em> tab — the share of all
                   intentional switches leaving <code className="mono">A</code> that went to <code className="mono">B</code>{" "}
                   (outbound shares from <code className="mono">A</code> always sum to ≤ 100%).
                 </li>
