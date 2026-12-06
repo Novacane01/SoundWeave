@@ -22,7 +22,7 @@ import {
   YAxis,
 } from "recharts";
 import { api } from "../api";
-import { colorForGenre } from "../colors";
+import { CHART_AXIS_TICK, CHART_GRID_STROKE, CHART_TOOLTIP_STYLE, colorForGenre } from "../colors";
 import type { SpotifyLiveHabitsResponse } from "../types";
 import type { SelectedEntity } from "./EntityDrawer";
 import { InfoTip } from "./Tooltip";
@@ -135,8 +135,8 @@ export const LiveSpotifyHabits: React.FC<LiveSpotifyHabitsProps> = ({
           justifyContent: "space-between",
           flexWrap: "wrap",
           gap: 12,
-          borderColor: "rgba(30,215,96,0.28)",
-          background: "linear-gradient(90deg, rgba(30,215,96,0.07), rgba(18,24,33,0.88) 45%)",
+          borderColor: "var(--accent-border)",
+          background: "var(--bg-surface)",
         }}
       >
         <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", fontSize: 12.5 }}>
@@ -211,21 +211,26 @@ export const LiveSpotifyHabits: React.FC<LiveSpotifyHabitsProps> = ({
                   const intensity = cell.plays / heatmapLookup.maxVal;
                   const bg =
                     cell.plays === 0
-                      ? "rgba(255,255,255,0.035)"
-                      : `rgba(30, 215, 96, ${(0.18 + intensity * 0.82).toFixed(2)})`;
+                      ? "rgba(245, 241, 234, 0.035)"
+                      : `rgba(52, 199, 123, ${(0.18 + intensity * 0.82).toFixed(2)})`;
                   return (
-                    <div
+                    <button
                       key={h}
+                      type="button"
+                      aria-label={`${dayLabel} ${String(h).padStart(2, "0")}:00 — ${cell.plays} plays, ${cell.hours} hours`}
                       onMouseEnter={() => setHoveredCell({ day: dIdx, hour: h, plays: cell.plays, hours: cell.hours })}
                       onMouseLeave={() => setHoveredCell(null)}
+                      onFocus={() => setHoveredCell({ day: dIdx, hour: h, plays: cell.plays, hours: cell.hours })}
+                      onBlur={() => setHoveredCell(null)}
                       style={{
                         height: 24,
+                        padding: 0,
                         borderRadius: 4,
                         background: bg,
                         border:
                           hoveredCell?.day === dIdx && hoveredCell?.hour === h
-                            ? "1px solid #fff"
-                            : "1px solid rgba(255,255,255,0.03)",
+                            ? "1px solid var(--ink-primary)"
+                            : "1px solid rgba(245, 241, 234, 0.04)",
                         cursor: "crosshair",
                       }}
                     />
@@ -269,37 +274,30 @@ export const LiveSpotifyHabits: React.FC<LiveSpotifyHabitsProps> = ({
           <div style={{ height: 240, width: "100%" }}>
             <ResponsiveContainer>
               <BarChart data={turnover}>
-                <CartesianGrid stroke="rgba(255,255,255,0.05)" vertical={false} />
-                <XAxis dataKey="window" tick={{ fill: "#94a3b8", fontSize: 11 }} />
-                <YAxis allowDecimals={false} tick={{ fill: "#64748b", fontSize: 11 }} width={36} />
-                <Tooltip
-                  contentStyle={{
-                    background: "#0f1520",
-                    border: "1px solid rgba(255,255,255,0.14)",
-                    borderRadius: 10,
-                    fontSize: 12,
-                  }}
-                />
+                <CartesianGrid stroke={CHART_GRID_STROKE} vertical={false} />
+                <XAxis dataKey="window" tick={CHART_AXIS_TICK} />
+                <YAxis allowDecimals={false} tick={CHART_AXIS_TICK} width={36} />
+                <Tooltip contentStyle={CHART_TOOLTIP_STYLE} />
                 <Legend wrapperStyle={{ fontSize: 11.5 }} />
                 {turnoverView === "export" ? (
                   <>
-                    <Bar dataKey="new_since_export" name="New Since Export" stackId="a" fill="#1ed760" />
+                    <Bar dataKey="new_since_export" name="New Since Export" stackId="a" fill="#34c77b" />
                     <Bar
                       dataKey="returning_from_export"
                       name="In Static Export"
                       stackId="a"
-                      fill="#38bdf8"
+                      fill="#5da9e9"
                       radius={[4, 4, 0, 0]}
                     />
                   </>
                 ) : (
                   <>
-                    <Bar dataKey="new_vs_12m" name="New vs 12m" stackId="a" fill="#a855f7" />
+                    <Bar dataKey="new_vs_12m" name="New vs 12m" stackId="a" fill="#b48cf2" />
                     <Bar
                       dataKey="core_12m"
                       name="12m Core Staples"
                       stackId="a"
-                      fill="#38bdf8"
+                      fill="#5da9e9"
                       radius={[4, 4, 0, 0]}
                     />
                   </>
@@ -325,19 +323,14 @@ export const LiveSpotifyHabits: React.FC<LiveSpotifyHabitsProps> = ({
           <div style={{ height: 240, width: "100%" }}>
             <ResponsiveContainer>
               <BarChart data={trackLength?.distribution || []}>
-                <CartesianGrid stroke="rgba(255,255,255,0.05)" vertical={false} />
-                <XAxis dataKey="bucket" tick={{ fill: "#94a3b8", fontSize: 11 }} />
-                <YAxis allowDecimals={false} tick={{ fill: "#64748b", fontSize: 11 }} width={36} />
+                <CartesianGrid stroke={CHART_GRID_STROKE} vertical={false} />
+                <XAxis dataKey="bucket" tick={CHART_AXIS_TICK} />
+                <YAxis allowDecimals={false} tick={CHART_AXIS_TICK} width={36} />
                 <Tooltip
-                  contentStyle={{
-                    background: "#0f1520",
-                    border: "1px solid rgba(255,255,255,0.14)",
-                    borderRadius: 10,
-                    fontSize: 12,
-                  }}
+                  contentStyle={CHART_TOOLTIP_STYLE}
                   formatter={(v: number) => [`${v} tracks`, "Top 50 (12m)"]}
                 />
-                <Bar dataKey="tracks" fill="#a855f7" radius={[5, 5, 0, 0]} />
+                <Bar dataKey="tracks" fill="#b48cf2" radius={[5, 5, 0, 0]} />
               </BarChart>
             </ResponsiveContainer>
           </div>
@@ -356,13 +349,14 @@ export const LiveSpotifyHabits: React.FC<LiveSpotifyHabitsProps> = ({
             </div>
           </div>
           {rising.length > 0 ? (
+            <div className="table-scroll">
             <table className="data-table">
               <thead>
                 <tr>
                   <th>Artist</th>
                   <th>Genre</th>
-                  <th style={{ textAlign: "right" }}>4w Rank</th>
-                  <th style={{ textAlign: "right" }}>Momentum</th>
+                  <th style={{ textAlign: "end" }}>4w Rank</th>
+                  <th style={{ textAlign: "end" }}>Momentum</th>
                 </tr>
               </thead>
               <tbody>
@@ -377,36 +371,56 @@ export const LiveSpotifyHabits: React.FC<LiveSpotifyHabitsProps> = ({
                     }}
                   >
                     <td>
-                      <div style={{ display: "flex", alignItems: "center", gap: 9 }}>
-                        {a.image_url ? (
-                          <img src={a.image_url} alt={a.name} className="thumb" style={{ borderRadius: "50%" }} />
-                        ) : (
-                          <div className="thumb-placeholder" style={{ borderRadius: "50%" }}>
-                            {a.name.slice(0, 1).toUpperCase()}
-                          </div>
-                        )}
-                        <span style={{ fontWeight: 500 }}>{a.name}</span>
-                      </div>
+                      {a.in_static_dataset && a.entity_key ? (
+                        <button
+                          type="button"
+                          className="row-action-btn"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onInspect({ type: "artist", key: a.entity_key! });
+                          }}
+                        >
+                          {a.image_url ? (
+                            <img src={a.image_url} alt={a.name} className="thumb" style={{ borderRadius: "50%" }} />
+                          ) : (
+                            <div className="thumb-placeholder" style={{ borderRadius: "50%" }}>
+                              {a.name.slice(0, 1).toUpperCase()}
+                            </div>
+                          )}
+                          <span style={{ fontWeight: 500 }}>{a.name}</span>
+                        </button>
+                      ) : (
+                        <div style={{ display: "flex", alignItems: "center", gap: 9 }}>
+                          {a.image_url ? (
+                            <img src={a.image_url} alt={a.name} className="thumb" style={{ borderRadius: "50%" }} />
+                          ) : (
+                            <div className="thumb-placeholder" style={{ borderRadius: "50%" }}>
+                              {a.name.slice(0, 1).toUpperCase()}
+                            </div>
+                          )}
+                          <span style={{ fontWeight: 500 }}>{a.name}</span>
+                        </div>
+                      )}
                     </td>
                     <td>
                       <span
                         className="pill"
                         style={{
                           fontSize: 10.5,
-                          color: a.primary_genre !== "Unclassified" ? colorForGenre(a.primary_genre) : "var(--text-muted)",
+                          color: a.primary_genre !== "Unclassified" ? colorForGenre(a.primary_genre) : "var(--ink-muted)",
                         }}
                       >
                         {a.primary_genre}
                       </span>
                     </td>
-                    <td className="mono" style={{ textAlign: "right" }}>#{a.rank_4w}</td>
-                    <td style={{ textAlign: "right" }}>
+                    <td className="mono" style={{ textAlign: "end" }}>#{a.rank_4w}</td>
+                    <td style={{ textAlign: "end" }}>
                       {a.status === "NEW" ? (
                         <span className="pill pill-emerald mono" style={{ fontSize: 10.5 }}>NEW</span>
                       ) : (
                         <span
                           className="mono"
-                          style={{ display: "inline-flex", alignItems: "center", gap: 2, color: "#1ed760", fontWeight: 600 }}
+                          style={{ display: "inline-flex", alignItems: "center", gap: 2, color: "var(--accent)", fontWeight: 600 }}
                         >
                           <ArrowUpRight size={13} />
                           {a.status}
@@ -417,6 +431,7 @@ export const LiveSpotifyHabits: React.FC<LiveSpotifyHabitsProps> = ({
                 ))}
               </tbody>
             </table>
+            </div>
           ) : (
             <div className="loading-state" style={{ minHeight: 120 }}>
               Your 4-week and 12-month top artists are tightly aligned right now.
@@ -428,19 +443,20 @@ export const LiveSpotifyHabits: React.FC<LiveSpotifyHabitsProps> = ({
           <div className="card-header">
             <div>
               <h3 className="card-title">
-                <Snowflake size={15} color="#38bdf8" /> Cooling-Off Staples
+                <Snowflake size={15} color="#5da9e9" /> Cooling-Off Staples
               </h3>
               <p className="card-sub">Top Last-12-Months artists absent from your Last 4 Weeks top 50</p>
             </div>
           </div>
           {cooling.length > 0 ? (
+            <div className="table-scroll">
             <table className="data-table">
               <thead>
                 <tr>
                   <th>Artist</th>
                   <th>Genre</th>
-                  <th style={{ textAlign: "right" }}>12m Rank</th>
-                  <th style={{ textAlign: "right" }}>In Export</th>
+                  <th style={{ textAlign: "end" }}>12m Rank</th>
+                  <th style={{ textAlign: "end" }}>In Export</th>
                 </tr>
               </thead>
               <tbody>
@@ -455,38 +471,59 @@ export const LiveSpotifyHabits: React.FC<LiveSpotifyHabitsProps> = ({
                     }}
                   >
                     <td>
-                      <div style={{ display: "flex", alignItems: "center", gap: 9 }}>
-                        {a.image_url ? (
-                          <img src={a.image_url} alt={a.name} className="thumb" style={{ borderRadius: "50%" }} />
-                        ) : (
-                          <div className="thumb-placeholder" style={{ borderRadius: "50%" }}>
-                            {a.name.slice(0, 1).toUpperCase()}
-                          </div>
-                        )}
-                        <span style={{ fontWeight: 500 }}>{a.name}</span>
-                      </div>
+                      {a.in_static_dataset && a.entity_key ? (
+                        <button
+                          type="button"
+                          className="row-action-btn"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onInspect({ type: "artist", key: a.entity_key! });
+                          }}
+                        >
+                          {a.image_url ? (
+                            <img src={a.image_url} alt={a.name} className="thumb" style={{ borderRadius: "50%" }} />
+                          ) : (
+                            <div className="thumb-placeholder" style={{ borderRadius: "50%" }}>
+                              {a.name.slice(0, 1).toUpperCase()}
+                            </div>
+                          )}
+                          <span style={{ fontWeight: 500 }}>{a.name}</span>
+                        </button>
+                      ) : (
+                        <div style={{ display: "flex", alignItems: "center", gap: 9 }}>
+                          {a.image_url ? (
+                            <img src={a.image_url} alt={a.name} className="thumb" style={{ borderRadius: "50%" }} />
+                          ) : (
+                            <div className="thumb-placeholder" style={{ borderRadius: "50%" }}>
+                              {a.name.slice(0, 1).toUpperCase()}
+                            </div>
+                          )}
+                          <span style={{ fontWeight: 500 }}>{a.name}</span>
+                        </div>
+                      )}
                     </td>
                     <td>
                       <span
                         className="pill"
                         style={{
                           fontSize: 10.5,
-                          color: a.primary_genre !== "Unclassified" ? colorForGenre(a.primary_genre) : "var(--text-muted)",
+                          color: a.primary_genre !== "Unclassified" ? colorForGenre(a.primary_genre) : "var(--ink-muted)",
                         }}
                       >
                         {a.primary_genre}
                       </span>
                     </td>
-                    <td className="mono" style={{ textAlign: "right", color: "var(--accent-amber)" }}>
+                    <td className="mono" style={{ textAlign: "end", color: "var(--accent-amber)" }}>
                       #{a.rank_12m}
                     </td>
-                    <td className="mono" style={{ textAlign: "right", color: "var(--text-secondary)", fontSize: 12 }}>
+                    <td className="mono" style={{ textAlign: "end", color: "var(--ink-secondary)", fontSize: 12 }}>
                       {a.in_static_dataset ? `${a.static_plays.toLocaleString()} plays` : "New in 12m"}
                     </td>
                   </tr>
                 ))}
               </tbody>
             </table>
+            </div>
           ) : (
             <div className="loading-state" style={{ minHeight: 120 }}>
               Every top 12-month artist is still active in your 4-week rotation!
@@ -507,18 +544,11 @@ export const LiveSpotifyHabits: React.FC<LiveSpotifyHabitsProps> = ({
           <div style={{ height: 210, width: "100%" }}>
             <ResponsiveContainer>
               <BarChart data={sessions.histogram}>
-                <CartesianGrid stroke="rgba(255,255,255,0.05)" vertical={false} />
-                <XAxis dataKey="bucket" tick={{ fill: "#94a3b8", fontSize: 11 }} />
-                <YAxis allowDecimals={false} tick={{ fill: "#64748b", fontSize: 11 }} width={36} />
-                <Tooltip
-                  contentStyle={{
-                    background: "#0f1520",
-                    border: "1px solid rgba(255,255,255,0.14)",
-                    borderRadius: 10,
-                    fontSize: 12,
-                  }}
-                />
-                <Bar dataKey="sessions" fill="#38bdf8" radius={[5, 5, 0, 0]} />
+                <CartesianGrid stroke={CHART_GRID_STROKE} vertical={false} />
+                <XAxis dataKey="bucket" tick={CHART_AXIS_TICK} />
+                <YAxis allowDecimals={false} tick={CHART_AXIS_TICK} width={36} />
+                <Tooltip contentStyle={CHART_TOOLTIP_STYLE} />
+                <Bar dataKey="sessions" fill="#5da9e9" radius={[5, 5, 0, 0]} />
               </BarChart>
             </ResponsiveContainer>
           </div>
@@ -568,7 +598,8 @@ export const LiveSpotifyHabits: React.FC<LiveSpotifyHabitsProps> = ({
                             href={t.spotify_url}
                             target="_blank"
                             rel="noreferrer"
-                            style={{ color: "var(--text-muted)" }}
+                            aria-label={`Open ${t.track_name} in Spotify`}
+                            style={{ color: "var(--ink-muted)" }}
                             title="Open in Spotify"
                           >
                             <ExternalLink size={12} />

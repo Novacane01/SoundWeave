@@ -342,7 +342,7 @@ export function drawEntityNode(
       drawCoverImage(ctx, readyImgs[1], x, y - radius, radius, radius);
       drawCoverImage(ctx, readyImgs[2], x - radius, y, radius, radius);
       drawCoverImage(ctx, readyImgs[3], x, y, radius, radius);
-      ctx.strokeStyle = "rgba(8, 11, 15, 0.72)";
+      ctx.strokeStyle = "rgba(14, 13, 12, 0.72)";
       ctx.lineWidth = Math.max(0.8, 1.3 / Math.sqrt(safeK));
       ctx.beginPath();
       ctx.moveTo(x, y - radius);
@@ -353,7 +353,7 @@ export function drawEntityNode(
     } else {
       drawCoverImage(ctx, readyImgs[0], x - radius, y - radius, radius, radius * 2);
       drawCoverImage(ctx, readyImgs[1], x, y - radius, radius, radius * 2);
-      ctx.strokeStyle = "rgba(8, 11, 15, 0.72)";
+      ctx.strokeStyle = "rgba(14, 13, 12, 0.72)";
       ctx.lineWidth = Math.max(0.8, 1.3 / Math.sqrt(safeK));
       ctx.beginPath();
       ctx.moveTo(x, y - radius);
@@ -366,11 +366,11 @@ export function drawEntityNode(
     // Stylized vinyl disc fallback for genres with no cached artist portraits
     const grad = ctx.createRadialGradient(x - radius * 0.3, y - radius * 0.3, radius * 0.15, x, y, radius);
     grad.addColorStop(0, ringColor);
-    grad.addColorStop(1, "#0f172a");
+    grad.addColorStop(1, "#1b1917");
     ctx.fillStyle = grad;
     ctx.fillRect(x - radius, y - radius, radius * 2, radius * 2);
 
-    ctx.strokeStyle = "rgba(255,255,255,0.22)";
+    ctx.strokeStyle = "rgba(245, 241, 234, 0.22)";
     ctx.lineWidth = Math.max(0.8, radius * 0.06);
     ctx.beginPath();
     ctx.arc(x, y, radius * 0.62, 0, Math.PI * 2);
@@ -383,8 +383,8 @@ export function drawEntityNode(
         .join("")
         .slice(0, 2)
         .toUpperCase();
-      ctx.fillStyle = "#ffffff";
-      ctx.font = `700 ${Math.max(8, radius * 0.72)}px "Space Grotesk", Inter, sans-serif`;
+      ctx.fillStyle = "#f5f1ea";
+      ctx.font = `700 ${Math.max(8, radius * 0.72)}px Inter, sans-serif`;
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
       ctx.fillText(letters || "G", x, y + 0.5);
@@ -393,7 +393,7 @@ export function drawEntityNode(
     // Crisp monogram fallback for un-enriched artists/tracks
     const grad = ctx.createLinearGradient(x - radius, y - radius, x + radius, y + radius);
     grad.addColorStop(0, ringColor);
-    grad.addColorStop(1, "#111827");
+    grad.addColorStop(1, "#1b1917");
     ctx.fillStyle = grad;
     ctx.fillRect(x - radius, y - radius, radius * 2, radius * 2);
 
@@ -404,8 +404,8 @@ export function drawEntityNode(
         .join("")
         .slice(0, 2)
         .toUpperCase();
-      ctx.fillStyle = "#f8fafc";
-      ctx.font = `700 ${Math.max(8, radius * 0.76)}px "Space Grotesk", Inter, sans-serif`;
+      ctx.fillStyle = "#f5f1ea";
+      ctx.font = `700 ${Math.max(8, radius * 0.76)}px Inter, sans-serif`;
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
       ctx.fillText(initials || "?", x, y + 0.5);
@@ -441,7 +441,7 @@ export function drawEntityNode(
     const padX = 5;
     const padY = 2;
 
-    ctx.fillStyle = isFocused ? "rgba(10, 15, 24, 0.94)" : "rgba(8, 11, 15, 0.84)";
+    ctx.fillStyle = isFocused ? "rgba(21, 20, 18, 0.96)" : "rgba(14, 13, 12, 0.86)";
     ctx.beginPath();
     ctx.roundRect(x - tw / 2 - padX, ly - padY, tw + padX * 2, fontSize + padY * 2 + 1, 5);
     ctx.fill();
@@ -452,7 +452,7 @@ export function drawEntityNode(
       ctx.stroke();
     }
 
-    ctx.fillStyle = isFocused || isHovered ? "#ffffff" : "#e2e8f0";
+    ctx.fillStyle = isFocused || isHovered ? "#f5f1ea" : "#dcd5ca";
     ctx.fillText(text, x, ly);
   }
 

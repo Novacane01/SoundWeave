@@ -17,8 +17,10 @@ import {
   Volume2,
   X,
 } from "lucide-react";
+import { toast } from "sonner";
 import { api, invalidateListeningCache, LISTENING_CACHE_TTL_MS } from "../api";
-import { colorForGenre } from "../colors";
+import { colorForGenre, ensureReadableOnDark } from "../colors";
+import { ConfirmDialog } from "./ConfirmDialog";
 import type {
   Dataset,
   ListeningSourceMode,
@@ -85,6 +87,7 @@ export const RecommendationsView: React.FC<RecommendationsViewProps> = ({
   const [busyLabel, setBusyLabel] = useState<string>("");
 
   const [showSavedCrate, setShowSavedCrate] = useState<boolean>(false);
+  const [confirmRestoreOpen, setConfirmRestoreOpen] = useState<boolean>(false);
   const [savedItems, setSavedItems] = useState<RecommendationItem[]>([]);
   const [loadingSaved, setLoadingSaved] = useState<boolean>(false);
 
@@ -218,7 +221,11 @@ export const RecommendationsView: React.FC<RecommendationsViewProps> = ({
         });
         lastFetchedRef.current = { key: resolvedKey, fetchedAtMs };
       } catch (err: unknown) {
-        setError(err instanceof Error ? err.message : "Could not generate recommendations.");
+        const msg = err instanceof Error ? err.message : "Could not generate recommendations.";
+        setError(msg);
+        if (hasDataRef.current) {
+          toast.error("Could not refresh recommendations", { description: msg });
+        }
       } finally {
         setLoading(false);
         setRefreshing(false);
@@ -282,6 +289,19 @@ export const RecommendationsView: React.FC<RecommendationsViewProps> = ({
         await api.saveRecommendationFeedback(item, "saved");
       } else {
         await api.deleteRecommendationFeedback(item.item_key);
+        toast(`Removed “${item.title}” from Saved Crate`, {
+          action: {
+            label: "Undo",
+            onClick: () => {
+              void api.saveRecommendationFeedback(item, "saved").then(() => {
+                invalidateListeningCache("/api/recommendations");
+                lastFetchedRef.current = null;
+                void loadRecommendations({ forceRefresh: false });
+                if (showSavedCrate) void loadSavedCrate();
+              });
+            },
+          },
+        });
       }
       invalidateListeningCache("/api/recommendations");
       if (showSavedCrate) {
@@ -318,16 +338,34 @@ export const RecommendationsView: React.FC<RecommendationsViewProps> = ({
     try {
       await api.saveRecommendationFeedback(item, "dismissed");
       invalidateListeningCache("/api/recommendations");
+      toast(`Hidden “${item.title}” from recommendations`, {
+        action: {
+          label: "Undo",
+          onClick: () => {
+            void api.deleteRecommendationFeedback(item.item_key).then(() => {
+              invalidateListeningCache("/api/recommendations");
+              lastFetchedRef.current = null;
+              void loadRecommendations({ forceRefresh: false });
+            });
+          },
+        },
+      });
     } catch {
-      // ignore
+      toast.error("Unable to hide recommendation. Try again.");
     }
   };
 
   const handleClearDismissed = async () => {
-    await api.clearDismissedRecommendations();
-    invalidateListeningCache("/api/recommendations");
-    lastFetchedRef.current = null;
-    loadRecommendations({ forceRefresh: false });
+    try {
+      await api.clearDismissedRecommendations();
+      setConfirmRestoreOpen(false);
+      invalidateListeningCache("/api/recommendations");
+      lastFetchedRef.current = null;
+      toast.success("Restored all dismissed recommendations");
+      loadRecommendations({ forceRefresh: false });
+    } catch {
+      toast.error("Unable to restore dismissed items. Try again.");
+    }
   };
 
   const cycleGenre = (
@@ -374,12 +412,11 @@ export const RecommendationsView: React.FC<RecommendationsViewProps> = ({
         <span
           className="pill"
           style={{
-            background: "rgba(245, 158, 11, 0.22)",
-            borderColor: "rgba(245, 158, 11, 0.55)",
+            background: "rgba(21, 20, 18, 0.88)",
+            borderColor: "rgba(229, 169, 59, 0.55)",
             color: "#fcd34d",
             fontSize: 10,
             padding: "2px 7px",
-            backdropFilter: "blur(6px)",
           }}
         >
           From your vault
@@ -392,12 +429,11 @@ export const RecommendationsView: React.FC<RecommendationsViewProps> = ({
           <span
             className="pill"
             style={{
-              background: "rgba(56, 189, 248, 0.22)",
-              borderColor: "rgba(56, 189, 248, 0.55)",
-              color: "#7dd3fc",
+              background: "rgba(21, 20, 18, 0.88)",
+              borderColor: "rgba(93, 169, 233, 0.55)",
+              color: "#93c5fd",
               fontSize: 10,
               padding: "2px 7px",
-              backdropFilter: "blur(6px)",
             }}
           >
             Deep cut
@@ -409,12 +445,11 @@ export const RecommendationsView: React.FC<RecommendationsViewProps> = ({
       <span
         className="pill"
         style={{
-          background: "rgba(30, 215, 96, 0.22)",
-          borderColor: "rgba(30, 215, 96, 0.55)",
+          background: "rgba(21, 20, 18, 0.88)",
+          borderColor: "rgba(52, 199, 123, 0.55)",
           color: "#86efac",
           fontSize: 10,
           padding: "2px 7px",
-          backdropFilter: "blur(6px)",
         }}
       >
         New to you
@@ -477,13 +512,12 @@ export const RecommendationsView: React.FC<RecommendationsViewProps> = ({
             <span
               className="pill"
               style={{
-                background: "rgba(8,11,15,0.75)",
-                borderColor: "rgba(255,255,255,0.2)",
-                color: "#f1f5f9",
+                background: "rgba(21, 20, 18, 0.88)",
+                borderColor: "rgba(245, 241, 234, 0.18)",
+                color: "var(--ink-primary)",
                 fontSize: 10,
                 padding: "2px 7px",
                 textTransform: "capitalize",
-                backdropFilter: "blur(6px)",
               }}
             >
               <EntityIcon size={10} /> {item.entity_type}
@@ -493,8 +527,14 @@ export const RecommendationsView: React.FC<RecommendationsViewProps> = ({
 
           {item.preview_url && (
             <button
+              type="button"
               className="rec-preview-btn"
               onClick={() => togglePreview(item)}
+              aria-label={
+                isPlaying
+                  ? `Pause audio preview for ${item.title}`
+                  : `Play 30-second audio preview for ${item.title}`
+              }
               title={
                 isPlaying
                   ? "Pause 30s preview"
@@ -503,7 +543,11 @@ export const RecommendationsView: React.FC<RecommendationsViewProps> = ({
                   : "Play 30s preview"
               }
             >
-              {isPlaying ? <Pause size={16} fill="#05130a" /> : <Play size={16} fill="#05130a" style={{ marginLeft: 2 }} />}
+              {isPlaying ? (
+                <Pause size={16} fill="currentColor" aria-hidden="true" />
+              ) : (
+                <Play size={16} fill="currentColor" style={{ marginLeft: 2 }} aria-hidden="true" />
+              )}
             </button>
           )}
 
@@ -556,8 +600,8 @@ export const RecommendationsView: React.FC<RecommendationsViewProps> = ({
                 style={{
                   fontSize: 10.5,
                   padding: "2px 7px",
-                  borderColor: `${colorForGenre(item.genre)}55`,
-                  color: colorForGenre(item.genre),
+                  borderColor: `${ensureReadableOnDark(colorForGenre(item.genre), "#151412")}55`,
+                  color: ensureReadableOnDark(colorForGenre(item.genre), "#151412"),
                 }}
               >
                 {item.genre}
@@ -575,9 +619,11 @@ export const RecommendationsView: React.FC<RecommendationsViewProps> = ({
             )}
           </div>
 
-          <div className="rec-reason-box clamp-2" title={item.reason}>
-            {item.reason}
-          </div>
+          <Tooltip content={item.reason} maxWidth={300}>
+            <div className="rec-reason-box">
+              <span className="clamp-2">{item.reason}</span>
+            </div>
+          </Tooltip>
 
           <div
             style={{
@@ -604,39 +650,45 @@ export const RecommendationsView: React.FC<RecommendationsViewProps> = ({
             <div style={{ display: "flex", alignItems: "center", gap: 5 }}>
               {item.in_static_dataset && item.entity_key && (
                 <button
-                  className="btn"
-                  style={{ padding: "5px 8px", fontSize: 11 }}
+                  type="button"
+                  className="btn btn-icon"
+                  style={{ minWidth: 28, minHeight: 28 }}
                   onClick={() => onInspect({ type: item.entity_type, key: item.entity_key! })}
+                  aria-label={`Inspect ${item.title} in your listening history`}
                   title="Inspect in your listening history"
                 >
-                  <History size={12} />
+                  <History size={13} aria-hidden="true" />
                 </button>
               )}
 
               <button
+                type="button"
                 className="btn"
                 style={{
-                  padding: "5px 9px",
-                  fontSize: 11.5,
-                  borderColor: item.is_saved ? "rgba(30,215,96,0.45)" : undefined,
-                  color: item.is_saved ? "var(--accent-emerald)" : undefined,
-                  background: item.is_saved ? "rgba(30,215,96,0.12)" : undefined,
+                  padding: "4px 9px",
+                  minHeight: 28,
+                  fontSize: "0.74rem",
+                  borderColor: item.is_saved ? "var(--accent-border)" : undefined,
+                  color: item.is_saved ? "var(--accent)" : undefined,
+                  background: item.is_saved ? "var(--accent-soft)" : undefined,
                 }}
                 onClick={() => handleToggleSave(item)}
                 title={item.is_saved ? "Remove from Saved Crate" : "Save for later"}
               >
-                {item.is_saved ? <BookmarkCheck size={13} /> : <Bookmark size={13} />}
+                {item.is_saved ? <BookmarkCheck size={13} aria-hidden="true" /> : <Bookmark size={13} aria-hidden="true" />}
                 {inCrate ? "Remove" : item.is_saved ? "Saved" : "Save"}
               </button>
 
               {!inCrate && (
                 <button
-                  className="btn"
-                  style={{ padding: "5px 7px", color: "var(--text-muted)" }}
+                  type="button"
+                  className="btn btn-icon"
+                  style={{ minWidth: 28, minHeight: 28, color: "var(--ink-muted)" }}
                   onClick={() => handleDismiss(item)}
+                  aria-label={`Hide ${item.title} from recommendations`}
                   title="Not for me (hide & remember)"
                 >
-                  <X size={13} />
+                  <X size={13} aria-hidden="true" />
                 </button>
               )}
             </div>
@@ -699,6 +751,7 @@ export const RecommendationsView: React.FC<RecommendationsViewProps> = ({
             <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
               <select
                 className="select"
+                aria-label={`Select genre for ${shelf.title}`}
                 value={displayedGenre || ""}
                 disabled={isBusy}
                 onChange={(e) => genreSwitcher.onSelectGenre(e.target.value)}
@@ -790,9 +843,8 @@ export const RecommendationsView: React.FC<RecommendationsViewProps> = ({
           display: "flex",
           flexDirection: "column",
           gap: 14,
-          background:
-            "linear-gradient(135deg, rgba(30,215,96,0.08) 0%, rgba(18,24,33,0.92) 50%, rgba(56,189,248,0.08) 100%)",
-          borderColor: "rgba(30,215,96,0.24)",
+          background: "var(--bg-surface)",
+          borderColor: "var(--border-subtle)",
         }}
       >
         <div
@@ -807,28 +859,26 @@ export const RecommendationsView: React.FC<RecommendationsViewProps> = ({
           <div>
             <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
               <h2
+                className="editorial-title"
                 style={{
                   margin: 0,
-                  fontFamily: "var(--font-display)",
-                  fontSize: 20,
-                  fontWeight: 700,
-                  letterSpacing: "-0.02em",
+                  fontSize: "1.55rem",
+                  fontWeight: 600,
                   display: "flex",
                   alignItems: "center",
                   gap: 8,
                 }}
               >
-                <Compass size={20} color="#1ed760" /> Recommendations
+                <Compass size={20} color="var(--accent)" aria-hidden="true" /> Recommendations
               </h2>
-              {data?.engine && <span className="pill pill-emerald">{data.engine}</span>}
               {!refreshing && formatFreshness(data?.fetched_at) && (
-                <span className="pill" style={{ color: "var(--text-muted)", fontSize: 11 }}>
+                <span className="pill" style={{ color: "var(--ink-muted)", fontSize: "0.72rem" }}>
                   {formatFreshness(data?.fetched_at)}
                 </span>
               )}
               {refreshing && (
-                <span className="pill" style={{ color: "#38bdf8", borderColor: "rgba(56,189,248,0.35)" }}>
-                  Refreshing picks...
+                <span className="pill" style={{ color: "var(--accent-cyan)", borderColor: "var(--status-info-border)" }}>
+                  Refreshing picks…
                 </span>
               )}
             </div>
@@ -937,14 +987,26 @@ export const RecommendationsView: React.FC<RecommendationsViewProps> = ({
             </span>
 
             {(data?.dismissed_count ?? 0) > 0 && (
-              <button
-                className="btn"
-                style={{ padding: "4px 9px", fontSize: 11.5, color: "var(--text-muted)" }}
-                onClick={handleClearDismissed}
-                title="Reset all dismissed items so they can be recommended again"
-              >
-                <RotateCcw size={11} /> Restore {data?.dismissed_count} dismissed
-              </button>
+              <>
+                <button
+                  type="button"
+                  className="btn"
+                  style={{ padding: "4px 9px", fontSize: "0.74rem", color: "var(--ink-secondary)" }}
+                  onClick={() => setConfirmRestoreOpen(true)}
+                  title="Reset all dismissed items so they can be recommended again"
+                >
+                  <RotateCcw size={11} aria-hidden="true" /> Restore {data?.dismissed_count} dismissed
+                </button>
+                <ConfirmDialog
+                  open={confirmRestoreOpen}
+                  onOpenChange={setConfirmRestoreOpen}
+                  title="Restore all dismissed recommendations?"
+                  description={`This clears all ${data?.dismissed_count ?? 0} dismissed items so they can appear in your discovery shelves again.`}
+                  confirmLabel="Restore All Dismissed"
+                  destructive={false}
+                  onConfirm={handleClearDismissed}
+                />
+              </>
             )}
           </div>
         </div>
@@ -982,7 +1044,7 @@ export const RecommendationsView: React.FC<RecommendationsViewProps> = ({
                 <BookmarkCheck size={16} color="#1ed760" /> Your Saved Crate
               </h3>
               <p className="card-sub">
-                Tracks, artists, and albums you bookmarked to check out later (persisted locally in SQLite)
+                Tracks, artists, and albums you bookmarked to check out later
               </p>
             </div>
             <button className="btn" onClick={() => setShowSavedCrate(false)}>
@@ -1103,7 +1165,13 @@ export const RecommendationsView: React.FC<RecommendationsViewProps> = ({
           >
             <ExternalLink size={12} /> Full Track
           </a>
-          <button className="btn btn-primary" onClick={stopAudio} style={{ padding: "7px 10px" }}>
+          <button
+            type="button"
+            className="btn btn-primary"
+            aria-label="Stop audio preview"
+            onClick={stopAudio}
+            style={{ padding: "7px 10px" }}
+          >
             <Pause size={14} /> Stop
           </button>
         </div>

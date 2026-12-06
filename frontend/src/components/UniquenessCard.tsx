@@ -10,7 +10,7 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import { colorForGenre } from "../colors";
+import { CHART_AXIS_TICK, CHART_GRID_STROKE, CHART_TOOLTIP_STYLE, colorForGenre } from "../colors";
 import type { UniquenessProfile } from "../types";
 import type { SelectedEntity } from "./EntityDrawer";
 import { InfoTip } from "./Tooltip";
@@ -23,7 +23,7 @@ interface UniquenessCardProps {
   onGoToEnrichment: () => void;
 }
 
-const BUCKET_COLORS = ["#a855f7", "#38bdf8", "#1ed760", "#f59e0b", "#fb7185"];
+const BUCKET_COLORS = ["#b48cf2", "#5da9e9", "#34c77b", "#e5a93b", "#eb6b7f"];
 
 export const UniquenessCard: React.FC<UniquenessCardProps> = ({
   profile,
@@ -62,8 +62,8 @@ export const UniquenessCard: React.FC<UniquenessCardProps> = ({
             border: "1px solid rgba(56,189,248,0.22)",
           }}
         >
-          <div style={{ fontSize: 12.5, color: "var(--text-secondary)", maxWidth: 640, lineHeight: 1.5 }}>
-            Run <strong>Open Metadata Enrichment</strong> (zero API key required — MusicBrainz + ListenBrainz CC0) in the Enrichment Manager to score any artists missing from the bundled Open Catalog.
+          <div style={{ fontSize: "var(--text-xs)", color: "var(--ink-secondary)", maxWidth: 640, lineHeight: 1.5 }}>
+            Run <strong>Open Metadata Enrichment</strong> in Datasets &amp; Spotify to score any artists missing from the catalog.
           </div>
           <button className="btn btn-primary" onClick={onGoToEnrichment}>
             <Sparkles size={14} /> Score Popularity Now
@@ -202,16 +202,11 @@ export const UniquenessCard: React.FC<UniquenessCardProps> = ({
           <div style={{ height: 185, width: "100%" }}>
             <ResponsiveContainer>
               <BarChart data={profile.buckets} margin={{ left: -10, right: 8, top: 6 }}>
-                <CartesianGrid stroke="rgba(255,255,255,0.05)" vertical={false} />
-                <XAxis dataKey="bucket" tick={{ fill: "#94a3b8", fontSize: 10 }} />
-                <YAxis unit="%" tick={{ fill: "#64748b", fontSize: 10.5 }} width={40} />
+                <CartesianGrid stroke={CHART_GRID_STROKE} vertical={false} />
+                <XAxis dataKey="bucket" tick={CHART_AXIS_TICK} />
+                <YAxis unit="%" tick={CHART_AXIS_TICK} width={40} />
                 <Tooltip
-                  contentStyle={{
-                    background: "#0f1520",
-                    border: "1px solid rgba(255,255,255,0.14)",
-                    borderRadius: 10,
-                    fontSize: 12,
-                  }}
+                  contentStyle={CHART_TOOLTIP_STYLE}
                   formatter={(value: number, _name: string, props: { payload?: { artists?: number } }) => [
                     `${value}% share (${props?.payload?.artists ?? 0} artists)`,
                     "Listening Share",
@@ -245,26 +240,34 @@ export const UniquenessCard: React.FC<UniquenessCardProps> = ({
             <span style={{ fontSize: 11, color: "var(--text-muted)" }}>Most obscure among your top artists</span>
           </div>
           <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-            {profile.hidden_gems.slice(0, 5).map((a) => (
-              <div
+            {profile.hidden_gems.slice(0, 5).map((a) => {
+              const canInspect = Boolean(a.artist_key && (mode === "static" || a.plays));
+              return (
+              <button
                 key={a.artist_key || a.name}
-                onClick={() => a.artist_key && (mode === "static" || a.plays) && onInspect({ type: "artist", key: a.artist_key })}
+                type="button"
+                disabled={!canInspect}
+                onClick={() => canInspect && onInspect({ type: "artist", key: a.artist_key! })}
                 style={{
                   display: "flex",
                   alignItems: "center",
                   justifyContent: "space-between",
                   gap: 10,
+                  width: "100%",
+                  border: 0,
                   padding: "6px 8px",
                   borderRadius: 8,
-                  background: "rgba(255,255,255,0.025)",
-                  cursor: a.artist_key && (mode === "static" || a.plays) ? "pointer" : "default",
+                  background: "rgba(245, 241, 234, 0.025)",
+                  color: "inherit",
+                  textAlign: "start",
+                  cursor: canInspect ? "pointer" : "default",
                 }}
               >
                 <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
                   {a.image_url ? (
-                    <img src={a.image_url} alt={a.name} className="thumb" style={{ width: 28, height: 28, borderRadius: "50%" }} />
+                    <img src={a.image_url} alt="" aria-hidden="true" className="thumb" style={{ width: 28, height: 28, borderRadius: "50%" }} />
                   ) : (
-                    <div className="thumb-placeholder" style={{ width: 28, height: 28, borderRadius: "50%", fontSize: 11 }}>
+                    <div className="thumb-placeholder" aria-hidden="true" style={{ width: 28, height: 28, borderRadius: "50%", fontSize: 11 }}>
                       {a.name.slice(0, 1).toUpperCase()}
                     </div>
                   )}
@@ -278,11 +281,12 @@ export const UniquenessCard: React.FC<UniquenessCardProps> = ({
                     </div>
                   </div>
                 </div>
-                <span className="pill mono" style={{ fontSize: 10.5, color: "#c084fc", borderColor: "rgba(168,85,247,0.35)" }}>
+                <span className="pill mono" style={{ fontSize: 10.5, color: "#c28fe8", borderColor: "rgba(181,126,220,0.35)" }}>
                   pop {a.popularity}
                 </span>
-              </div>
-            ))}
+              </button>
+              );
+            })}
           </div>
         </div>
 
@@ -301,26 +305,34 @@ export const UniquenessCard: React.FC<UniquenessCardProps> = ({
             <span style={{ fontSize: 11, color: "var(--text-muted)" }}>Highest global reach among your top artists</span>
           </div>
           <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-            {profile.mainstream_staples.slice(0, 5).map((a) => (
-              <div
+            {profile.mainstream_staples.slice(0, 5).map((a) => {
+              const canInspect = Boolean(a.artist_key && (mode === "static" || a.plays));
+              return (
+              <button
                 key={a.artist_key || a.name}
-                onClick={() => a.artist_key && (mode === "static" || a.plays) && onInspect({ type: "artist", key: a.artist_key })}
+                type="button"
+                disabled={!canInspect}
+                onClick={() => canInspect && onInspect({ type: "artist", key: a.artist_key! })}
                 style={{
                   display: "flex",
                   alignItems: "center",
                   justifyContent: "space-between",
                   gap: 10,
+                  width: "100%",
+                  border: 0,
                   padding: "6px 8px",
                   borderRadius: 8,
-                  background: "rgba(255,255,255,0.025)",
-                  cursor: a.artist_key && (mode === "static" || a.plays) ? "pointer" : "default",
+                  background: "rgba(245, 241, 234, 0.025)",
+                  color: "inherit",
+                  textAlign: "start",
+                  cursor: canInspect ? "pointer" : "default",
                 }}
               >
                 <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
                   {a.image_url ? (
-                    <img src={a.image_url} alt={a.name} className="thumb" style={{ width: 28, height: 28, borderRadius: "50%" }} />
+                    <img src={a.image_url} alt="" aria-hidden="true" className="thumb" style={{ width: 28, height: 28, borderRadius: "50%" }} />
                   ) : (
-                    <div className="thumb-placeholder" style={{ width: 28, height: 28, borderRadius: "50%", fontSize: 11 }}>
+                    <div className="thumb-placeholder" aria-hidden="true" style={{ width: 28, height: 28, borderRadius: "50%", fontSize: 11 }}>
                       {a.name.slice(0, 1).toUpperCase()}
                     </div>
                   )}
@@ -334,11 +346,12 @@ export const UniquenessCard: React.FC<UniquenessCardProps> = ({
                     </div>
                   </div>
                 </div>
-                <span className="pill mono" style={{ fontSize: 10.5, color: "#fbbf24", borderColor: "rgba(245,158,11,0.35)" }}>
+                <span className="pill mono" style={{ fontSize: 10.5, color: "#e0a448", borderColor: "rgba(224,164,72,0.35)" }}>
                   pop {a.popularity}
                 </span>
-              </div>
-            ))}
+              </button>
+              );
+            })}
           </div>
         </div>
       </div>

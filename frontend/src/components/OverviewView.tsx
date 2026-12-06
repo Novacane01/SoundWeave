@@ -23,7 +23,7 @@ import {
   YAxis,
 } from "recharts";
 import { api } from "../api";
-import { colorForGenre } from "../colors";
+import { CHART_AXIS_TICK, CHART_GRID_STROKE, CHART_TOOLTIP_STYLE, colorForGenre } from "../colors";
 import type {
   Dataset,
   GlobalFilters,
@@ -81,6 +81,9 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
   const [rankings, setRankings] = useState<RankingsResponse | null>(null);
   const [loadingOverview, setLoadingOverview] = useState(true);
   const [loadingRankings, setLoadingRankings] = useState(true);
+  const [overviewError, setOverviewError] = useState<string | null>(null);
+  const [rankingsError, setRankingsError] = useState<string | null>(null);
+  const [retryNonce, setRetryNonce] = useState(0);
 
   const [volumeMetric, setVolumeMetric] = useState<"hours" | "plays" | "unique_artists">("hours");
   const [decadeMetric, setDecadeMetric] = useState<"hours" | "plays">("hours");
@@ -103,11 +106,12 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
 
   useEffect(() => {
     if (!isActive || showLiveSpotify || showEmptyLast12mFallback) return;
-    const reqKey = JSON.stringify({ effectiveStaticFilters, cacheEpoch });
+    const reqKey = JSON.stringify({ effectiveStaticFilters, cacheEpoch, retryNonce });
     if (lastOverviewKeyRef.current === reqKey) return;
 
     let active = true;
     setLoadingOverview(true);
+    setOverviewError(null);
     api
       .getOverview(effectiveStaticFilters)
       .then((res) => {
@@ -116,13 +120,16 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
           lastOverviewKeyRef.current = reqKey;
         }
       })
+      .catch((err: unknown) => {
+        if (active) setOverviewError(err instanceof Error ? err.message : "Unable to load overview stats.");
+      })
       .finally(() => {
         if (active) setLoadingOverview(false);
       });
     return () => {
       active = false;
     };
-  }, [effectiveStaticFilters, isActive, showLiveSpotify, showEmptyLast12mFallback, cacheEpoch]);
+  }, [effectiveStaticFilters, isActive, showLiveSpotify, showEmptyLast12mFallback, cacheEpoch, retryNonce]);
 
   useEffect(() => {
     if (entity !== "albums" && (metric === "album_depth" || metric === "plays_per_track")) {
@@ -139,11 +146,13 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
       spanPenalty,
       minPlays,
       cacheEpoch,
+      retryNonce,
     });
     if (lastRankingsKeyRef.current === reqKey) return;
 
     let active = true;
     setLoadingRankings(true);
+    setRankingsError(null);
     api
       .getRankings(effectiveStaticFilters, {
         entity,
@@ -157,6 +166,9 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
           setRankings(res);
           lastRankingsKeyRef.current = reqKey;
         }
+      })
+      .catch((err: unknown) => {
+        if (active) setRankingsError(err instanceof Error ? err.message : "Unable to load rankings.");
       })
       .finally(() => {
         if (active) setLoadingRankings(false);
@@ -174,6 +186,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
     showLiveSpotify,
     showEmptyLast12mFallback,
     cacheEpoch,
+    retryNonce,
   ]);
 
   const modeSwitcherBar = (
@@ -219,11 +232,25 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
     );
   }
 
+  if (overviewError && !overview) {
+    return (
+      <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+        {modeSwitcherBar}
+        <div className="error-banner" role="alert">
+          <span>Unable to load overview analytics. {overviewError}</span>
+          <button type="button" className="btn btn-primary" onClick={() => setRetryNonce((n) => n + 1)}>
+            Retry
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   if (loadingOverview && !overview) {
     return (
       <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
         {modeSwitcherBar}
-        <div className="loading-state">Analyzing streaming telemetry...</div>
+        <div className="loading-state">Analyzing listening history…</div>
       </div>
     );
   }
@@ -248,10 +275,10 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
         <div className="notice-banner">
           <div>
             <strong>Genres aren't enriched yet</strong> ({Math.round(k.genre_coverage_streams * 100)}% of streams tagged).
-            Spotify's raw export omits genres — run free MusicBrainz lookup or add Spotify/Last.fm keys in the Enrichment Manager to unlock Genre Evolution and Genre Graphs.
+            Spotify's raw export omits genres — run free metadata enrichment in Datasets &amp; Spotify to unlock Genre Evolution and Genre Graphs.
           </div>
-          <button className="btn btn-primary" onClick={onGoToEnrichment}>
-            <Sparkles size={14} /> Open Enrichment
+          <button type="button" className="btn btn-primary" onClick={onGoToEnrichment}>
+            <Sparkles size={14} aria-hidden="true" /> Open Datasets &amp; Spotify
           </button>
         </div>
       )}
@@ -312,27 +339,38 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
             </div>
           </div>
 
-          <div className="kpi-card" style={{ cursor: "pointer" }} onClick={onGoToEnrichment}>
+          <div className="kpi-card">
             <div className="kpi-label">
               <span style={{ display: "inline-flex", alignItems: "center" }}>
                 Genre Coverage
-                <InfoTip content="Percentage of qualifying streams whose artist has a mapped broad genre. Click to open Metadata Enrichment." />
+                <InfoTip content="Percentage of qualifying streams whose artist has a mapped broad genre. Select the count below to open Datasets & Spotify." />
               </span>
-              <Sparkles size={13} color="#1ed760" />
+              <Sparkles size={13} color="var(--accent)" aria-hidden="true" />
             </div>
-            <div className="kpi-value">{Math.round(k.genre_coverage_streams * 100)}%</div>
-            <div className="kpi-meta">
-              <span className="mono">{k.enriched_artists.toLocaleString()}</span> / {k.total_artists_in_slice.toLocaleString()} artists
-            </div>
+            <button
+              type="button"
+              onClick={onGoToEnrichment}
+              style={{
+                width: "100%",
+                textAlign: "start",
+                border: "none",
+                background: "transparent",
+                padding: 0,
+                color: "inherit",
+                cursor: "pointer",
+                display: "flex",
+                flexDirection: "column",
+                gap: 4,
+              }}
+            >
+              <div className="kpi-value">{Math.round(k.genre_coverage_streams * 100)}%</div>
+              <div className="kpi-meta">
+                <span className="mono">{k.enriched_artists.toLocaleString()}</span> / {k.total_artists_in_slice.toLocaleString()} artists
+              </div>
+            </button>
           </div>
 
-          <div
-            className="kpi-card"
-            style={{ cursor: k.uniqueness_score == null ? "pointer" : "default" }}
-            onClick={() => {
-              if (k.uniqueness_score == null) onGoToEnrichment();
-            }}
-          >
+          <div className="kpi-card">
             <div className="kpi-label">
               <span style={{ display: "inline-flex", alignItems: "center" }}>
                 Uniqueness
@@ -383,25 +421,18 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
               <AreaChart data={overview?.monthly_volume || []}>
                 <defs>
                   <linearGradient id="volFill" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#1ed760" stopOpacity={0.5} />
-                    <stop offset="95%" stopColor="#1ed760" stopOpacity={0.02} />
+                    <stop offset="5%" stopColor="#34c77b" stopOpacity={0.44} />
+                    <stop offset="95%" stopColor="#34c77b" stopOpacity={0.02} />
                   </linearGradient>
                 </defs>
-                <CartesianGrid stroke="rgba(255,255,255,0.05)" vertical={false} />
-                <XAxis dataKey="year_month" tick={{ fill: "#64748b", fontSize: 11 }} minTickGap={30} />
-                <YAxis tick={{ fill: "#64748b", fontSize: 11 }} width={40} />
-                <Tooltip
-                  contentStyle={{
-                    background: "#0f1520",
-                    border: "1px solid rgba(255,255,255,0.14)",
-                    borderRadius: 10,
-                    fontSize: 12,
-                  }}
-                />
+                <CartesianGrid stroke={CHART_GRID_STROKE} vertical={false} />
+                <XAxis dataKey="year_month" tick={CHART_AXIS_TICK} minTickGap={30} />
+                <YAxis tick={CHART_AXIS_TICK} width={40} />
+                <Tooltip contentStyle={CHART_TOOLTIP_STYLE} />
                 <Area
                   type="monotone"
                   dataKey={volumeMetric}
-                  stroke="#1ed760"
+                  stroke="#34c77b"
                   strokeWidth={2}
                   fill="url(#volFill)"
                 />
@@ -428,21 +459,16 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
             <div style={{ height: 250, width: "100%" }}>
               <ResponsiveContainer>
                 <BarChart data={classifiedGenres} layout="vertical" margin={{ left: 14, right: 16 }}>
-                  <CartesianGrid stroke="rgba(255,255,255,0.05)" horizontal={false} />
-                  <XAxis type="number" tick={{ fill: "#64748b", fontSize: 11 }} />
+                  <CartesianGrid stroke={CHART_GRID_STROKE} horizontal={false} />
+                  <XAxis type="number" tick={CHART_AXIS_TICK} />
                   <YAxis
                     type="category"
                     dataKey="genre"
-                    tick={{ fill: "#cbd5e1", fontSize: 11.5 }}
+                    tick={{ fill: "#bab3a8", fontSize: 11.5 }}
                     width={136}
                   />
                   <Tooltip
-                    contentStyle={{
-                      background: "#0f1520",
-                      border: "1px solid rgba(255,255,255,0.14)",
-                      borderRadius: 10,
-                      fontSize: 12,
-                    }}
+                    contentStyle={CHART_TOOLTIP_STYLE}
                     formatter={(value: number) => [`${value} hrs`, "Listening Time"]}
                   />
                   <Bar
@@ -503,22 +529,17 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
           <div style={{ height: 220, width: "100%" }}>
             <ResponsiveContainer>
               <BarChart data={overview.decades} margin={{ left: 0, right: 14, top: 8 }}>
-                <CartesianGrid stroke="rgba(255,255,255,0.05)" vertical={false} />
-                <XAxis dataKey="decade" tick={{ fill: "#cbd5e1", fontSize: 11.5 }} />
-                <YAxis tick={{ fill: "#64748b", fontSize: 11 }} width={42} />
+                <CartesianGrid stroke={CHART_GRID_STROKE} vertical={false} />
+                <XAxis dataKey="decade" tick={{ fill: "#bab3a8", fontSize: 11.5 }} />
+                <YAxis tick={CHART_AXIS_TICK} width={42} />
                 <Tooltip
-                  contentStyle={{
-                    background: "#0f1520",
-                    border: "1px solid rgba(255,255,255,0.14)",
-                    borderRadius: 10,
-                    fontSize: 12,
-                  }}
+                  contentStyle={CHART_TOOLTIP_STYLE}
                   formatter={(value: number) => [
                     decadeMetric === "hours" ? `${value} hrs` : `${value.toLocaleString()} plays`,
                     decadeMetric === "hours" ? "Listening Time" : "Qualifying Plays",
                   ]}
                 />
-                <Bar dataKey={decadeMetric} fill="#38bdf8" radius={[6, 6, 0, 0]} />
+                <Bar dataKey={decadeMetric} fill="#5da9e9" radius={[6, 6, 0, 0]} />
               </BarChart>
             </ResponsiveContainer>
           </div>
@@ -572,7 +593,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                   Plays
                 </button>
               </HoverTooltip>
-              <HoverTooltip content="Rank by total listening hours (sum of ms_played).">
+              <HoverTooltip content="Rank by total listening hours.">
                 <button className={`seg-btn ${metric === "hours" ? "active" : ""}`} onClick={() => setMetric("hours")}>
                   Hours
                 </button>
@@ -668,53 +689,74 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
           )}
         </div>
 
-        {loadingRankings && !rankings ? (
-          <div className="loading-state">Computing rankings...</div>
+        {rankingsError && !rankings ? (
+          <div className="error-banner" role="alert">
+            <span>Unable to load rankings. {rankingsError}</span>
+            <button type="button" className="btn" onClick={() => setRetryNonce((n) => n + 1)}>
+              Retry
+            </button>
+          </div>
+        ) : loadingRankings && !rankings ? (
+          <div className="loading-state">Computing rankings…</div>
         ) : (
-          <div style={{ overflowX: "auto" }}>
+          <div className="table-scroll">
             <table className="data-table">
               <thead>
                 <tr>
                   <th style={{ width: 38 }}>#</th>
                   <th>{entity === "artists" ? "Artist" : entity === "albums" ? "Album" : "Track"}</th>
                   <th>Genre</th>
-                  <th style={{ textAlign: "right" }}>Score</th>
-                  <th style={{ textAlign: "right" }}>Plays</th>
-                  <th style={{ textAlign: "right" }}>Hours</th>
-                  {entity !== "tracks" && <th style={{ textAlign: "right" }}>Tracks</th>}
-                  <th style={{ textAlign: "right" }}>Span</th>
-                  <th style={{ textAlign: "right" }}>Skip %</th>
+                  <th style={{ textAlign: "end" }}>Score</th>
+                  <th style={{ textAlign: "end" }}>Plays</th>
+                  <th style={{ textAlign: "end" }}>Hours</th>
+                  {entity !== "tracks" && <th style={{ textAlign: "end" }}>Tracks</th>}
+                  <th style={{ textAlign: "end" }}>Span</th>
+                  <th style={{ textAlign: "end" }}>Skip %</th>
                 </tr>
               </thead>
               <tbody>
-                {(rankings?.items || []).map((item, idx) => (
+                {(rankings?.items || []).length === 0 ? (
+                  <tr>
+                    <td colSpan={entity === "tracks" ? 8 : 9} style={{ textAlign: "center", padding: "24px 12px", color: "var(--ink-muted)" }}>
+                      No qualifying {entity} match the current filters. Lower Min plays or adjust the global date/genre filter.
+                    </td>
+                  </tr>
+                ) : (rankings?.items || []).map((item, idx) => {
+                  const inspectEntity = () =>
+                    onInspect({
+                      type: entity === "artists" ? "artist" : entity === "albums" ? "album" : "track",
+                      key: item.key,
+                    });
+                  return (
                   <tr
                     key={item.key}
                     className="clickable"
-                    onClick={() =>
-                      onInspect({
-                        type: entity === "artists" ? "artist" : entity === "albums" ? "album" : "track",
-                        key: item.key,
-                      })
-                    }
+                    onClick={inspectEntity}
                   >
-                    <td className="mono" style={{ color: "var(--text-muted)" }}>
+                    <td className="mono" style={{ color: "var(--ink-muted)" }}>
                       {idx + 1}
                     </td>
                     <td>
-                      <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                      <button
+                        type="button"
+                        className="row-action-btn"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          inspectEntity();
+                        }}
+                      >
                         {item.image_url ? (
-                          <img src={item.image_url} alt={item.name} className="thumb" />
+                          <img src={item.image_url} alt="" aria-hidden="true" className="thumb" />
                         ) : (
-                          <div className="thumb-placeholder">{item.name.slice(0, 1).toUpperCase()}</div>
+                          <div className="thumb-placeholder" aria-hidden="true">{item.name.slice(0, 1).toUpperCase()}</div>
                         )}
                         <div style={{ minWidth: 0 }}>
-                          <div style={{ fontWeight: 500, color: "var(--text-primary)" }}>{item.name}</div>
+                          <div style={{ fontWeight: 500, color: "var(--ink-primary)" }}>{item.name}</div>
                           {item.subtitle && (
-                            <div style={{ fontSize: 11.5, color: "var(--text-muted)" }}>{item.subtitle}</div>
+                            <div style={{ fontSize: "0.74rem", color: "var(--ink-muted)" }}>{item.subtitle}</div>
                           )}
                         </div>
-                      </div>
+                      </button>
                     </td>
                     <td>
                       <span
@@ -750,11 +792,12 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                     <td className="mono" style={{ textAlign: "right", color: "var(--text-muted)", fontSize: 11.5 }}>
                       {item.first_played?.slice(0, 4)}–{item.last_played?.slice(0, 4)}
                     </td>
-                    <td className="mono" style={{ textAlign: "right", color: "var(--text-secondary)" }}>
+                    <td className="mono" style={{ textAlign: "end", color: "var(--ink-secondary)" }}>
                       {Math.round(item.skip_rate * 100)}%
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>

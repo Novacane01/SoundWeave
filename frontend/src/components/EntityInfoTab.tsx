@@ -124,7 +124,7 @@ export const EntityInfoTab: React.FC<EntityInfoTabProps> = ({
       list.push(`Peaked in your listening during ${detail.peak_month} (${detail.peak_month_plays} plays).`);
     }
     if (list.length === 0) {
-      list.push("Run Genre Enrichment in Datasets to unlock richer subgenre & popularity notes.");
+      list.push("Run Open Metadata Enrichment in Datasets & Spotify to unlock richer subgenre & popularity notes.");
     }
     return list;
   }, [resolvedPrimaryGenre, extInfo, popBadge, neighborLabels, degree, detail]);
@@ -146,7 +146,7 @@ export const EntityInfoTab: React.FC<EntityInfoTabProps> = ({
             fontSize: 10,
             textTransform: "uppercase",
             letterSpacing: "0.08em",
-            color: "#1ed760",
+            color: "var(--accent)",
             fontWeight: 700,
             display: "inline-flex",
             alignItems: "center",
@@ -165,6 +165,7 @@ export const EntityInfoTab: React.FC<EntityInfoTabProps> = ({
           className="btn"
           onClick={() => setRefreshNonce((n) => n + 1)}
           disabled={loadingExt}
+          aria-label="Refresh external info"
           title="Refresh cached external info"
           style={{ padding: "2px 6px", fontSize: 10.5 }}
         >

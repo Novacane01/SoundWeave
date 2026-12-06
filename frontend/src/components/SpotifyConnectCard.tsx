@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { api } from "../api";
 import type { SpotifyConnectionStatus } from "../types";
+import { ConfirmDialog } from "./ConfirmDialog";
 
 export interface SpotifyAuthNotice {
   kind: "success" | "error";
@@ -62,6 +63,7 @@ export const SpotifyConnectCard: React.FC<SpotifyConnectCardProps> = ({
   const [connecting, setConnecting] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [disconnecting, setDisconnecting] = useState(false);
+  const [confirmDisconnectOpen, setConfirmDisconnectOpen] = useState(false);
   const [copiedUri, setCopiedUri] = useState(false);
   const [localMsg, setLocalMsg] = useState<SpotifyAuthNotice | null>(null);
   const [showSetupHelp, setShowSetupHelp] = useState(false);
@@ -142,6 +144,7 @@ export const SpotifyConnectCard: React.FC<SpotifyConnectCardProps> = ({
     try {
       const updated = await api.disconnectSpotify();
       onStatusChanged(updated);
+      setConfirmDisconnectOpen(false);
       setLocalMsg({ kind: "success", message: "Disconnected Spotify account and cleared local OAuth tokens." });
     } catch (err: unknown) {
       setLocalMsg({
@@ -306,9 +309,24 @@ export const SpotifyConnectCard: React.FC<SpotifyConnectCardProps> = ({
               <button className="btn" onClick={handleConnect} disabled={connecting}>
                 <Link2 size={13} /> {connecting ? "Redirecting..." : "Reconnect"}
               </button>
-              <button className="btn btn-danger" onClick={handleDisconnect} disabled={disconnecting}>
-                <LogOut size={13} /> {disconnecting ? "Disconnecting..." : "Disconnect"}
+      <button
+                type="button"
+                className="btn btn-danger"
+                onClick={() => setConfirmDisconnectOpen(true)}
+                disabled={disconnecting}
+              >
+                <LogOut size={13} aria-hidden="true" /> {disconnecting ? "Disconnecting…" : "Disconnect"}
               </button>
+              <ConfirmDialog
+                open={confirmDisconnectOpen}
+                onOpenChange={setConfirmDisconnectOpen}
+                title="Disconnect Spotify account?"
+                description="This removes your local Spotify OAuth tokens from your Personal Store. Your imported Static Export datasets stay untouched, and you can reconnect anytime."
+                confirmLabel={disconnecting ? "Disconnecting…" : "Disconnect Spotify"}
+                destructive
+                busy={disconnecting}
+                onConfirm={handleDisconnect}
+              />
             </div>
           </div>
 
@@ -332,8 +350,8 @@ export const SpotifyConnectCard: React.FC<SpotifyConnectCardProps> = ({
                 </span>
               ))}
             </div>
-            <span style={{ color: "var(--text-muted)", fontSize: 11.5 }}>
-              Tokens stay strictly in your local SQLite DB
+            <span style={{ color: "var(--ink-muted)", fontSize: 11.5 }}>
+              Tokens stay strictly in your local Personal Store
             </span>
           </div>
         </div>

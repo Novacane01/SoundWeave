@@ -10,7 +10,7 @@ import {
   YAxis,
 } from "recharts";
 import { api } from "../api";
-import { colorForGenre } from "../colors";
+import { CHART_AXIS_TICK, CHART_GRID_STROKE, CHART_TOOLTIP_STYLE, colorForGenre } from "../colors";
 import type {
   Dataset,
   GenreTimelineResponse,
@@ -59,6 +59,8 @@ export const GenreTimelineView: React.FC<GenreTimelineViewProps> = ({
   const [liveData, setLiveData] = useState<SpotifyLiveGenreTimelineResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [syncingLive, setSyncingLive] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [retryNonce, setRetryNonce] = useState(0);
 
   const [granularity, setGranularity] = useState<"year" | "quarter" | "month">("quarter");
   const [level, setLevel] = useState<"broad" | "subgenre">("broad");
@@ -85,6 +87,7 @@ export const GenreTimelineView: React.FC<GenreTimelineViewProps> = ({
       } else {
         setLoading(true);
       }
+      setError(null);
       try {
         const res = await api.getSpotifyLiveGenres({
           level,
@@ -95,6 +98,8 @@ export const GenreTimelineView: React.FC<GenreTimelineViewProps> = ({
           refresh: forceRefresh,
         });
         setLiveData(res);
+      } catch (err: unknown) {
+        setError(err instanceof Error ? err.message : "Unable to load live genre evolution.");
       } finally {
         setLoading(false);
         setSyncingLive(false);
@@ -117,11 +122,13 @@ export const GenreTimelineView: React.FC<GenreTimelineViewProps> = ({
       valueMode,
       includeUnclassified,
       cacheEpoch,
+      retryNonce,
     });
     if (lastKeyRef.current === reqKey) return;
 
     let active = true;
     setLoading(true);
+    setError(null);
     api
       .getGenreTimeline(effectiveStaticFilters, {
         granularity,
@@ -136,6 +143,9 @@ export const GenreTimelineView: React.FC<GenreTimelineViewProps> = ({
           setData(res);
           lastKeyRef.current = reqKey;
         }
+      })
+      .catch((err: unknown) => {
+        if (active) setError(err instanceof Error ? err.message : "Unable to load genre timeline.");
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -155,6 +165,7 @@ export const GenreTimelineView: React.FC<GenreTimelineViewProps> = ({
     showLiveSpotify,
     showEmptyLast12mFallback,
     cacheEpoch,
+    retryNonce,
   ]);
 
   // Fetch live Spotify genre evolution across 12m -> 6m -> 4w
@@ -231,8 +242,8 @@ export const GenreTimelineView: React.FC<GenreTimelineViewProps> = ({
             justifyContent: "space-between",
             flexWrap: "wrap",
             gap: 12,
-            borderColor: "rgba(30,215,96,0.28)",
-            background: "linear-gradient(90deg, rgba(30,215,96,0.07), rgba(18,24,33,0.88) 45%)",
+            borderColor: "var(--accent-border)",
+            background: "var(--bg-surface)",
           }}
         >
           <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", fontSize: 12.5 }}>
@@ -259,6 +270,19 @@ export const GenreTimelineView: React.FC<GenreTimelineViewProps> = ({
           >
             <RefreshCw size={13} className={syncingLive ? "spin-icon" : undefined} />
             {syncingLive ? "Syncing..." : "Sync Live Data"}
+          </button>
+        </div>
+      )}
+
+      {error && (
+        <div className="error-banner" role="alert">
+          <span>Unable to load genre evolution. {error}</span>
+          <button
+            type="button"
+            className="btn"
+            onClick={() => (showLiveSpotify ? fetchLiveGenres(true) : setRetryNonce((n) => n + 1))}
+          >
+            Retry
           </button>
         </div>
       )}
@@ -449,20 +473,15 @@ export const GenreTimelineView: React.FC<GenreTimelineViewProps> = ({
                 stackOffset={chartStyle === "stream" ? "wiggle" : chartStyle === "share" ? "expand" : "none"}
                 margin={{ top: 10, right: 16, left: 0, bottom: 10 }}
               >
-                <CartesianGrid stroke="rgba(255,255,255,0.05)" vertical={false} />
-                <XAxis dataKey="period" tick={{ fill: "#94a3b8", fontSize: 11.5 }} minTickGap={22} />
+                <CartesianGrid stroke={CHART_GRID_STROKE} vertical={false} />
+                <XAxis dataKey="period" tick={CHART_AXIS_TICK} minTickGap={22} />
                 <YAxis
-                  tick={{ fill: "#64748b", fontSize: 11 }}
+                  tick={CHART_AXIS_TICK}
                   width={44}
                   tickFormatter={(v) => (chartStyle === "share" ? `${Math.round(v * 100)}%` : `${Math.round(v)}`)}
                 />
                 <Tooltip
-                  contentStyle={{
-                    background: "#0d131d",
-                    border: "1px solid rgba(255,255,255,0.16)",
-                    borderRadius: 10,
-                    fontSize: 12,
-                  }}
+                  contentStyle={CHART_TOOLTIP_STYLE}
                   formatter={(value: number, name: string) => [
                     chartStyle === "share" ? `${value}%` : showLiveSpotify ? `${value} pts` : `${value} hrs`,
                     name,
@@ -512,18 +531,22 @@ export const GenreTimelineView: React.FC<GenreTimelineViewProps> = ({
                   const rising = item.delta_4w_vs_12m > 0;
                   const falling = item.delta_4w_vs_12m < 0;
                   return (
-                    <div
+                    <button
                       key={item.genre}
+                      type="button"
                       onClick={() => drillIntoBroad(item.genre)}
+                      disabled={!(level === "broad" && item.genre !== "Other")}
                       style={{
                         padding: "11px 13px",
                         borderRadius: 10,
-                        background: "rgba(255,255,255,0.03)",
+                        background: "rgba(245, 241, 234, 0.025)",
                         border: `1px solid ${col}44`,
                         cursor: level === "broad" && item.genre !== "Other" ? "pointer" : "default",
                         display: "flex",
                         flexDirection: "column",
                         gap: 6,
+                        textAlign: "start",
+                        color: "inherit",
                       }}
                     >
                       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
@@ -571,7 +594,7 @@ export const GenreTimelineView: React.FC<GenreTimelineViewProps> = ({
                           {rising ? `+${item.delta_4w_vs_12m}%` : `${item.delta_4w_vs_12m}%`}
                         </span>
                       </div>
-                    </div>
+                    </button>
                   );
                 })
               : (data?.summary || []).map((item, idx) => {
@@ -579,39 +602,52 @@ export const GenreTimelineView: React.FC<GenreTimelineViewProps> = ({
                   return (
                     <div
                       key={item.genre}
-                      onClick={() => drillIntoBroad(item.genre)}
                       style={{
                         padding: "11px 13px",
                         borderRadius: 10,
-                        background: "rgba(255,255,255,0.03)",
+                        background: "rgba(245, 241, 234, 0.025)",
                         border: `1px solid ${col}44`,
-                        cursor: "pointer",
                         display: "flex",
                         flexDirection: "column",
                         gap: 6,
                       }}
                     >
-                      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-                        <span style={{ display: "flex", alignItems: "center", gap: 7, fontWeight: 600, fontSize: 13 }}>
-                          <span style={{ width: 9, height: 9, borderRadius: 99, background: col, flexShrink: 0 }} />
-                          {item.genre}
-                        </span>
-                        <span className="mono" style={{ fontSize: 12, color: col }}>
-                          {item.share}%
-                        </span>
-                      </div>
-                      <div className="progress-track" style={{ height: 5 }}>
-                        <div style={{ width: `${Math.min(100, item.share)}%`, height: "100%", background: col, borderRadius: 99 }} />
-                      </div>
-                      <div style={{ display: "flex", justifyContent: "space-between", fontSize: 11, color: "var(--text-muted)" }}>
+                      <button
+                        type="button"
+                        onClick={() => drillIntoBroad(item.genre)}
+                        style={{
+                          border: 0,
+                          background: "transparent",
+                          padding: 0,
+                          color: "inherit",
+                          cursor: "pointer",
+                          display: "flex",
+                          flexDirection: "column",
+                          gap: 6,
+                          width: "100%",
+                          textAlign: "start",
+                        }}
+                      >
+                        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, width: "100%" }}>
+                          <span style={{ display: "flex", alignItems: "center", gap: 7, fontWeight: 600, fontSize: 13 }}>
+                            <span style={{ width: 9, height: 9, borderRadius: 99, background: col, flexShrink: 0 }} aria-hidden="true" />
+                            {item.genre}
+                          </span>
+                          <span className="mono" style={{ fontSize: 12, color: col }}>
+                            {item.share}%
+                          </span>
+                        </div>
+                        <div className="progress-track" style={{ height: 5, width: "100%" }}>
+                          <div style={{ width: `${Math.min(100, item.share)}%`, height: "100%", background: col, borderRadius: 99 }} />
+                        </div>
+                      </button>
+                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 11, color: "var(--ink-muted)" }}>
                         <span className="mono">{item.value} hrs</span>
                         <button
+                          type="button"
                           className="btn"
-                          style={{ padding: "2px 7px", fontSize: 10.5 }}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onInspect({ type: "genre", key: item.genre });
-                          }}
+                          style={{ padding: "2px 8px", minHeight: 26, fontSize: "0.72rem" }}
+                          onClick={() => onInspect({ type: "genre", key: item.genre })}
                         >
                           Inspect
                         </button>

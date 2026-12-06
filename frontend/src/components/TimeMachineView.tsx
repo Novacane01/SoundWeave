@@ -10,7 +10,7 @@ import {
   VolumeX,
 } from "lucide-react";
 import { api } from "../api";
-import { colorForGenre } from "../colors";
+import { colorForGenre, ensureReadableOnDark } from "../colors";
 import type { SelectedEntity } from "./EntityDrawer";
 import { useTimeMachineAudio } from "./useTimeMachineAudio";
 import type {
@@ -183,7 +183,7 @@ const MarqueeTitle: React.FC<{
         padding: 0,
         textAlign: "left",
         color: "#faf6ef",
-        fontFamily: "Georgia, serif",
+        fontFamily: "var(--font-serif)",
         fontSize: "clamp(22px, 3.2vh, 32px)",
         fontWeight: 700,
         lineHeight: 1.15,
@@ -321,7 +321,7 @@ const SleeveCover: React.FC<{
               inset: 0,
               display: "grid",
               placeItems: "center",
-              fontFamily: "Georgia, 'Times New Roman', serif",
+              fontFamily: "var(--font-serif)",
               fontSize: Math.round(size * 0.34),
               fontWeight: 700,
               color: "rgba(250, 246, 239, 0.85)",
@@ -384,6 +384,7 @@ export const TimeMachineView: React.FC<TimeMachineViewProps> = ({
   const [data, setData] = useState<TimeMachineResponse | null>(null);
   const [loading, setLoading] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
+  const [retryNonce, setRetryNonce] = useState<number>(0);
 
   // Always ordered Oldest -> Newest, starting at index 0 (earliest period)
   const [activeIdx, setActiveIdx] = useState<number>(0);
@@ -461,7 +462,7 @@ export const TimeMachineView: React.FC<TimeMachineViewProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [datasetId, entity, granularity, metric, cacheEpoch]);
+  }, [datasetId, entity, granularity, metric, cacheEpoch, retryNonce]);
 
   const periods = useMemo(() => data?.periods ?? [], [data]);
   const clampedIdx = Math.min(activeIdx, Math.max(0, periods.length - 1));
@@ -658,7 +659,7 @@ export const TimeMachineView: React.FC<TimeMachineViewProps> = ({
           color: "#faf6ef",
         }}
       >
-        <div style={{ fontFamily: "Georgia, serif", fontSize: 28, fontStyle: "italic" }}>
+        <div style={{ fontFamily: "var(--font-serif)", fontSize: 28, fontStyle: "italic" }}>
           Time Machine
         </div>
         <p style={{ maxWidth: 440, color: "rgba(250,246,239,0.65)", margin: 0, lineHeight: 1.5 }}>
@@ -687,9 +688,12 @@ export const TimeMachineView: React.FC<TimeMachineViewProps> = ({
 
   if (error) {
     return (
-      <div className="loading-state" style={{ flex: 1, minHeight: 0, flexDirection: "column", gap: 10 }}>
-        <div style={{ fontWeight: 600 }}>Could not load Time Machine</div>
-        <div style={{ color: "var(--text-muted)", fontSize: 13 }}>{error}</div>
+      <div className="loading-state" style={{ flex: 1, minHeight: 0, flexDirection: "column", gap: 12 }} role="alert">
+        <div style={{ fontWeight: 600 }}>Unable to load Time Machine</div>
+        <div style={{ color: "var(--ink-muted)", fontSize: "var(--text-sm)" }}>{error}</div>
+        <button type="button" className="btn btn-primary" onClick={() => setRetryNonce((n) => n + 1)}>
+          Retry
+        </button>
       </div>
     );
   }
@@ -711,7 +715,7 @@ export const TimeMachineView: React.FC<TimeMachineViewProps> = ({
           color: "#faf6ef",
         }}
       >
-        <div style={{ fontFamily: "Georgia, serif", fontSize: 24, fontStyle: "italic" }}>
+        <div style={{ fontFamily: "var(--font-serif)", fontSize: 24, fontStyle: "italic" }}>
           No qualifying music plays found
         </div>
         <div style={{ color: "rgba(250,246,239,0.6)", fontSize: 13.5 }}>
@@ -722,6 +726,9 @@ export const TimeMachineView: React.FC<TimeMachineViewProps> = ({
   }
 
   const topTrack = current.top_item || current.top_track;
+  const readableAccent = ensureReadableOnDark(accent, "#100e0d", 4.8);
+  const prefersReducedMotion =
+    typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
   const dateRangeLabel =
     activeDataset.min_ts && activeDataset.max_ts
       ? `${activeDataset.min_ts.slice(0, 10)} → ${activeDataset.max_ts.slice(0, 10)}`
@@ -752,11 +759,11 @@ export const TimeMachineView: React.FC<TimeMachineViewProps> = ({
     >
         {/* Dynamic album-art ambient glow */}
         <div
+          aria-hidden="true"
           style={{
             position: "absolute",
             inset: 0,
             background: `radial-gradient(ellipse 68% 48% at 50% 34%, ${accent}34 0%, transparent 62%), linear-gradient(180deg, ${accent}12 0%, transparent 55%)`,
-            transition: "background 500ms ease",
             pointerEvents: "none",
           }}
         />
@@ -767,7 +774,7 @@ export const TimeMachineView: React.FC<TimeMachineViewProps> = ({
             position: "absolute",
             right: 26,
             top: 52,
-            fontFamily: "Georgia, 'Times New Roman', serif",
+            fontFamily: "var(--font-serif)",
             fontSize: "clamp(96px, 14vh, 170px)",
             fontWeight: 700,
             lineHeight: 0.85,
@@ -795,7 +802,7 @@ export const TimeMachineView: React.FC<TimeMachineViewProps> = ({
           }}
         >
           <div style={{ display: "flex", alignItems: "baseline", gap: 10, minWidth: 0, flex: "1 1 0" }}>
-            <span style={{ fontFamily: "Georgia, serif", fontSize: 21, fontStyle: "italic", color: "#faf6ef", whiteSpace: "nowrap", flexShrink: 0 }}>
+            <span style={{ fontFamily: "var(--font-serif)", fontSize: 22, fontStyle: "italic", color: "#faf6ef", whiteSpace: "nowrap", flexShrink: 0 }}>
               Time Machine
             </span>
             <span
@@ -808,7 +815,7 @@ export const TimeMachineView: React.FC<TimeMachineViewProps> = ({
             </span>
           </div>
 
-          <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "nowrap", flexShrink: 0 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap", flexShrink: 0 }}>
             {/* Entity Mode Tabs: Tracks | Artists | Genres */}
             <div
               style={{
@@ -836,13 +843,13 @@ export const TimeMachineView: React.FC<TimeMachineViewProps> = ({
                     style={{
                       background: active ? `${accent}2c` : "transparent",
                       border: active ? `1px solid ${accent}66` : "1px solid transparent",
-                      color: active ? "#faf6ef" : "rgba(250,246,239,0.55)",
+                      color: active ? "#faf6ef" : "rgba(250,246,239,0.7)",
                       borderRadius: 6,
                       padding: "4px 10px",
                       fontSize: 11.5,
                       fontWeight: active ? 700 : 500,
                       cursor: "pointer",
-                      transition: "all 150ms ease",
+                      transition: "background-color 150ms ease-out, border-color 150ms ease-out, color 150ms ease-out",
                     }}
                   >
                     {tab.label}
@@ -862,8 +869,8 @@ export const TimeMachineView: React.FC<TimeMachineViewProps> = ({
                   style={{
                     background: "transparent",
                     border: "none",
-                    borderBottom: granularity === g ? `2px solid ${accent}` : "2px solid transparent",
-                    color: granularity === g ? "#faf6ef" : "rgba(250,246,239,0.48)",
+                    borderBottom: granularity === g ? `2px solid ${readableAccent}` : "2px solid transparent",
+                    color: granularity === g ? "#faf6ef" : "rgba(250,246,239,0.68)",
                     padding: "4px 6px",
                     fontSize: 12,
                     fontWeight: 600,
@@ -923,14 +930,24 @@ export const TimeMachineView: React.FC<TimeMachineViewProps> = ({
             const translateX = offset * stepX + (offset > 0 ? extraGap : offset < 0 ? -extraGap : 0);
             const rotateY = offset === 0 ? 0 : offset < 0 ? 30 : -30;
             const scale = isCenter ? 1 : Math.max(0.62, 0.82 - Math.abs(offset) * 0.08);
+            const halfW = (sleeveSize * scale) / 2;
+            if (!isCenter && stageSize.w > 0 && Math.abs(translateX) + halfW > stageSize.w / 2 - 8) {
+              return null;
+            }
             const opacity = isCenter ? 1 : Math.max(0.22, 0.68 - Math.abs(offset) * 0.18);
             const cardAccent = isCenter
               ? accent
               : colorForGenre(p.top_genre || p.top_track.primary_genre || "Unclassified");
 
             return (
-              <div
+              <button
                 key={p.period}
+                type="button"
+                aria-label={
+                  isCenter
+                    ? `${p.label}: inspect ${(p.top_item || p.top_track).name}`
+                    : `Jump to ${p.label}`
+                }
                 onClick={() => {
                   setJourneyPlaying(false);
                   const item = p.top_item || p.top_track;
@@ -945,10 +962,15 @@ export const TimeMachineView: React.FC<TimeMachineViewProps> = ({
                 }}
                 style={{
                   position: "absolute",
+                  background: "transparent",
+                  border: 0,
+                  padding: 0,
                   transform: `translateX(${translateX}px) scale(${scale}) rotateY(${rotateY}deg)`,
                   zIndex: 10 - Math.abs(offset),
                   opacity,
-                  transition: "all 420ms cubic-bezier(0.22, 1, 0.36, 1)",
+                  transition: prefersReducedMotion
+                    ? "opacity 160ms ease-out"
+                    : "transform 420ms cubic-bezier(0.22, 1, 0.36, 1), opacity 320ms ease-out",
                   cursor: "pointer",
                   display: "flex",
                   flexDirection: "column",
@@ -970,22 +992,22 @@ export const TimeMachineView: React.FC<TimeMachineViewProps> = ({
                     style={{
                       marginTop: 8,
                       fontSize: 10.5,
-                      color: "rgba(250,246,239,0.58)",
+                      color: "rgba(250,246,239,0.7)",
                       whiteSpace: "nowrap",
                     }}
                   >
                     {p.short_label}
                   </div>
                 )}
-              </div>
+              </button>
             );
           })}
           <div
             style={{
               position: "absolute",
               bottom: 0,
-              fontSize: 10.5,
-              color: "rgba(250,246,239,0.36)",
+              fontSize: 11,
+              color: "rgba(250,246,239,0.62)",
               fontFamily: "var(--font-mono)",
             }}
           >
@@ -1014,7 +1036,7 @@ export const TimeMachineView: React.FC<TimeMachineViewProps> = ({
                     fontWeight: 700,
                     letterSpacing: "0.14em",
                     textTransform: "uppercase",
-                    color: accent,
+                    color: readableAccent,
                   }}
                 >
                   {current.label}
@@ -1087,7 +1109,7 @@ export const TimeMachineView: React.FC<TimeMachineViewProps> = ({
 
             <div style={{ display: "flex", alignItems: "center", gap: 22 }}>
               <div>
-                <div style={{ fontSize: 10, textTransform: "uppercase", letterSpacing: "0.08em", color: "rgba(250,246,239,0.45)" }}>
+                <div style={{ fontSize: 10.5, textTransform: "uppercase", letterSpacing: "0.08em", color: "rgba(250,246,239,0.68)" }}>
                   Time
                 </div>
                 <div className="mono" style={{ fontSize: 17, fontWeight: 700 }}>
@@ -1095,7 +1117,7 @@ export const TimeMachineView: React.FC<TimeMachineViewProps> = ({
                 </div>
               </div>
               <div>
-                <div style={{ fontSize: 10, textTransform: "uppercase", letterSpacing: "0.08em", color: "rgba(250,246,239,0.45)" }}>
+                <div style={{ fontSize: 10.5, textTransform: "uppercase", letterSpacing: "0.08em", color: "rgba(250,246,239,0.68)" }}>
                   Plays
                 </div>
                 <div className="mono" style={{ fontSize: 17, fontWeight: 700 }}>
@@ -1103,10 +1125,10 @@ export const TimeMachineView: React.FC<TimeMachineViewProps> = ({
                 </div>
               </div>
               <div>
-                <div style={{ fontSize: 10, textTransform: "uppercase", letterSpacing: "0.08em", color: "rgba(250,246,239,0.45)" }}>
+                <div style={{ fontSize: 10.5, textTransform: "uppercase", letterSpacing: "0.08em", color: "rgba(250,246,239,0.68)" }}>
                   Era Share
                 </div>
-                <div className="mono" style={{ fontSize: 17, fontWeight: 700, color: accent }}>
+                <div className="mono" style={{ fontSize: 17, fontWeight: 700, color: readableAccent }}>
                   {topTrack.share_pct}%
                 </div>
               </div>
@@ -1186,50 +1208,40 @@ export const TimeMachineView: React.FC<TimeMachineViewProps> = ({
                       setJourneyPlaying(false);
                       toggleMute();
                     }}
+                    aria-label={muted ? "Unmute audio preview" : "Mute audio preview"}
                     title={muted ? "Unmute Audio Preview" : "Mute Audio Preview"}
                     style={{
                       background: "transparent",
-                      border: "1px solid rgba(250,246,239,0.14)",
+                      border: "1px solid rgba(250,246,239,0.18)",
                       borderRadius: "50%",
                       width: 28,
                       height: 28,
                       display: "grid",
                       placeItems: "center",
-                      color: muted ? "rgba(250,246,239,0.45)" : "#faf6ef",
+                      color: muted ? "rgba(250,246,239,0.64)" : "#faf6ef",
                       cursor: "pointer",
                     }}
                   >
-                    {muted ? <VolumeX size={13} /> : <Volume2 size={13} />}
+                    {muted ? <VolumeX size={13} aria-hidden="true" /> : <Volume2 size={13} aria-hidden="true" />}
                   </button>
 
-                  <div
-                    onClick={(e) => {
+                  <input
+                    type="range"
+                    aria-label="Audio preview position"
+                    min={0}
+                    max={100}
+                    value={muted ? 0 : Math.round(audioState.progress)}
+                    onChange={(e) => {
                       setJourneyPlaying(false);
-                      const rect = e.currentTarget.getBoundingClientRect();
-                      if (rect.width > 0) {
-                        seekToFraction((e.clientX - rect.left) / rect.width);
-                      }
+                      seekToFraction(Number(e.target.value) / 100);
                     }}
-                    title="Click to seek preview"
                     style={{
                       flex: 1,
                       minWidth: 100,
-                      height: 6,
-                      padding: "2px 0",
+                      accentColor: readableAccent,
                       cursor: "pointer",
                     }}
-                  >
-                    <div style={{ width: "100%", height: 3, background: "rgba(250,246,239,0.12)", borderRadius: 99, overflow: "hidden" }}>
-                      <div
-                        style={{
-                          width: muted ? "0%" : `${audioState.progress}%`,
-                          height: "100%",
-                          background: accent,
-                          transition: "width 120ms linear",
-                        }}
-                      />
-                    </div>
-                  </div>
+                  />
                 </>
               )}
 

@@ -30,7 +30,7 @@ const SECTIONS = [
   { id: "help-genres", label: "Genre Evolution" },
   { id: "help-graph", label: "Relationship Graph Lab" },
   { id: "help-habits", label: "Habits & Behavior" },
-  { id: "help-datasets", label: "Datasets & Enrichment" },
+  { id: "help-datasets", label: "Datasets & Spotify" },
 ];
 
 export const HelpView: React.FC<HelpViewProps> = ({ onNavigateTab }) => {
@@ -47,9 +47,8 @@ export const HelpView: React.FC<HelpViewProps> = ({ onNavigateTab }) => {
       <div
         className="card"
         style={{
-          background:
-            "linear-gradient(135deg, rgba(30, 215, 96, 0.08) 0%, rgba(18, 24, 33, 0.9) 48%, rgba(56, 189, 248, 0.07) 100%)",
-          borderColor: "rgba(30, 215, 96, 0.25)",
+          background: "var(--bg-surface)",
+          borderColor: "var(--accent-border)",
         }}
       >
         <div className="card-header" style={{ marginBottom: 10 }}>
@@ -210,7 +209,7 @@ export const HelpView: React.FC<HelpViewProps> = ({ onNavigateTab }) => {
             <div className="help-item-title">Live Recent vs. Static Export &amp; Current Vibe</div>
             <div className="help-item-desc">
               Defaults to <strong>Live Recent</strong> whenever Spotify is connected (automatically archiving plays into
-              SQLite) and falls back cleanly to the latest window of your <strong>Static Export</strong>. The{" "}
+              your <strong>Personal Store</strong>) and falls back cleanly to the latest window of your <strong>Static Export</strong>. The{" "}
               <strong>Your Current Vibe</strong> strip summarizes your recent genre blend and links directly to{" "}
               <strong>Recommendations</strong>.
             </div>
@@ -724,7 +723,7 @@ export const HelpView: React.FC<HelpViewProps> = ({ onNavigateTab }) => {
             <div className="help-item-desc">
               The 24 × 7 heatmap groups streams by <strong>UTC hour</strong> and day of week, scaling emerald brightness
               relative to your single busiest cell. <strong>Sessions</strong> group consecutive streams separated by ≤ 30
-              minutes into one continuous sitting, summing their <code className="mono">ms_played</code> durations.
+              minutes into one continuous sitting, summing their total play durations.
             </div>
           </div>
 

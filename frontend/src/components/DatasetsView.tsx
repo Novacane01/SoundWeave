@@ -11,6 +11,7 @@ import {
   Trash2,
   Upload,
 } from "lucide-react";
+import { toast } from "sonner";
 import { api } from "../api";
 import { colorForGenre } from "../colors";
 import type {
@@ -54,7 +55,7 @@ export const DatasetsView: React.FC<DatasetsViewProps> = ({
   const [dragging, setDragging] = useState(false);
   const [uploadName, setUploadName] = useState("");
   const [uploading, setUploading] = useState(false);
-  const [uploadMsg, setUploadMsg] = useState<string | null>(null);
+  const [uploadMsg, setUploadMsg] = useState<{ kind: "success" | "error"; text: string } | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
   const [deletingId, setDeletingId] = useState<number | null>(null);
 
@@ -96,12 +97,19 @@ export const DatasetsView: React.FC<DatasetsViewProps> = ({
     try {
       const res = await api.uploadDataset(defaultName, files);
       setUploadName("");
-      setUploadMsg(
-        `Imported "${res.dataset.name}" — ${res.dataset.total_rows.toLocaleString()} streams ready!`
-      );
+      setUploadMsg({
+        kind: "success",
+        text: `Imported “${res.dataset.name}” — ${res.dataset.total_rows.toLocaleString()} streams ready.`,
+      });
+      toast.success(`Imported “${res.dataset.name}”`);
       onDatasetsChanged(res.dataset.id);
     } catch (err: unknown) {
-      setUploadMsg(`Import failed: ${err instanceof Error ? err.message : String(err)}`);
+      const msg = err instanceof Error ? err.message : String(err);
+      setUploadMsg({
+        kind: "error",
+        text: `Import failed: ${msg}. Check that the archive contains Spotify Extended Streaming History JSON files and try again.`,
+      });
+      toast.error("Dataset import failed", { description: msg, duration: Infinity });
     } finally {
       setUploading(false);
     }
@@ -112,8 +120,14 @@ export const DatasetsView: React.FC<DatasetsViewProps> = ({
     try {
       await api.deleteDataset(id);
       setConfirmDeleteId(null);
+      toast.success("Dataset ejected from Personal Store");
       onDatasetsChanged();
       onRefreshEnrichment();
+    } catch (err: unknown) {
+      toast.error("Unable to eject dataset", {
+        description: err instanceof Error ? err.message : "Try again.",
+        duration: Infinity,
+      });
     } finally {
       setDeletingId(null);
     }
@@ -125,14 +139,26 @@ export const DatasetsView: React.FC<DatasetsViewProps> = ({
     if (spId.trim()) payload.spotify_client_id = spId.trim();
     if (spSecret.trim()) payload.spotify_client_secret = spSecret.trim();
     if (lfmKey.trim()) payload.lastfm_api_key = lfmKey.trim();
-    const res = await api.saveSettings(payload);
-    setSettings(res.settings);
-    onRefreshSpotifyStatus();
-    setSpId("");
-    setSpSecret("");
-    setLfmKey("");
-    setSettingsSavedMsg("Credentials saved locally in SQLite.");
-    setTimeout(() => setSettingsSavedMsg(null), 3500);
+    if (Object.keys(payload).length === 0) {
+      toast("Enter at least one credential before saving.");
+      return;
+    }
+    try {
+      const res = await api.saveSettings(payload);
+      setSettings(res.settings);
+      onRefreshSpotifyStatus();
+      setSpId("");
+      setSpSecret("");
+      setLfmKey("");
+      setSettingsSavedMsg("Credentials saved in Personal Store.");
+      toast.success("Credentials saved in Personal Store");
+      setTimeout(() => setSettingsSavedMsg(null), 3500);
+    } catch (err: unknown) {
+      toast.error("Unable to save credentials", {
+        description: err instanceof Error ? err.message : "Try again.",
+        duration: Infinity,
+      });
+    }
   };
 
   const handleStartEnrichment = async () => {
@@ -141,18 +167,32 @@ export const DatasetsView: React.FC<DatasetsViewProps> = ({
     if (useMusicBrainz) providers.push("musicbrainz");
     if (useListenBrainz) providers.push("listenbrainz");
     if (providers.length === 0) return;
-    await api.startEnrichment({
-      dataset_id: activeDatasetId,
-      providers,
-      max_artists: maxArtists,
-      max_tracks: maxTracks,
-    });
-    onRefreshEnrichment();
+    try {
+      await api.startEnrichment({
+        dataset_id: activeDatasetId,
+        providers,
+        max_artists: maxArtists,
+        max_tracks: maxTracks,
+      });
+      onRefreshEnrichment();
+    } catch (err: unknown) {
+      toast.error("Unable to start enrichment", {
+        description: err instanceof Error ? err.message : "Try again.",
+        duration: Infinity,
+      });
+    }
   };
 
   const handleStopEnrichment = async () => {
-    await api.stopEnrichment();
-    onRefreshEnrichment();
+    try {
+      await api.stopEnrichment();
+      onRefreshEnrichment();
+    } catch (err: unknown) {
+      toast.error("Unable to stop enrichment", {
+        description: err instanceof Error ? err.message : "Try again.",
+        duration: Infinity,
+      });
+    }
   };
 
   const handleArtistOverride = async (artistKey: string, broadGenre: string) => {
@@ -166,12 +206,19 @@ export const DatasetsView: React.FC<DatasetsViewProps> = ({
     } else {
       nextOverrides.artist_overrides[artistKey] = [broadGenre];
     }
-    await api.saveTaxonomy(nextOverrides);
-    const refreshed = await api.getTaxonomy(activeDatasetId ?? undefined);
-    setTaxonomy(refreshed);
-    onRefreshEnrichment();
-    setTaxonomyMsg(`Updated genre mapping for "${artistKey}" and recomputed database.`);
-    setTimeout(() => setTaxonomyMsg(null), 3000);
+    try {
+      await api.saveTaxonomy(nextOverrides);
+      const refreshed = await api.getTaxonomy(activeDatasetId ?? undefined);
+      setTaxonomy(refreshed);
+      onRefreshEnrichment();
+      setTaxonomyMsg(`Updated genre mapping for “${artistKey}”.`);
+      setTimeout(() => setTaxonomyMsg(null), 3000);
+    } catch (err: unknown) {
+      toast.error("Unable to save genre override", {
+        description: err instanceof Error ? err.message : "Try again.",
+        duration: Infinity,
+      });
+    }
   };
 
   const handleAddTagRule = async (e: React.FormEvent) => {
@@ -184,13 +231,20 @@ export const DatasetsView: React.FC<DatasetsViewProps> = ({
         [newTagRaw.trim().toLowerCase()]: newTagBroad,
       },
     };
-    await api.saveTaxonomy(nextOverrides);
-    const refreshed = await api.getTaxonomy(activeDatasetId ?? undefined);
-    setTaxonomy(refreshed);
-    setNewTagRaw("");
-    onRefreshEnrichment();
-    setTaxonomyMsg(`Mapped tag "${newTagRaw.trim()}" → ${newTagBroad}.`);
-    setTimeout(() => setTaxonomyMsg(null), 3000);
+    try {
+      await api.saveTaxonomy(nextOverrides);
+      const refreshed = await api.getTaxonomy(activeDatasetId ?? undefined);
+      setTaxonomy(refreshed);
+      setNewTagRaw("");
+      onRefreshEnrichment();
+      setTaxonomyMsg(`Mapped tag “${newTagRaw.trim()}” → ${newTagBroad}.`);
+      setTimeout(() => setTaxonomyMsg(null), 3000);
+    } catch (err: unknown) {
+      toast.error("Unable to add tag rule", {
+        description: err instanceof Error ? err.message : "Try again.",
+        duration: Infinity,
+      });
+    }
   };
 
   const pct =
@@ -237,7 +291,16 @@ export const DatasetsView: React.FC<DatasetsViewProps> = ({
 
           <div
             className={`dropzone ${dragging ? "dragging" : ""}`}
+            role="button"
+            tabIndex={0}
+            aria-label="Import Spotify Extended Streaming History zip or JSON files"
             onClick={() => fileInputRef.current?.click()}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                fileInputRef.current?.click();
+              }
+            }}
             onDragOver={(e) => {
               e.preventDefault();
               setDragging(true);
@@ -251,7 +314,7 @@ export const DatasetsView: React.FC<DatasetsViewProps> = ({
           >
             <Upload size={26} color="#1ed760" style={{ marginBottom: 8 }} />
             <div style={{ fontWeight: 600, fontSize: 13.5 }}>
-              {uploading ? "Ingesting streaming history into SQLite..." : "Drop .zip or Streaming_History_*.json files here"}
+              {uploading ? "Importing streaming history into Personal Store…" : "Drop .zip or Streaming_History_*.json files here"}
             </div>
             <div style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 4 }}>
               or click to browse · shared genre cache automatically applies to new datasets
@@ -266,9 +329,16 @@ export const DatasetsView: React.FC<DatasetsViewProps> = ({
             />
           </div>
 
-          {uploadMsg && (
-            <div style={{ marginTop: 10, fontSize: 12.5, color: "var(--accent-emerald)" }}>{uploadMsg}</div>
-          )}
+          {uploadMsg &&
+            (uploadMsg.kind === "error" ? (
+              <div className="error-banner" role="alert" style={{ marginTop: 10 }}>
+                <span>{uploadMsg.text}</span>
+              </div>
+            ) : (
+              <div role="status" style={{ marginTop: 10, fontSize: "var(--text-xs)", color: "var(--accent)" }}>
+                {uploadMsg.text}
+              </div>
+            ))}
         </div>
 
         <div className="card">
@@ -304,36 +374,46 @@ export const DatasetsView: React.FC<DatasetsViewProps> = ({
               return (
                 <div
                   key={ds.id}
-                  onClick={() => onSelectDataset(ds.id)}
                   style={{
                     padding: "11px 13px",
                     borderRadius: 10,
-                    background: active ? "rgba(30,215,96,0.08)" : "rgba(255,255,255,0.03)",
-                    border: active ? "1px solid rgba(30,215,96,0.38)" : "1px solid var(--border-subtle)",
-                    cursor: "pointer",
+                    background: active ? "var(--accent-soft)" : "rgba(245, 241, 234, 0.028)",
+                    border: active ? "1px solid var(--accent-border)" : "1px solid var(--border-subtle)",
                     display: "flex",
                     alignItems: "center",
                     justifyContent: "space-between",
                     gap: 10,
                   }}
                 >
-                  <div>
+                  <button
+                    type="button"
+                    onClick={() => onSelectDataset(ds.id)}
+                    aria-pressed={active}
+                    style={{
+                      flex: 1,
+                      minWidth: 0,
+                      border: "none",
+                      background: "transparent",
+                      padding: 0,
+                      color: "inherit",
+                      font: "inherit",
+                      textAlign: "start",
+                      cursor: "pointer",
+                    }}
+                  >
                     <div style={{ fontWeight: 600, fontSize: 13.5, display: "flex", alignItems: "center", gap: 8 }}>
                       {ds.name}
                       {active && <span className="pill pill-emerald">Active</span>}
                     </div>
-                    <div style={{ fontSize: 11.5, color: "var(--text-muted)", marginTop: 3 }}>
+                    <div style={{ fontSize: 11.5, color: "var(--ink-muted)", marginTop: 3 }}>
                       <span className="mono">{ds.total_rows.toLocaleString()}</span> total rows ·{" "}
                       <span className="mono">{ds.music_rows.toLocaleString()}</span> music ·{" "}
                       <span className="mono">
                         {ds.min_ts?.slice(0, 10)} → {ds.max_ts?.slice(0, 10)}
                       </span>
                     </div>
-                  </div>
-                  <div
-                    style={{ display: "flex", alignItems: "center", gap: 6, flexShrink: 0 }}
-                    onClick={(e) => e.stopPropagation()}
-                  >
+                  </button>
+                  <div style={{ display: "flex", alignItems: "center", gap: 6, flexShrink: 0 }}>
                     {isConfirming ? (
                       <>
                         <button
@@ -394,7 +474,7 @@ export const DatasetsView: React.FC<DatasetsViewProps> = ({
             <div
               style={{
                 display: "grid",
-                gridTemplateColumns: "repeat(4, 1fr)",
+                gridTemplateColumns: "repeat(auto-fit, minmax(120px, 1fr))",
                 gap: 8,
                 marginBottom: 14,
               }}
@@ -539,65 +619,77 @@ export const DatasetsView: React.FC<DatasetsViewProps> = ({
 
           <form onSubmit={handleSaveKeys} style={{ display: "flex", flexDirection: "column", gap: 10 }}>
             <div>
-              <label style={{ fontSize: 11.5, color: "var(--text-secondary)", display: "flex", justifyContent: "space-between", marginBottom: 4 }}>
+              <label
+                htmlFor="settings-sp-id"
+                style={{ fontSize: "var(--text-xs)", color: "var(--ink-secondary)", display: "flex", justifyContent: "space-between", marginBottom: 4 }}
+              >
                 <span>Spotify Client ID</span>
                 {settings?.spotify_client_id.configured && (
-                  <span style={{ color: "#1ed760", display: "flex", alignItems: "center", gap: 4 }}>
-                    <CheckCircle2 size={11} /> Saved ({settings.spotify_client_id.preview})
+                  <span style={{ color: "var(--accent)", display: "flex", alignItems: "center", gap: 4 }}>
+                    <CheckCircle2 size={11} aria-hidden="true" /> Saved ({settings.spotify_client_id.preview})
                   </span>
                 )}
               </label>
               <input
+                id="settings-sp-id"
                 className="input mono"
                 style={{ width: "100%" }}
-                placeholder="Paste Spotify Client ID..."
+                placeholder="Paste Spotify Client ID…"
                 value={spId}
                 onChange={(e) => setSpId(e.target.value)}
               />
             </div>
 
             <div>
-              <label style={{ fontSize: 11.5, color: "var(--text-secondary)", display: "flex", justifyContent: "space-between", marginBottom: 4 }}>
+              <label
+                htmlFor="settings-sp-secret"
+                style={{ fontSize: "var(--text-xs)", color: "var(--ink-secondary)", display: "flex", justifyContent: "space-between", marginBottom: 4 }}
+              >
                 <span>Spotify Client Secret</span>
                 {settings?.spotify_client_secret.configured && (
-                  <span style={{ color: "#1ed760", display: "flex", alignItems: "center", gap: 4 }}>
-                    <CheckCircle2 size={11} /> Saved ({settings.spotify_client_secret.preview})
+                  <span style={{ color: "var(--accent)", display: "flex", alignItems: "center", gap: 4 }}>
+                    <CheckCircle2 size={11} aria-hidden="true" /> Saved ({settings.spotify_client_secret.preview})
                   </span>
                 )}
               </label>
               <input
+                id="settings-sp-secret"
                 type="password"
                 className="input mono"
                 style={{ width: "100%" }}
-                placeholder="Paste Spotify Client Secret..."
+                placeholder="Paste Spotify Client Secret…"
                 value={spSecret}
                 onChange={(e) => setSpSecret(e.target.value)}
               />
             </div>
 
             <div>
-              <label style={{ fontSize: 11.5, color: "var(--text-secondary)", display: "flex", justifyContent: "space-between", marginBottom: 4 }}>
+              <label
+                htmlFor="settings-lfm-key"
+                style={{ fontSize: "var(--text-xs)", color: "var(--ink-secondary)", display: "flex", justifyContent: "space-between", marginBottom: 4 }}
+              >
                 <span>Last.fm API Key</span>
                 {settings?.lastfm_api_key.configured && (
-                  <span style={{ color: "#1ed760", display: "flex", alignItems: "center", gap: 4 }}>
-                    <CheckCircle2 size={11} /> Saved ({settings.lastfm_api_key.preview})
+                  <span style={{ color: "var(--accent)", display: "flex", alignItems: "center", gap: 4 }}>
+                    <CheckCircle2 size={11} aria-hidden="true" /> Saved ({settings.lastfm_api_key.preview})
                   </span>
                 )}
               </label>
               <input
+                id="settings-lfm-key"
                 className="input mono"
                 style={{ width: "100%" }}
-                placeholder="Paste Last.fm API Key..."
+                placeholder="Paste Last.fm API Key…"
                 value={lfmKey}
                 onChange={(e) => setLfmKey(e.target.value)}
               />
             </div>
 
             <div style={{ display: "flex", alignItems: "center", gap: 12, marginTop: 4 }}>
-              <button type="submit" className="btn btn-primary">
+              <button type="submit" className="btn">
                 Save Keys Locally
               </button>
-              {settingsSavedMsg && <span style={{ fontSize: 12, color: "var(--accent-emerald)" }}>{settingsSavedMsg}</span>}
+              {settingsSavedMsg && <span role="status" style={{ fontSize: "var(--text-xs)", color: "var(--accent)" }}>{settingsSavedMsg}</span>}
             </div>
           </form>
         </div>

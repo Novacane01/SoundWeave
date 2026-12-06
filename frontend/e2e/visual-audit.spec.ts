@@ -146,10 +146,10 @@ test.describe("SoundWeave Multi-Scale Visual & Layout Integration Suite", () => 
       "Listening"
     );
 
-    // Stop preview if open
+    // Stop preview if still open (mock audio may auto-end right after capture)
     const stopBtn = page.locator(".preview-dock button", { hasText: "Stop" });
     if (await stopBtn.isVisible()) {
-      await stopBtn.click();
+      await stopBtn.click({ timeout: 2000 }).catch(() => {});
     }
   });
 

@@ -1,0 +1,39 @@
+{
+  "schemaVersion": 1,
+  "name": "SoundWeave",
+  "world": "listening-booth",
+  "mode": "dark-only",
+  "tokensFile": "frontend/src/index.css",
+  "colorsFile": "frontend/src/colors.ts",
+  "uiStack": {
+    "primitives": "@base-ui/react@1.9.0",
+    "toasts": "sonner",
+    "styling": "semantic-css-tokens",
+    "motion": "css-transitions"
+  },
+  "shadows": {
+    "popover": "0 12px 32px rgba(0, 0, 0, 0.52)",
+    "drawer": "-14px 0 42px rgba(0, 0, 0, 0.56)"
+  },
+  "motion": {
+    "easeOut": "cubic-bezier(0.23, 1, 0.32, 1)",
+    "easeInOut": "cubic-bezier(0.77, 0, 0.175, 1)",
+    "durPress": "150ms",
+    "durUi": "160ms",
+    "durOverlayIn": "220ms",
+    "durOverlayOut": "140ms",
+    "durDrawerIn": "340ms",
+    "durDrawerOut": "200ms"
+  },
+  "focusRing": {
+    "outline": "2px solid #68dfa0",
+    "outlineOffset": "2px"
+  },
+  "viewports": [
+    "1280x620@1.5",
+    "1536x750@1.25",
+    "1920x960@1",
+    "2560x1320@1",
+    "<=1040px-mobile-drawer"
+  ]
+}

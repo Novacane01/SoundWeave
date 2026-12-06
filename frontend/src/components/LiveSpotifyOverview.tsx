@@ -27,7 +27,7 @@ import {
   YAxis,
 } from "recharts";
 import { api } from "../api";
-import { colorForGenre } from "../colors";
+import { CHART_AXIS_TICK, CHART_GRID_STROKE, CHART_TOOLTIP_STYLE, colorForGenre } from "../colors";
 import type {
   SpotifyLiveArtist,
   SpotifyLiveOverview,
@@ -289,8 +289,8 @@ export const LiveSpotifyOverview: React.FC<LiveSpotifyOverviewProps> = ({
           justifyContent: "space-between",
           flexWrap: "wrap",
           gap: 12,
-          borderColor: "rgba(30,215,96,0.28)",
-          background: "linear-gradient(90deg, rgba(30,215,96,0.07), rgba(18,24,33,0.88) 45%)",
+          borderColor: "var(--accent-border)",
+          background: "var(--bg-surface)",
         }}
       >
         <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
@@ -427,9 +427,9 @@ export const LiveSpotifyOverview: React.FC<LiveSpotifyOverviewProps> = ({
             <div className="kpi-meta">timestamped plays archived locally</div>
           </div>
 
-          <div className="kpi-card" style={{ cursor: "pointer" }} onClick={onGoToEnrichment}>
+          <button type="button" className="kpi-card" onClick={onGoToEnrichment}>
             <div className="kpi-label">
-              Genre Coverage <Clock size={13} color="#38bdf8" />
+              Genre Coverage <Clock size={13} color="#5da9e9" aria-hidden="true" />
             </div>
             <div className="kpi-value">
               {k.top_artists_count > 0 ? Math.round((k.tagged_artists_count / k.top_artists_count) * 100) : 0}%
@@ -437,7 +437,7 @@ export const LiveSpotifyOverview: React.FC<LiveSpotifyOverviewProps> = ({
             <div className="kpi-meta">
               <span className="mono">{k.tagged_artists_count}</span> / {k.top_artists_count} top artists tagged
             </div>
-          </div>
+          </button>
         </div>
       )}
 
@@ -467,21 +467,16 @@ export const LiveSpotifyOverview: React.FC<LiveSpotifyOverviewProps> = ({
             <div style={{ height: 250, width: "100%" }}>
               <ResponsiveContainer>
                 <BarChart data={broadGenres.slice(0, 10)} layout="vertical" margin={{ left: 14, right: 16 }}>
-                  <CartesianGrid stroke="rgba(255,255,255,0.05)" horizontal={false} />
-                  <XAxis type="number" unit="%" tick={{ fill: "#64748b", fontSize: 11 }} />
+                  <CartesianGrid stroke={CHART_GRID_STROKE} horizontal={false} />
+                  <XAxis type="number" unit="%" tick={CHART_AXIS_TICK} />
                   <YAxis
                     type="category"
                     dataKey="genre"
-                    tick={{ fill: "#cbd5e1", fontSize: 11.5 }}
+                    tick={{ fill: "#bab3a8", fontSize: 11.5 }}
                     width={136}
                   />
                   <Tooltip
-                    contentStyle={{
-                      background: "#0f1520",
-                      border: "1px solid rgba(255,255,255,0.14)",
-                      borderRadius: 10,
-                      fontSize: 12,
-                    }}
+                    contentStyle={CHART_TOOLTIP_STYLE}
                     formatter={(value: number, _name: string, props: { payload?: { artists?: number } }) => [
                       `${value}% (${props?.payload?.artists ?? 0} artists)`,
                       "Weighted Share",
@@ -512,8 +507,8 @@ export const LiveSpotifyOverview: React.FC<LiveSpotifyOverviewProps> = ({
               <span style={{ color: "var(--text-muted)" }}>
                 Spotify Dev Mode omits artist genres — resolved from the bundled CC0 Open Catalog and Runtime Cache.
               </span>
-              <button className="btn btn-primary" onClick={onGoToEnrichment}>
-                <Sparkles size={14} /> Open Enrichment Manager
+              <button type="button" className="btn btn-primary" onClick={onGoToEnrichment}>
+                <Sparkles size={14} aria-hidden="true" /> Open Datasets &amp; Spotify
               </button>
             </div>
           )}
@@ -552,19 +547,14 @@ export const LiveSpotifyOverview: React.FC<LiveSpotifyOverviewProps> = ({
               <div style={{ height: 250, width: "100%" }}>
                 <ResponsiveContainer>
                   <BarChart data={decades} margin={{ left: 0, right: 12, top: 8 }}>
-                    <CartesianGrid stroke="rgba(255,255,255,0.05)" vertical={false} />
-                    <XAxis dataKey="decade" tick={{ fill: "#cbd5e1", fontSize: 11.5 }} />
-                    <YAxis allowDecimals={false} tick={{ fill: "#64748b", fontSize: 11 }} width={34} />
+                    <CartesianGrid stroke={CHART_GRID_STROKE} vertical={false} />
+                    <XAxis dataKey="decade" tick={{ fill: "#bab3a8", fontSize: 11.5 }} />
+                    <YAxis allowDecimals={false} tick={CHART_AXIS_TICK} width={34} />
                     <Tooltip
-                      contentStyle={{
-                        background: "#0f1520",
-                        border: "1px solid rgba(255,255,255,0.14)",
-                        borderRadius: 10,
-                        fontSize: 12,
-                      }}
+                      contentStyle={CHART_TOOLTIP_STYLE}
                       formatter={(value: number) => [`${value} tracks`, "In Top 50"]}
                     />
-                    <Bar dataKey="tracks" fill="#38bdf8" radius={[6, 6, 0, 0]} />
+                    <Bar dataKey="tracks" fill="#5da9e9" radius={[6, 6, 0, 0]} />
                   </BarChart>
                 </ResponsiveContainer>
               </div>
@@ -575,19 +565,12 @@ export const LiveSpotifyOverview: React.FC<LiveSpotifyOverviewProps> = ({
             <div style={{ height: 250, width: "100%" }}>
               <ResponsiveContainer>
                 <BarChart data={popBuckets} margin={{ left: 0, right: 12, top: 8 }}>
-                  <CartesianGrid stroke="rgba(255,255,255,0.05)" vertical={false} />
-                  <XAxis dataKey="bucket" tick={{ fill: "#cbd5e1", fontSize: 10.5 }} />
-                  <YAxis allowDecimals={false} tick={{ fill: "#64748b", fontSize: 11 }} width={34} />
-                  <Tooltip
-                    contentStyle={{
-                      background: "#0f1520",
-                      border: "1px solid rgba(255,255,255,0.14)",
-                      borderRadius: 10,
-                      fontSize: 12,
-                    }}
-                  />
-                  <Bar dataKey="tracks" name="Top Tracks" fill="#1ed760" radius={[5, 5, 0, 0]} />
-                  <Bar dataKey="artists" name="Top Artists" fill="#a855f7" radius={[5, 5, 0, 0]} />
+                  <CartesianGrid stroke={CHART_GRID_STROKE} vertical={false} />
+                  <XAxis dataKey="bucket" tick={{ fill: "#bab3a8", fontSize: 10.5 }} />
+                  <YAxis allowDecimals={false} tick={CHART_AXIS_TICK} width={34} />
+                  <Tooltip contentStyle={CHART_TOOLTIP_STYLE} />
+                  <Bar dataKey="tracks" name="Top Tracks" fill="#34c77b" radius={[5, 5, 0, 0]} />
+                  <Bar dataKey="artists" name="Top Artists" fill="#b48cf2" radius={[5, 5, 0, 0]} />
                 </BarChart>
               </ResponsiveContainer>
             </div>
@@ -629,8 +612,9 @@ export const LiveSpotifyOverview: React.FC<LiveSpotifyOverviewProps> = ({
               />
               <input
                 className="input"
+                aria-label={`Filter ${entityTab}`}
                 style={{ paddingLeft: 28, width: 190 }}
-                placeholder={`Filter ${entityTab}...`}
+                placeholder={`Filter ${entityTab}…`}
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
               />
@@ -681,21 +665,46 @@ export const LiveSpotifyOverview: React.FC<LiveSpotifyOverviewProps> = ({
                     </td>
                     <td>{renderTrendBadge(a, timeRange)}</td>
                     <td>
-                      <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                        {a.image_url ? (
-                          <img src={a.image_url} alt={a.name} className="thumb" style={{ borderRadius: "50%" }} />
-                        ) : (
-                          <div className="thumb-placeholder" style={{ borderRadius: "50%" }}>
-                            {a.name.slice(0, 1).toUpperCase()}
-                          </div>
-                        )}
-                        <div style={{ minWidth: 0 }}>
-                          <div style={{ fontWeight: 500, color: "var(--text-primary)" }}>{a.name}</div>
-                          {a.subtitle && (
-                            <div style={{ fontSize: 11.5, color: "var(--text-muted)" }}>{a.subtitle}</div>
+                      {a.in_static_dataset && a.entity_key ? (
+                        <button
+                          type="button"
+                          className="row-action-btn"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onInspect({ type: "artist", key: a.entity_key! });
+                          }}
+                        >
+                          {a.image_url ? (
+                            <img src={a.image_url} alt={a.name} className="thumb" style={{ borderRadius: "50%" }} />
+                          ) : (
+                            <div className="thumb-placeholder" style={{ borderRadius: "50%" }}>
+                              {a.name.slice(0, 1).toUpperCase()}
+                            </div>
                           )}
+                          <div style={{ minWidth: 0 }}>
+                            <div style={{ fontWeight: 500, color: "var(--ink-primary)" }}>{a.name}</div>
+                            {a.subtitle && (
+                              <div style={{ fontSize: 11.5, color: "var(--ink-muted)" }}>{a.subtitle}</div>
+                            )}
+                          </div>
+                        </button>
+                      ) : (
+                        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                          {a.image_url ? (
+                            <img src={a.image_url} alt={a.name} className="thumb" style={{ borderRadius: "50%" }} />
+                          ) : (
+                            <div className="thumb-placeholder" style={{ borderRadius: "50%" }}>
+                              {a.name.slice(0, 1).toUpperCase()}
+                            </div>
+                          )}
+                          <div style={{ minWidth: 0 }}>
+                            <div style={{ fontWeight: 500, color: "var(--ink-primary)" }}>{a.name}</div>
+                            {a.subtitle && (
+                              <div style={{ fontSize: 11.5, color: "var(--ink-muted)" }}>{a.subtitle}</div>
+                            )}
+                          </div>
                         </div>
-                      </div>
+                      )}
                     </td>
                     <td>
                       <span
@@ -735,8 +744,9 @@ export const LiveSpotifyOverview: React.FC<LiveSpotifyOverviewProps> = ({
                           target="_blank"
                           rel="noreferrer"
                           onClick={(e) => e.stopPropagation()}
+                          aria-label={`Open ${a.name} in Spotify`}
                           title="Open in Spotify"
-                          style={{ color: "var(--text-muted)" }}
+                          style={{ color: "var(--ink-muted)" }}
                         >
                           <ExternalLink size={13} />
                         </a>
@@ -785,19 +795,42 @@ export const LiveSpotifyOverview: React.FC<LiveSpotifyOverviewProps> = ({
                     </td>
                     <td>{renderTrendBadge(t, timeRange)}</td>
                     <td>
-                      <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                        {t.image_url ? (
-                          <img src={t.image_url} alt={t.name} className="thumb" />
-                        ) : (
-                          <div className="thumb-placeholder">{t.name.slice(0, 1).toUpperCase()}</div>
-                        )}
-                        <div style={{ minWidth: 0 }}>
-                          <div style={{ fontWeight: 500, color: "var(--text-primary)" }}>{t.name}</div>
-                          <div style={{ fontSize: 11.5, color: "var(--text-muted)" }}>
-                            {t.subtitle} · {t.album_name}
+                      {t.in_static_dataset && t.entity_key ? (
+                        <button
+                          type="button"
+                          className="row-action-btn"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onInspect({ type: "track", key: t.entity_key! });
+                          }}
+                        >
+                          {t.image_url ? (
+                            <img src={t.image_url} alt={t.name} className="thumb" />
+                          ) : (
+                            <div className="thumb-placeholder">{t.name.slice(0, 1).toUpperCase()}</div>
+                          )}
+                          <div style={{ minWidth: 0 }}>
+                            <div style={{ fontWeight: 500, color: "var(--ink-primary)" }}>{t.name}</div>
+                            <div style={{ fontSize: 11.5, color: "var(--ink-muted)" }}>
+                              {t.subtitle} · {t.album_name}
+                            </div>
+                          </div>
+                        </button>
+                      ) : (
+                        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                          {t.image_url ? (
+                            <img src={t.image_url} alt={t.name} className="thumb" />
+                          ) : (
+                            <div className="thumb-placeholder">{t.name.slice(0, 1).toUpperCase()}</div>
+                          )}
+                          <div style={{ minWidth: 0 }}>
+                            <div style={{ fontWeight: 500, color: "var(--ink-primary)" }}>{t.name}</div>
+                            <div style={{ fontSize: 11.5, color: "var(--ink-muted)" }}>
+                              {t.subtitle} · {t.album_name}
+                            </div>
                           </div>
                         </div>
-                      </div>
+                      )}
                     </td>
                     <td>
                       <span
@@ -840,8 +873,9 @@ export const LiveSpotifyOverview: React.FC<LiveSpotifyOverviewProps> = ({
                           target="_blank"
                           rel="noreferrer"
                           onClick={(e) => e.stopPropagation()}
+                          aria-label={`Open ${t.name} in Spotify`}
                           title="Open in Spotify"
-                          style={{ color: "var(--text-muted)" }}
+                          style={{ color: "var(--ink-muted)" }}
                         >
                           <ExternalLink size={13} />
                         </a>
@@ -889,17 +923,38 @@ export const LiveSpotifyOverview: React.FC<LiveSpotifyOverviewProps> = ({
                       {alb.rank}
                     </td>
                     <td>
-                      <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                        {alb.image_url ? (
-                          <img src={alb.image_url} alt={alb.name} className="thumb" />
-                        ) : (
-                          <div className="thumb-placeholder">{alb.name.slice(0, 1).toUpperCase()}</div>
-                        )}
-                        <div style={{ minWidth: 0 }}>
-                          <div style={{ fontWeight: 500, color: "var(--text-primary)" }}>{alb.name}</div>
-                          <div style={{ fontSize: 11.5, color: "var(--text-muted)" }}>{alb.subtitle}</div>
+                      {alb.in_static_dataset && alb.entity_key ? (
+                        <button
+                          type="button"
+                          className="row-action-btn"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onInspect({ type: "album", key: alb.entity_key! });
+                          }}
+                        >
+                          {alb.image_url ? (
+                            <img src={alb.image_url} alt={alb.name} className="thumb" />
+                          ) : (
+                            <div className="thumb-placeholder">{alb.name.slice(0, 1).toUpperCase()}</div>
+                          )}
+                          <div style={{ minWidth: 0 }}>
+                            <div style={{ fontWeight: 500, color: "var(--ink-primary)" }}>{alb.name}</div>
+                            <div style={{ fontSize: 11.5, color: "var(--ink-muted)" }}>{alb.subtitle}</div>
+                          </div>
+                        </button>
+                      ) : (
+                        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                          {alb.image_url ? (
+                            <img src={alb.image_url} alt={alb.name} className="thumb" />
+                          ) : (
+                            <div className="thumb-placeholder">{alb.name.slice(0, 1).toUpperCase()}</div>
+                          )}
+                          <div style={{ minWidth: 0 }}>
+                            <div style={{ fontWeight: 500, color: "var(--ink-primary)" }}>{alb.name}</div>
+                            <div style={{ fontSize: 11.5, color: "var(--ink-muted)" }}>{alb.subtitle}</div>
+                          </div>
                         </div>
-                      </div>
+                      )}
                     </td>
                     <td>
                       <span
@@ -945,8 +1000,9 @@ export const LiveSpotifyOverview: React.FC<LiveSpotifyOverviewProps> = ({
                           target="_blank"
                           rel="noreferrer"
                           onClick={(e) => e.stopPropagation()}
+                          aria-label={`Open ${alb.name} in Spotify`}
                           title="Open in Spotify"
-                          style={{ color: "var(--text-muted)" }}
+                          style={{ color: "var(--ink-muted)" }}
                         >
                           <ExternalLink size={13} />
                         </a>

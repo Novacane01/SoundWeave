@@ -495,10 +495,10 @@ export const InteractiveEntityTimeline: React.FC<InteractiveEntityTimelineProps>
             <XAxis
               dataKey="bucket_key"
               tickFormatter={(val: string) => bucketByKey.get(val)?.short_label ?? val}
-              tick={{ fill: "#64748b", fontSize: 10 }}
+              tick={{ fill: "#968e83", fontSize: 10 }}
               minTickGap={24}
             />
-            <YAxis tick={{ fill: "#64748b", fontSize: 10 }} width={compact ? 28 : 32} allowDecimals={false} />
+            <YAxis tick={{ fill: "#968e83", fontSize: 10 }} width={compact ? 28 : 32} allowDecimals={false} />
             <Tooltip
               content={({ active, payload }) => {
                 if (!active || !payload || payload.length === 0) return null;
@@ -507,20 +507,20 @@ export const InteractiveEntityTimeline: React.FC<InteractiveEntityTimelineProps>
                 return (
                   <div
                     style={{
-                      background: "#0f1520",
-                      border: "1px solid rgba(255,255,255,0.14)",
+                      background: "#1c1a17",
+                      border: "1px solid rgba(245, 241, 234, 0.14)",
                       borderRadius: 8,
                       padding: "7px 10px",
                       fontSize: 11.5,
-                      boxShadow: "0 8px 20px rgba(0,0,0,0.45)",
+                      boxShadow: "0 10px 24px rgba(0,0,0,0.48)",
                     }}
                   >
-                    <div style={{ fontWeight: 700, color: "#f8fafc", marginBottom: 3 }}>{b.label}</div>
+                    <div style={{ fontWeight: 700, color: "#f5f1ea", marginBottom: 3 }}>{b.label}</div>
                     <div className="mono" style={{ color: accent }}>
                       {b.plays.toLocaleString()} {b.plays === 1 ? "play" : "plays"} · {b.hours}h
                     </div>
                     {granularity !== "day" && (
-                      <div style={{ fontSize: 10, color: "#94a3b8", marginTop: 3 }}>
+                      <div style={{ fontSize: 10, color: "#bab3a8", marginTop: 3 }}>
                         Click to filter · Double-click to zoom in
                       </div>
                     )}
@@ -553,7 +553,7 @@ export const InteractiveEntityTimeline: React.FC<InteractiveEntityTimelineProps>
               fill={`url(#${gradientId})`}
               strokeWidth={2}
               isAnimationActive={false}
-              activeDot={{ r: 4, fill: accent, stroke: "#0b0f17", strokeWidth: 1.5 }}
+              activeDot={{ r: 4, fill: accent, stroke: "#171513", strokeWidth: 1.5 }}
             />
             {selectedPoint && (
               <ReferenceDot
@@ -561,7 +561,7 @@ export const InteractiveEntityTimeline: React.FC<InteractiveEntityTimelineProps>
                 y={selectedPoint.plays}
                 r={5}
                 fill={accent}
-                stroke="#0b0f17"
+                stroke="#171513"
                 strokeWidth={2}
               />
             )}

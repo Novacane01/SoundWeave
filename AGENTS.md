@@ -11,3 +11,9 @@ description: Workspace rules for SoundWeave local data, worktrees, and server se
   1. Locate the main repository root via `git rev-parse --git-common-dir` (its parent directory is the main checkout).
   2. Copy `data/personal.db` (or legacy `data/spotify_stats.db`, which auto-migrates on boot) and `data/genre_overrides.json` from the main checkout's `data/` folder into the worktree's `data/` folder.
   3. Note that `start.ps1` also performs this copy automatically when launching locally.
+
+## Frontend Design System
+
+- **Before building or changing UI, read [DESIGN.md](DESIGN.md).**
+- Route all dialogs, confirmation prompts, and tooltips through `@base-ui/react` (`Dialog`, `AlertDialog`, `Tooltip`) and transient feedback through `sonner` (see `docs/adr/0004-base-ui-sonner-css-tokens.md`).
+- Run `npm --prefix frontend run lint:design` after frontend edits to verify zero banned CSS/palette regressions (`backdrop-filter`, `transition: all`, legacy `#080b0f` / `#0f1520`).

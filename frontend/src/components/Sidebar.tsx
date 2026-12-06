@@ -27,7 +27,7 @@ export type TabId =
   | "datasets"
   | "help";
 
-interface SidebarProps {
+export interface SidebarProps {
   activeTab: TabId;
   onSelectTab: (tab: TabId) => void;
   datasets: Dataset[];
@@ -35,9 +35,10 @@ interface SidebarProps {
   onSelectDataset: (id: number) => void;
   enrichment: EnrichmentStatus | null;
   spotifyStatus: SpotifyConnectionStatus | null;
+  idPrefix?: string;
 }
 
-const NAV_GROUPS: {
+export const NAV_GROUPS: {
   label: string;
   items: { id: TabId; label: string; icon: LucideIcon }[];
 }[] = [
@@ -67,7 +68,7 @@ const NAV_GROUPS: {
   },
 ];
 
-export const Sidebar: React.FC<SidebarProps> = ({
+export const SidebarContent: React.FC<SidebarProps> = ({
   activeTab,
   onSelectTab,
   datasets,
@@ -75,29 +76,42 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onSelectDataset,
   enrichment,
   spotifyStatus,
+  idPrefix = "sidebar",
 }) => {
   const activeDs = datasets.find((d) => d.id === activeDatasetId);
   const spAccount = spotifyStatus?.account || null;
+  const selectId = `${idPrefix}-dataset-select`;
 
   return (
-    <aside className="sidebar">
+    <>
       <div className="brand">
-        <div className="brand-mark">
-          <Radio size={18} strokeWidth={2.4} />
+        <div className="brand-left">
+          <div className="brand-mark" aria-hidden="true">
+            <Radio size={16} strokeWidth={2.2} />
+          </div>
+          <div style={{ minWidth: 0 }}>
+            <div className="brand-title">SoundWeave</div>
+            <div className="brand-sub">Listening Studio</div>
+          </div>
         </div>
-        <div>
-          <div className="brand-title">SoundWeave</div>
-          <div className="brand-sub">Spotify Analytics Studio</div>
-        </div>
+        {spAccount && (
+          <span className="mono" style={{ fontSize: "0.68rem", color: "var(--accent)", fontWeight: 600 }}>
+            LIVE
+          </span>
+        )}
       </div>
 
       <div>
-        <div className="nav-section-label">Dataset Profile</div>
+        <label htmlFor={selectId} className="nav-section-label">
+          Dataset Profile
+        </label>
         <select
+          id={selectId}
           className="select"
           style={{ width: "100%", marginTop: 4 }}
           value={activeDatasetId ?? ""}
           disabled={datasets.length === 0}
+          title={activeDs?.name ?? "No dataset loaded"}
           onChange={(e) => {
             if (e.target.value) onSelectDataset(Number(e.target.value));
           }}
@@ -113,7 +127,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
           )}
         </select>
         {activeDs && (
-          <div className="sidebar-dataset-meta" style={{ fontSize: 11, color: "var(--text-muted)", padding: "6px 4px 0" }}>
+          <div
+            className="sidebar-dataset-meta"
+            style={{ fontSize: "0.72rem", color: "var(--ink-muted)", padding: "6px 4px 0" }}
+            title={`${activeDs.name} (${activeDs.total_rows.toLocaleString()} streams)`}
+          >
             <span className="mono">{activeDs.total_rows.toLocaleString()}</span> streams ·{" "}
             <span className="mono">
               {activeDs.min_ts?.slice(0, 4)}–{activeDs.max_ts?.slice(0, 4)}
@@ -126,17 +144,34 @@ export const Sidebar: React.FC<SidebarProps> = ({
         {NAV_GROUPS.map((group) => (
           <div key={group.label}>
             <div className="nav-section-label">{group.label}</div>
-            <nav className="nav-list">
+            <nav className="nav-list" aria-label={group.label}>
               {group.items.map((item) => {
                 const Icon = item.icon;
+                const isActive = activeTab === item.id;
                 return (
                   <button
                     key={item.id}
-                    className={`nav-item ${activeTab === item.id ? "active" : ""}`}
+                    type="button"
+                    className={`nav-item ${isActive ? "active" : ""}`}
+                    aria-current={isActive ? "page" : undefined}
                     onClick={() => onSelectTab(item.id)}
                   >
-                    <Icon size={16} />
-                    <span>{item.label}</span>
+                    <span className="nav-item-main">
+                      <Icon size={15} aria-hidden="true" />
+                      <span>{item.label}</span>
+                    </span>
+                    {isActive && (
+                      <span
+                        aria-hidden="true"
+                        style={{
+                          width: 6,
+                          height: 6,
+                          borderRadius: "50%",
+                          background: "var(--accent)",
+                          flexShrink: 0,
+                        }}
+                      />
+                    )}
                   </button>
                 );
               })}
@@ -146,41 +181,42 @@ export const Sidebar: React.FC<SidebarProps> = ({
       </div>
 
       <div className="sidebar-footer">
-        <div
-          className="sidebar-footer-card"
+        <button
+          type="button"
+          className={`sidebar-footer-card ${spAccount ? "connected" : ""}`}
           onClick={() => onSelectTab("datasets")}
-          style={{
-            background: spAccount ? "rgba(30,215,96,0.07)" : "rgba(255,255,255,0.03)",
-            border: spAccount ? "1px solid rgba(30,215,96,0.28)" : "1px solid var(--border-subtle)",
-          }}
+          title={spAccount ? `${spAccount.display_name} — Spotify Connected` : "Connect Spotify in Datasets & Spotify"}
         >
           {spAccount ? (
             <div style={{ display: "flex", alignItems: "center", gap: 9 }}>
               {spAccount.avatar_url ? (
                 <img
                   src={spAccount.avatar_url}
-                  alt={spAccount.display_name}
+                  alt=""
+                  aria-hidden="true"
                   style={{
                     width: 28,
                     height: 28,
                     borderRadius: "50%",
                     objectFit: "cover",
-                    border: "1px solid rgba(30,215,96,0.5)",
+                    outline: "1px solid oklch(1 0 0 / 0.14)",
+                    outlineOffset: "-1px",
                     flexShrink: 0,
                   }}
                 />
               ) : (
                 <div
+                  aria-hidden="true"
                   style={{
                     width: 28,
                     height: 28,
                     borderRadius: "50%",
-                    background: "linear-gradient(135deg, #1ed760, #0ea5e9)",
-                    color: "#06100a",
+                    background: "var(--accent)",
+                    color: "var(--accent-ink)",
                     display: "grid",
                     placeItems: "center",
                     fontWeight: 700,
-                    fontSize: 12,
+                    fontSize: "0.75rem",
                     flexShrink: 0,
                   }}
                 >
@@ -188,25 +224,25 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 </div>
               )}
               <div style={{ minWidth: 0, flex: 1 }}>
-                <div
-                  style={{
-                    fontSize: 12,
-                    fontWeight: 600,
-                    color: "var(--text-primary)",
-                    whiteSpace: "nowrap",
-                    overflow: "hidden",
-                    textOverflow: "ellipsis",
-                  }}
-                >
+                <div className="clamp-1" style={{ fontSize: "0.78rem", fontWeight: 600, color: "var(--ink-primary)" }}>
                   {spAccount.display_name}
                 </div>
-                <div style={{ fontSize: 10.5, color: "var(--accent-emerald)", display: "flex", alignItems: "center", gap: 5 }}>
+                <div
+                  style={{
+                    fontSize: "0.7rem",
+                    color: "var(--accent)",
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 5,
+                  }}
+                >
                   <span
+                    aria-hidden="true"
                     style={{
                       width: 6,
                       height: 6,
                       borderRadius: "50%",
-                      background: "#1ed760",
+                      background: "var(--accent)",
                       display: "inline-block",
                     }}
                   />
@@ -215,31 +251,37 @@ export const Sidebar: React.FC<SidebarProps> = ({
               </div>
             </div>
           ) : (
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", fontSize: 11.5 }}>
-              <span style={{ display: "flex", alignItems: "center", gap: 6, color: "var(--text-secondary)" }}>
-                <Link2 size={13} color="#1ed760" />
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", fontSize: "0.76rem" }}>
+              <span style={{ display: "flex", alignItems: "center", gap: 6, color: "var(--ink-secondary)" }}>
+                <Link2 size={13} color="var(--accent)" aria-hidden="true" />
                 Connect Spotify
               </span>
-              <span style={{ fontSize: 10.5, color: "var(--text-muted)" }}>OAuth</span>
+              <span style={{ fontSize: "0.7rem", color: "var(--ink-muted)" }}>OAuth</span>
             </div>
           )}
-        </div>
+        </button>
 
         {enrichment && (
-          <div
+          <button
+            type="button"
             className="sidebar-footer-card"
             onClick={() => onSelectTab("datasets")}
-            style={{
-              background: "rgba(255,255,255,0.03)",
-              border: "1px solid var(--border-subtle)",
-            }}
+            title={
+              enrichment.running
+                ? enrichment.message
+                : `${enrichment.cache.tagged_artists.toLocaleString()} of ${enrichment.cache.total_artists.toLocaleString()} artists tagged`
+            }
           >
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", fontSize: 11.5 }}>
-              <span style={{ display: "flex", alignItems: "center", gap: 6, color: "var(--text-secondary)" }}>
-                <Sparkles size={13} color={enrichment.running ? "#1ed760" : "#38bdf8"} />
-                {enrichment.running ? "Enriching..." : "Metadata Cache"}
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", fontSize: "0.76rem" }}>
+              <span style={{ display: "flex", alignItems: "center", gap: 6, color: "var(--ink-secondary)" }}>
+                <Sparkles
+                  size={13}
+                  color={enrichment.running ? "var(--accent)" : "var(--accent-cyan)"}
+                  aria-hidden="true"
+                />
+                {enrichment.running ? "Enriching…" : "Metadata Cache"}
               </span>
-              <span className="mono" style={{ fontSize: 11, color: "var(--accent-emerald)" }}>
+              <span className="mono" style={{ fontSize: "0.72rem", color: "var(--accent)" }}>
                 {enrichment.cache.tagged_artists.toLocaleString()}
               </span>
             </div>
@@ -251,18 +293,25 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     style={{ width: `${Math.min(100, Math.round((enrichment.processed / enrichment.total) * 100))}%` }}
                   />
                 </div>
-                <div style={{ fontSize: 10.5, color: "var(--text-muted)", marginTop: 4, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                <div className="clamp-1" style={{ fontSize: "0.7rem", color: "var(--ink-muted)", marginTop: 4 }}>
                   {enrichment.message}
                 </div>
               </div>
             ) : (
-              <div style={{ fontSize: 11, color: "var(--text-muted)", marginTop: 4 }}>
-                {enrichment.cache.tagged_artists.toLocaleString()} / {enrichment.cache.total_artists.toLocaleString()} artists tagged
+              <div style={{ fontSize: "0.7rem", color: "var(--ink-muted)", marginTop: 4 }}>
+                <span className="mono">{enrichment.cache.tagged_artists.toLocaleString()}</span> /{" "}
+                <span className="mono">{enrichment.cache.total_artists.toLocaleString()}</span> artists tagged
               </div>
             )}
-          </div>
+          </button>
         )}
       </div>
-    </aside>
+    </>
   );
 };
+
+export const Sidebar: React.FC<SidebarProps> = (props) => (
+  <aside className="sidebar" aria-label="Primary sidebar">
+    <SidebarContent {...props} idPrefix="sidebar" />
+  </aside>
+);

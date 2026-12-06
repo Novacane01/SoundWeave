@@ -1,4 +1,7 @@
 import React, { useCallback, useEffect, useState } from "react";
+import { Dialog } from "@base-ui/react/dialog";
+import { Menu, Radio, X } from "lucide-react";
+import { Toaster } from "sonner";
 import { api, clearClientAnalyticsCache, subscribeDataVersionChange } from "./api";
 import { DatasetsView } from "./components/DatasetsView";
 import { EntityDrawer, type SelectedEntity } from "./components/EntityDrawer";
@@ -10,8 +13,9 @@ import { HelpView } from "./components/HelpView";
 import { HomeView } from "./components/HomeView";
 import { OverviewView } from "./components/OverviewView";
 import { RecommendationsView } from "./components/RecommendationsView";
-import { Sidebar, type TabId } from "./components/Sidebar";
+import { NAV_GROUPS, Sidebar, SidebarContent, type TabId } from "./components/Sidebar";
 import { TimeMachineView } from "./components/TimeMachineView";
+import { TooltipProvider } from "./components/Tooltip";
 import type { SpotifyAuthNotice } from "./components/SpotifyConnectCard";
 import type {
   Dataset,
@@ -35,10 +39,19 @@ const KEEP_ALIVE_TABS: TabId[] = [
 ];
 const ANALYTICS_FILTER_TABS: TabId[] = ["overview", "genres", "graph", "habits"];
 
+function labelForTab(tab: TabId): string {
+  for (const g of NAV_GROUPS) {
+    const found = g.items.find((i) => i.id === tab);
+    if (found) return found.label;
+  }
+  return "SoundWeave";
+}
+
 export default function App() {
   const [datasets, setDatasets] = useState<Dataset[]>([]);
   const [activeTab, setActiveTab] = useState<TabId>("home");
   const [mountedTabs, setMountedTabs] = useState<Set<TabId>>(() => new Set<TabId>(["home"]));
+  const [mobileNavOpen, setMobileNavOpen] = useState<boolean>(false);
   const [filters, setFilters] = useState<GlobalFilters | null>(null);
   const [listeningSource, setListeningSource] = useState<ListeningSourceMode>("auto");
   const [scopeMode, setScopeMode] = useState<ScopeMode>("last12m");
@@ -56,6 +69,7 @@ export default function App() {
 
   const handleSelectTab = useCallback((tab: TabId) => {
     setActiveTab(tab);
+    setMobileNavOpen(false);
     if (KEEP_ALIVE_TABS.includes(tab)) {
       setMountedTabs((prev) => {
         if (prev.has(tab)) return prev;
@@ -65,6 +79,22 @@ export default function App() {
       });
     }
   }, []);
+
+  useEffect(() => {
+    document.title = `${labelForTab(activeTab)} · SoundWeave`;
+  }, [activeTab]);
+
+  // Expose open modal state so global window Escape handlers (e.g. Graph Lab) yield to dialogs
+  useEffect(() => {
+    if (selectedEntity || mobileNavOpen) {
+      document.body.dataset.modalOpen = "true";
+    } else {
+      delete document.body.dataset.modalOpen;
+    }
+    return () => {
+      delete document.body.dataset.modalOpen;
+    };
+  }, [selectedEntity, mobileNavOpen]);
 
   const initFiltersForDataset = useCallback((ds: Dataset): GlobalFilters => {
     return {
@@ -79,7 +109,6 @@ export default function App() {
     };
   }, []);
 
-  // Automatically bump cacheEpoch whenever backend data_version advances (enrichment, taxonomy, uploads, refresh)
   useEffect(() => {
     return subscribeDataVersionChange(() => {
       setCacheEpoch((e) => e + 1);
@@ -130,19 +159,18 @@ export default function App() {
       .then((res) => setBroadGenres(res.broad_genres))
       .catch(() => {});
 
-    // Handle redirect back from /api/spotify/callback
     const params = new URLSearchParams(window.location.search);
     const authResult = params.get("spotify_auth");
     if (authResult) {
       if (authResult === "success") {
         setSpotifyAuthNotice({
           kind: "success",
-          message: "Spotify account connected! Your OAuth tokens are stored locally and ready to use.",
+          message: "Spotify account connected. Your tokens are stored locally and ready to use.",
         });
       } else {
         setSpotifyAuthNotice({
           kind: "error",
-          message: params.get("spotify_error") || "Spotify sign-in did not complete.",
+          message: params.get("spotify_error") || "Spotify sign-in did not complete. Try connecting again.",
         });
       }
       handleSelectTab("datasets");
@@ -154,14 +182,12 @@ export default function App() {
     }
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Poll enrichment status while a job is running
   useEffect(() => {
     if (!enrichment?.running) return;
     const t = setInterval(refreshEnrichment, 1500);
     return () => clearInterval(t);
   }, [enrichment?.running, refreshEnrichment]);
 
-  // Gently prefetch default views in the background so first tab switches are already warm
   useEffect(() => {
     if (!filters) return;
     let cancelled = false;
@@ -191,7 +217,7 @@ export default function App() {
         try {
           await run();
         } catch {
-          // Ignore prefetch errors; active view will retry if needed
+          // Ignore prefetch errors; active view will surface errors if needed
         }
       }
     }, 650);
@@ -240,10 +266,10 @@ export default function App() {
 
   if (bootError) {
     return (
-      <div className="loading-state" style={{ height: "100vh", flexDirection: "column", gap: 12 }}>
-        <div style={{ fontSize: 16, fontWeight: 600 }}>Backend API unreachable</div>
-        <div style={{ color: "var(--text-muted)", fontSize: 13 }}>{bootError}</div>
-        <button className="btn btn-primary" onClick={() => loadDatasets()}>
+      <div className="loading-state" style={{ height: "100dvh", flexDirection: "column", gap: 12 }}>
+        <div style={{ fontSize: "1rem", fontWeight: 600 }}>Unable to reach the SoundWeave backend</div>
+        <div style={{ color: "var(--ink-muted)", fontSize: "var(--text-sm)" }}>{bootError}</div>
+        <button type="button" className="btn btn-primary" onClick={() => loadDatasets()}>
           Retry Connection
         </button>
       </div>
@@ -251,225 +277,299 @@ export default function App() {
   }
 
   if (!bootLoaded) {
-    return <div className="loading-state" style={{ height: "100vh" }}>Initializing SoundWeave...</div>;
+    return (
+      <div className="loading-state" style={{ height: "100dvh" }}>
+        Initializing SoundWeave…
+      </div>
+    );
   }
 
   const hasDataset = Boolean(filters && activeDataset);
 
   return (
-    <div className="app-shell">
-      <Sidebar
-        activeTab={activeTab}
-        onSelectTab={handleSelectTab}
-        datasets={datasets}
-        activeDatasetId={filters?.datasetId ?? null}
-        onSelectDataset={handleSelectDataset}
-        enrichment={enrichment}
-        spotifyStatus={spotifyStatus}
-      />
+    <TooltipProvider>
+      <a href="#main-content" className="skip-link">
+        Skip to main content
+      </a>
 
-      <div className="main-column">
-        {hasDataset && filters && activeDataset && ANALYTICS_FILTER_TABS.includes(activeTab) && (
-          <FilterBar
-            filters={filters}
-            minDateBound={activeDataset.min_ts?.slice(0, 10) || ""}
-            maxDateBound={activeDataset.max_ts?.slice(0, 10) || ""}
-            availableBroadGenres={broadGenres}
-            onChange={setFilters}
-            onReset={handleResetFilters}
-            onRefresh={handleRefreshData}
-            refreshing={refreshing}
-          />
-        )}
+      <div className="app-shell">
+        <Sidebar
+          activeTab={activeTab}
+          onSelectTab={handleSelectTab}
+          datasets={datasets}
+          activeDatasetId={filters?.datasetId ?? null}
+          onSelectDataset={handleSelectDataset}
+          enrichment={enrichment}
+          spotifyStatus={spotifyStatus}
+        />
 
-        <main
-          className={`main-scroll${
-            hasDataset && (activeTab === "time_machine" || activeTab === "graph") ? " main-scroll-fit" : ""
-          }`}
-        >
-          {!hasDataset && activeTab !== "datasets" && activeTab !== "help" && (
-            <div className="page-container">
-              <div className="card" style={{ padding: 28, textAlign: "center", maxWidth: 520, margin: "48px auto" }}>
-                <h3 className="card-title" style={{ justifyContent: "center", marginBottom: 8 }}>
-                  No Dataset Loaded
-                </h3>
-                <p style={{ fontSize: 13, color: "var(--text-secondary)", marginBottom: 18 }}>
-                  Your streaming export has been ejected. Import a Spotify Extended Streaming History export to explore your analytics and graphs.
-                </p>
-                <button className="btn btn-primary" onClick={() => handleSelectTab("datasets")}>
-                  Go to Datasets &amp; Spotify
-                </button>
+        {/* Narrow-viewport / tablet top bar (< 1040px) */}
+        <div className="mobile-nav-bar">
+          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+            <button
+              type="button"
+              className="btn btn-icon"
+              aria-label="Open navigation menu"
+              onClick={() => setMobileNavOpen(true)}
+            >
+              <Menu size={17} aria-hidden="true" />
+            </button>
+            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <span className="brand-mark" style={{ width: 26, height: 26 }} aria-hidden="true">
+                <Radio size={14} />
+              </span>
+              <span style={{ fontWeight: 600, fontSize: "0.92rem" }}>{labelForTab(activeTab)}</span>
+            </div>
+          </div>
+          {spotifyStatus?.connected && (
+            <span className="pill pill-emerald" style={{ fontSize: "0.7rem" }}>
+              <span className="live-dot" aria-hidden="true" /> Live
+            </span>
+          )}
+        </div>
+
+        {/* Slide-over Navigation Drawer for narrow viewports (< 1040px) */}
+        <Dialog.Root open={mobileNavOpen} onOpenChange={setMobileNavOpen}>
+          <Dialog.Portal>
+            <Dialog.Backdrop className="drawer-backdrop" />
+            <Dialog.Popup className="nav-drawer-panel" aria-label="Navigation menu">
+              <div style={{ display: "flex", justifyContent: "flex-end" }}>
+                <Dialog.Close className="btn btn-icon" aria-label="Close navigation menu">
+                  <X size={16} aria-hidden="true" />
+                </Dialog.Close>
               </div>
-            </div>
-          )}
-
-          {hasDataset && activeDataset && mountedTabs.has("home") && (
-            <div className="page-container" style={{ display: activeTab === "home" ? "block" : "none" }}>
-              <HomeView
-                activeDataset={activeDataset}
-                spotifyStatus={spotifyStatus}
-                listeningSource={listeningSource}
-                onChangeListeningSource={setListeningSource}
-                isActive={activeTab === "home"}
-                cacheEpoch={cacheEpoch}
-                onInspect={setSelectedEntity}
-                onGoToRecommendations={() => handleSelectTab("recommendations")}
-                onGoToConnect={() => handleSelectTab("datasets")}
-              />
-            </div>
-          )}
-
-          {hasDataset && activeDataset && mountedTabs.has("recommendations") && (
-            <div className="page-container" style={{ display: activeTab === "recommendations" ? "block" : "none" }}>
-              <RecommendationsView
-                activeDataset={activeDataset}
-                spotifyStatus={spotifyStatus}
-                listeningSource={listeningSource}
-                onChangeListeningSource={setListeningSource}
-                isActive={activeTab === "recommendations"}
-                cacheEpoch={cacheEpoch}
-                onInspect={setSelectedEntity}
-                onGoToConnect={() => handleSelectTab("datasets")}
-              />
-            </div>
-          )}
-
-          {hasDataset && activeDataset && mountedTabs.has("time_machine") && (
-            <div
-              style={{
-                display: activeTab === "time_machine" ? "flex" : "none",
-                flex: 1,
-                minHeight: 0,
-                flexDirection: "column",
-              }}
-            >
-              <TimeMachineView
-                activeDataset={activeDataset}
-                isActive={activeTab === "time_machine"}
-                cacheEpoch={cacheEpoch}
-                onInspect={setSelectedEntity}
-                onGoToDatasets={() => handleSelectTab("datasets")}
-              />
-            </div>
-          )}
-
-          {hasDataset && filters && activeDataset && mountedTabs.has("overview") && (
-            <div className="page-container" style={{ display: activeTab === "overview" ? "block" : "none" }}>
-              <OverviewView
-                filters={filters}
-                activeDataset={activeDataset}
-                spotifyStatus={spotifyStatus}
-                scopeMode={scopeMode}
-                onChangeScopeMode={setScopeMode}
-                liveTimeRange={liveTimeRange}
-                onChangeLiveTimeRange={setLiveTimeRange}
-                useDatasetLatest12m={useDatasetLatest12m}
-                onChangeUseDatasetLatest12m={setUseDatasetLatest12m}
-                isActive={activeTab === "overview"}
-                cacheEpoch={cacheEpoch}
-                onInspect={setSelectedEntity}
-                onGoToEnrichment={() => handleSelectTab("datasets")}
-                onQuickFilterGenre={(g) => setFilters({ ...filters, broadGenre: g })}
-              />
-            </div>
-          )}
-
-          {hasDataset && filters && activeDataset && mountedTabs.has("genres") && (
-            <div className="page-container" style={{ display: activeTab === "genres" ? "block" : "none" }}>
-              <GenreTimelineView
-                filters={filters}
-                activeDataset={activeDataset}
-                spotifyStatus={spotifyStatus}
-                scopeMode={scopeMode}
-                onChangeScopeMode={setScopeMode}
-                useDatasetLatest12m={useDatasetLatest12m}
-                onChangeUseDatasetLatest12m={setUseDatasetLatest12m}
-                isActive={activeTab === "genres"}
-                cacheEpoch={cacheEpoch}
-                onInspect={setSelectedEntity}
-                onGoToEnrichment={() => handleSelectTab("datasets")}
-              />
-            </div>
-          )}
-
-          {hasDataset && filters && activeDataset && mountedTabs.has("graph") && (
-            <div
-              style={{
-                display: activeTab === "graph" ? "flex" : "none",
-                flex: 1,
-                minHeight: 0,
-                flexDirection: "column",
-              }}
-            >
-              <GraphLabView
-                filters={filters}
-                activeDataset={activeDataset}
-                spotifyStatus={spotifyStatus}
-                scopeMode={scopeMode}
-                onChangeScopeMode={setScopeMode}
-                useDatasetLatest12m={useDatasetLatest12m}
-                onChangeUseDatasetLatest12m={setUseDatasetLatest12m}
-                isActive={activeTab === "graph"}
-                cacheEpoch={cacheEpoch}
-                onInspect={setSelectedEntity}
-                onGoToEnrichment={() => handleSelectTab("datasets")}
-              />
-            </div>
-          )}
-
-          {hasDataset && filters && activeDataset && mountedTabs.has("habits") && (
-            <div className="page-container" style={{ display: activeTab === "habits" ? "block" : "none" }}>
-              <HabitsView
-                filters={filters}
-                activeDataset={activeDataset}
-                spotifyStatus={spotifyStatus}
-                scopeMode={scopeMode}
-                onChangeScopeMode={setScopeMode}
-                useDatasetLatest12m={useDatasetLatest12m}
-                onChangeUseDatasetLatest12m={setUseDatasetLatest12m}
-                isActive={activeTab === "habits"}
-                cacheEpoch={cacheEpoch}
-                onInspect={setSelectedEntity}
-                onGoToEnrichment={() => handleSelectTab("datasets")}
-              />
-            </div>
-          )}
-
-          {activeTab === "datasets" && (
-            <div className="page-container">
-              <DatasetsView
+              <SidebarContent
+                activeTab={activeTab}
+                onSelectTab={handleSelectTab}
                 datasets={datasets}
                 activeDatasetId={filters?.datasetId ?? null}
+                onSelectDataset={handleSelectDataset}
                 enrichment={enrichment}
                 spotifyStatus={spotifyStatus}
-                spotifyAuthNotice={spotifyAuthNotice}
-                onDismissSpotifyNotice={() => setSpotifyAuthNotice(null)}
-                onSpotifyStatusChanged={setSpotifyStatus}
-                onRefreshSpotifyStatus={refreshSpotifyStatus}
-                onSelectDataset={handleSelectDataset}
-                onDatasetsChanged={loadDatasets}
-                onRefreshEnrichment={refreshEnrichment}
+                idPrefix="mobile-nav"
               />
-            </div>
+            </Dialog.Popup>
+          </Dialog.Portal>
+        </Dialog.Root>
+
+        <div className="main-column">
+          {hasDataset && filters && activeDataset && ANALYTICS_FILTER_TABS.includes(activeTab) && (
+            <FilterBar
+              filters={filters}
+              minDateBound={activeDataset.min_ts?.slice(0, 10) || ""}
+              maxDateBound={activeDataset.max_ts?.slice(0, 10) || ""}
+              availableBroadGenres={broadGenres}
+              onChange={setFilters}
+              onReset={handleResetFilters}
+              onRefresh={handleRefreshData}
+              refreshing={refreshing}
+            />
           )}
 
-          {activeTab === "help" && (
-            <div className="page-container">
-              <HelpView onNavigateTab={handleSelectTab} />
-            </div>
-          )}
-        </main>
+          <main
+            id="main-content"
+            className={`main-scroll${
+              hasDataset && (activeTab === "time_machine" || activeTab === "graph") ? " main-scroll-fit" : ""
+            }`}
+          >
+            {!hasDataset && activeTab !== "datasets" && activeTab !== "help" && (
+              <div className="page-container">
+                <div className="card" style={{ padding: 28, textAlign: "center", maxWidth: 520, margin: "48px auto" }}>
+                  <h2 className="card-title" style={{ justifyContent: "center", marginBottom: 8 }}>
+                    No Dataset Loaded
+                  </h2>
+                  <p style={{ fontSize: "var(--text-sm)", color: "var(--ink-secondary)", marginBottom: 18 }}>
+                    Import a Spotify Extended Streaming History export in Datasets &amp; Spotify to explore your listening analytics, Time Machine eras, and relationship graphs.
+                  </p>
+                  <button type="button" className="btn btn-primary" onClick={() => handleSelectTab("datasets")}>
+                    Open Datasets &amp; Spotify
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {hasDataset && activeDataset && mountedTabs.has("home") && (
+              <div className="page-container" style={{ display: activeTab === "home" ? "block" : "none" }}>
+                <HomeView
+                  activeDataset={activeDataset}
+                  spotifyStatus={spotifyStatus}
+                  listeningSource={listeningSource}
+                  onChangeListeningSource={setListeningSource}
+                  isActive={activeTab === "home"}
+                  cacheEpoch={cacheEpoch}
+                  onInspect={setSelectedEntity}
+                  onGoToRecommendations={() => handleSelectTab("recommendations")}
+                  onGoToConnect={() => handleSelectTab("datasets")}
+                />
+              </div>
+            )}
+
+            {hasDataset && activeDataset && mountedTabs.has("recommendations") && (
+              <div className="page-container" style={{ display: activeTab === "recommendations" ? "block" : "none" }}>
+                <RecommendationsView
+                  activeDataset={activeDataset}
+                  spotifyStatus={spotifyStatus}
+                  listeningSource={listeningSource}
+                  onChangeListeningSource={setListeningSource}
+                  isActive={activeTab === "recommendations"}
+                  cacheEpoch={cacheEpoch}
+                  onInspect={setSelectedEntity}
+                  onGoToConnect={() => handleSelectTab("datasets")}
+                />
+              </div>
+            )}
+
+            {hasDataset && activeDataset && mountedTabs.has("time_machine") && (
+              <div
+                style={{
+                  display: activeTab === "time_machine" ? "flex" : "none",
+                  flex: 1,
+                  minHeight: 0,
+                  flexDirection: "column",
+                }}
+              >
+                <TimeMachineView
+                  activeDataset={activeDataset}
+                  isActive={activeTab === "time_machine"}
+                  cacheEpoch={cacheEpoch}
+                  onInspect={setSelectedEntity}
+                  onGoToDatasets={() => handleSelectTab("datasets")}
+                />
+              </div>
+            )}
+
+            {hasDataset && filters && activeDataset && mountedTabs.has("overview") && (
+              <div className="page-container" style={{ display: activeTab === "overview" ? "block" : "none" }}>
+                <OverviewView
+                  filters={filters}
+                  activeDataset={activeDataset}
+                  spotifyStatus={spotifyStatus}
+                  scopeMode={scopeMode}
+                  onChangeScopeMode={setScopeMode}
+                  liveTimeRange={liveTimeRange}
+                  onChangeLiveTimeRange={setLiveTimeRange}
+                  useDatasetLatest12m={useDatasetLatest12m}
+                  onChangeUseDatasetLatest12m={setUseDatasetLatest12m}
+                  isActive={activeTab === "overview"}
+                  cacheEpoch={cacheEpoch}
+                  onInspect={setSelectedEntity}
+                  onGoToEnrichment={() => handleSelectTab("datasets")}
+                  onQuickFilterGenre={(g) => setFilters({ ...filters, broadGenre: g })}
+                />
+              </div>
+            )}
+
+            {hasDataset && filters && activeDataset && mountedTabs.has("genres") && (
+              <div className="page-container" style={{ display: activeTab === "genres" ? "block" : "none" }}>
+                <GenreTimelineView
+                  filters={filters}
+                  activeDataset={activeDataset}
+                  spotifyStatus={spotifyStatus}
+                  scopeMode={scopeMode}
+                  onChangeScopeMode={setScopeMode}
+                  useDatasetLatest12m={useDatasetLatest12m}
+                  onChangeUseDatasetLatest12m={setUseDatasetLatest12m}
+                  isActive={activeTab === "genres"}
+                  cacheEpoch={cacheEpoch}
+                  onInspect={setSelectedEntity}
+                  onGoToEnrichment={() => handleSelectTab("datasets")}
+                />
+              </div>
+            )}
+
+            {hasDataset && filters && activeDataset && mountedTabs.has("graph") && (
+              <div
+                style={{
+                  display: activeTab === "graph" ? "flex" : "none",
+                  flex: 1,
+                  minHeight: 0,
+                  flexDirection: "column",
+                }}
+              >
+                <GraphLabView
+                  filters={filters}
+                  activeDataset={activeDataset}
+                  spotifyStatus={spotifyStatus}
+                  scopeMode={scopeMode}
+                  onChangeScopeMode={setScopeMode}
+                  useDatasetLatest12m={useDatasetLatest12m}
+                  onChangeUseDatasetLatest12m={setUseDatasetLatest12m}
+                  isActive={activeTab === "graph"}
+                  cacheEpoch={cacheEpoch}
+                  onInspect={setSelectedEntity}
+                  onGoToEnrichment={() => handleSelectTab("datasets")}
+                />
+              </div>
+            )}
+
+            {hasDataset && filters && activeDataset && mountedTabs.has("habits") && (
+              <div className="page-container" style={{ display: activeTab === "habits" ? "block" : "none" }}>
+                <HabitsView
+                  filters={filters}
+                  activeDataset={activeDataset}
+                  spotifyStatus={spotifyStatus}
+                  scopeMode={scopeMode}
+                  onChangeScopeMode={setScopeMode}
+                  useDatasetLatest12m={useDatasetLatest12m}
+                  onChangeUseDatasetLatest12m={setUseDatasetLatest12m}
+                  isActive={activeTab === "habits"}
+                  cacheEpoch={cacheEpoch}
+                  onInspect={setSelectedEntity}
+                  onGoToEnrichment={() => handleSelectTab("datasets")}
+                />
+              </div>
+            )}
+
+            {activeTab === "datasets" && (
+              <div className="page-container">
+                <DatasetsView
+                  datasets={datasets}
+                  activeDatasetId={filters?.datasetId ?? null}
+                  enrichment={enrichment}
+                  spotifyStatus={spotifyStatus}
+                  spotifyAuthNotice={spotifyAuthNotice}
+                  onDismissSpotifyNotice={() => setSpotifyAuthNotice(null)}
+                  onSpotifyStatusChanged={setSpotifyStatus}
+                  onRefreshSpotifyStatus={refreshSpotifyStatus}
+                  onSelectDataset={handleSelectDataset}
+                  onDatasetsChanged={loadDatasets}
+                  onRefreshEnrichment={refreshEnrichment}
+                />
+              </div>
+            )}
+
+            {activeTab === "help" && (
+              <div className="page-container">
+                <HelpView onNavigateTab={handleSelectTab} />
+              </div>
+            )}
+          </main>
+        </div>
+
+        {filters && (
+          <EntityDrawer
+            entity={selectedEntity}
+            filters={filters}
+            cacheEpoch={cacheEpoch}
+            onClose={() => setSelectedEntity(null)}
+            onInspect={setSelectedEntity}
+          />
+        )}
       </div>
 
-      {filters && (
-        <EntityDrawer
-          entity={selectedEntity}
-          filters={filters}
-          cacheEpoch={cacheEpoch}
-          onClose={() => setSelectedEntity(null)}
-          onInspect={setSelectedEntity}
-        />
-      )}
-    </div>
+      <Toaster
+        theme="dark"
+        position="bottom-right"
+        toastOptions={{
+          style: {
+            background: "#1c1a17",
+            border: "1px solid rgba(245, 241, 234, 0.16)",
+            color: "#f5f1ea",
+            fontFamily: "var(--font-sans)",
+            fontSize: "0.82rem",
+          },
+        }}
+      />
+    </TooltipProvider>
   );
 }

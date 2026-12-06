@@ -16,6 +16,8 @@ import {
   ArrowRight,
   BookOpen,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   ChevronUp,
   Compass,
   Disc3,
@@ -40,7 +42,7 @@ import {
   ZoomOut,
 } from "lucide-react";
 import { api } from "../api";
-import { colorForCommunity } from "../colors";
+import { colorForCommunity, ensureReadableOnDark } from "../colors";
 import type {
   Dataset,
   EntityDetail,
@@ -176,6 +178,8 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
   const [liveRecentPlaysCount, setLiveRecentPlaysCount] = useState<number>(0);
   const [liveRefreshNonce, setLiveRefreshNonce] = useState<number>(0);
   const [loading, setLoading] = useState<boolean>(true);
+  const [graphError, setGraphError] = useState<string | null>(null);
+  const [graphRetryNonce, setGraphRetryNonce] = useState<number>(0);
 
   // Navigation & Focus View state
   const [viewMode, setViewMode] = useState<ViewMode>("full");
@@ -353,6 +357,7 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
           target.tagName === "SELECT" ||
           target.isContentEditable);
       if (e.key === "Escape") {
+        if (document.body.dataset.modalOpen === "true") return;
         if (showTuningPopover || showClusterMenu || audioPillExpanded) {
           setShowTuningPopover(false);
           setShowClusterMenu(false);
@@ -388,12 +393,14 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
         sessionGapMinutes,
         cacheEpoch,
         liveRefreshNonce,
+        graphRetryNonce,
       });
       if (lastKeyRef.current === reqKey) return;
 
       let active = true;
       const timer = setTimeout(() => {
         setLoading(true);
+        setGraphError(null);
         api
           .getSpotifyLiveGraph({
             nodeType,
@@ -416,6 +423,9 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
               return null;
             });
             setActiveClusterId(null);
+          })
+          .catch((err: unknown) => {
+            if (active) setGraphError(err instanceof Error ? err.message : "Unable to load live relationship graph.");
           })
           .finally(() => {
             if (active) setLoading(false);
@@ -442,12 +452,14 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
       overrideStart,
       overrideEnd,
       cacheEpoch,
+      graphRetryNonce,
     });
     if (lastKeyRef.current === reqKey) return;
 
     let active = true;
     const timer = setTimeout(() => {
       setLoading(true);
+      setGraphError(null);
       api
         .getGraph(effectiveStaticFilters, {
           nodeType,
@@ -475,6 +487,9 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
           });
           setActiveClusterId(null);
         })
+        .catch((err: unknown) => {
+          if (active) setGraphError(err instanceof Error ? err.message : "Unable to load relationship graph.");
+        })
         .finally(() => {
           if (active) setLoading(false);
         });
@@ -497,6 +512,7 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
     isActive,
     cacheEpoch,
     liveRefreshNonce,
+    graphRetryNonce,
   ]);
 
   // Animated year-by-year playback loop
@@ -621,7 +637,9 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
 
   // Lightweight audio ripple animation ONLY while a hover preview is actively playing
   useEffect(() => {
-    if (!playingNodeId) {
+    const prefersReduced =
+      typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (!playingNodeId || prefersReduced) {
       if (pulseRafRef.current !== null) {
         cancelAnimationFrame(pulseRafRef.current);
         pulseRafRef.current = null;
@@ -655,6 +673,14 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
   const animateCameraTo = useCallback(
     (target: { x: number; y: number; k: number }, duration = 360, fadeFullIn = false) => {
       cancelAnim();
+      const prefersReduced =
+        typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      if (prefersReduced || duration <= 0) {
+        transformRef.current = { ...target };
+        fullFadeRef.current = 1;
+        drawRef.current();
+        return;
+      }
       const from = { ...transformRef.current };
       const startTime = performance.now();
       if (fadeFullIn) fullFadeRef.current = 0.2;
@@ -712,7 +738,7 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
       }
     }
 
-    const focusOrigin = startMap.get(focusedNode.id) ?? { x: 0, y: -55, r: 22 };
+    const focusOrigin = startMap.get(focusedNode.id) ?? { x: 0, y: 0, r: 22 };
     const nbrs = focusedNeighbors.slice(0, 12);
 
     interface TweenItem {
@@ -742,8 +768,8 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
         sy: focusOrigin.y,
         sr: focusOrigin.r,
         tx: 0,
-        ty: -55,
-        tr: 44,
+        ty: 0,
+        tr: 42,
         side: 0,
       },
     ];
@@ -756,10 +782,10 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
       const rankOnSide = Math.floor(idx / 2);
       const totalOnSide = Math.ceil(nbrs.length / 2);
       const spreadY = totalOnSide <= 1 ? 0 : (rankOnSide / (totalOnSide - 1) - 0.5) * 280;
-      const distX = 235 + (1 - Math.min(1, nb.weight)) * 125 + (rankOnSide % 2) * 35;
+      const distX = 205 + (1 - Math.min(1, nb.weight)) * 105 + (rankOnSide % 2) * 28;
       const tx = side * distX;
-      const ty = -55 + spreadY;
-      const tr = 19 + Math.min(1, nb.weight) * 11;
+      const ty = spreadY;
+      const tr = 18 + Math.min(1, nb.weight) * 11;
 
       const existing = startMap.get(target.id);
       const sx = existing ? existing.x : focusOrigin.x + side * 42;
@@ -796,8 +822,25 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
     crossLinksRef.current = crosses;
 
     const fromCam = { ...transformRef.current };
-    const toCam = { x: 0, y: -40, k: 0.92 };
-    const duration = isEdgeTraversal ? 400 : 420;
+    const toCam = { x: 0, y: 0, k: 0.88 };
+    const prefersReduced =
+      typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (prefersReduced) {
+      focusProgressRef.current = 1;
+      transformRef.current = { ...toCam };
+      for (const tw of tweens) {
+        tw.ref.x = tw.tx;
+        tw.ref.y = tw.ty;
+        tw.ref.radius = tw.tr;
+        if (!tw.ref.isFocus) {
+          tw.ref.ctrlX = targetCenter.x + (tw.ref.x - targetCenter.x) * 0.48;
+          tw.ref.ctrlY = targetCenter.y + (tw.ref.y - targetCenter.y) * 0.25 + tw.side * -24;
+        }
+      }
+      drawRef.current();
+      return () => cancelAnim();
+    }
+    const duration = isEdgeTraversal ? 380 : 400;
     const startTime = performance.now();
     focusProgressRef.current = 0;
 
@@ -904,7 +947,7 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
       const hot =
         (focusedNodeId && (s.id === focusedNodeId || t.id === focusedNodeId)) ||
         (activeClusterId !== null && s.community === activeClusterId && t.community === activeClusterId);
-      ctx.strokeStyle = hot ? "rgba(30,215,96,0.78)" : "rgba(148,163,184,0.15)";
+      ctx.strokeStyle = hot ? "rgba(52, 199, 123, 0.8)" : "rgba(186, 179, 168, 0.16)";
       ctx.beginPath();
       ctx.moveTo(s.x * scale + ox, s.y * scale + oy);
       ctx.lineTo(t.x * scale + ox, t.y * scale + oy);
@@ -916,7 +959,7 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
       const isHighlight = focusNbrSet.has(n.id) || (activeClusterId !== null && n.community === activeClusterId);
       ctx.beginPath();
       ctx.arc(n.x * scale + ox, n.y * scale + oy, isFocus ? 3.8 : isHighlight ? 2.4 : 1.5, 0, Math.PI * 2);
-      ctx.fillStyle = isFocus ? "#ffffff" : isHighlight ? "#1ed760" : "rgba(148,163,184,0.34)";
+      ctx.fillStyle = isFocus ? "#f5f1ea" : isHighlight ? "#34c77b" : "rgba(186, 179, 168, 0.34)";
       ctx.fill();
     }
 
@@ -940,8 +983,8 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
     ctx.scale(dpr, dpr);
     ctx.clearRect(0, 0, width, height);
 
-    // Subtle studio dot grid in screen space
-    ctx.fillStyle = "rgba(148, 163, 184, 0.065)";
+    // Subtle warm studio dot grid in screen space
+    ctx.fillStyle = "rgba(245, 241, 234, 0.055)";
     const gridStep = 36;
     for (let gx = ((transformRef.current.x % gridStep) + gridStep) % gridStep; gx < width; gx += gridStep) {
       for (let gy = ((transformRef.current.y % gridStep) + gridStep) % gridStep; gy < height; gy += gridStep) {
@@ -1026,15 +1069,15 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
           const ph = 18;
           const pw = tw + 13;
 
-          ctx.fillStyle = hot ? hexToRgba(centerColor, 0.96) : "rgba(11, 17, 27, 0.92)";
-          ctx.strokeStyle = hot ? "#ffffff" : hexToRgba(centerColor, 0.42);
+          ctx.fillStyle = hot ? hexToRgba(centerColor, 0.96) : "rgba(21, 20, 18, 0.94)";
+          ctx.strokeStyle = hot ? "#f5f1ea" : hexToRgba(centerColor, 0.45);
           ctx.lineWidth = 1 / Math.sqrt(k);
           ctx.beginPath();
           ctx.roundRect(mid.x - pw / 2, mid.y - ph / 2, pw, ph, 9);
           ctx.fill();
           ctx.stroke();
 
-          ctx.fillStyle = hot ? "#06090f" : "#cbd5e1";
+          ctx.fillStyle = hot ? "#0e0d0c" : "#e8e2d8";
           ctx.textAlign = "center";
           ctx.textBaseline = "middle";
           ctx.fillText(pillText, mid.x, mid.y + 0.5);
@@ -1133,7 +1176,7 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
       ctx.moveTo(s.x, s.y);
       ctx.lineTo(t.x, t.y);
       ctx.globalAlpha = (isHovEdge ? 0.98 : isHoverIncident ? 0.78 : isDim ? 0.04 : 0.16 + link.weight * 0.3) * fullAlpha;
-      ctx.strokeStyle = isHovEdge || isHoverIncident ? "#1ed760" : "rgba(148, 163, 184, 1)";
+      ctx.strokeStyle = isHovEdge || isHoverIncident ? "#34c77b" : "rgba(186, 179, 168, 0.85)";
       ctx.lineWidth = (isHovEdge ? 3 : isHoverIncident ? 1.8 + link.weight * 2 : 0.8 + link.weight * 1.5) / Math.sqrt(k);
       ctx.stroke();
     }
@@ -1260,8 +1303,6 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
     drawCanvas();
   }, [drawCanvas]);
 
-  const [stageHeight, setStageHeight] = useState<number>(640);
-
   // High-DPI canvas resize observer
   useEffect(() => {
     if (!isActive) return;
@@ -1273,7 +1314,6 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
       if (!canvas || !el) return;
       const rect = el.getBoundingClientRect();
       if (rect.width < 10 || rect.height < 10) return;
-      setStageHeight((prev) => (Math.abs(prev - rect.height) > 2 ? Math.round(rect.height) : prev));
       const dpr = window.devicePixelRatio || 1;
       canvas.width = Math.max(200, Math.round(rect.width * dpr));
       canvas.height = Math.max(200, Math.round(rect.height * dpr));
@@ -1533,16 +1573,14 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
 
   const resetCamera = () => {
     animateCameraTo(
-      { x: 0, y: viewMode === "focus" ? -40 : 0, k: viewMode === "focus" ? 0.92 : 0.82 },
+      { x: 0, y: 0, k: viewMode === "focus" ? 0.88 : 0.82 },
       300
     );
   };
 
-  const accent = focusedNode ? getNodeRingColor(focusedNode, colorBy) : "#1ed760";
+  const accent = focusedNode ? getNodeRingColor(focusedNode, colorBy) : "#34c77b";
+  const readableAccent = ensureReadableOnDark(accent, "#171513", 4.6);
   const hasYears = !showLiveSpotify && availableYears.length > 1;
-  const compactStage = stageHeight < 520;
-  const deckExpandedHeight = compactStage ? 186 : 242;
-  const minimapBottomOffset = focusedNode ? (deckCollapsed ? 76 : deckExpandedHeight + 18) : 14;
   const canGoBack = trailIndex > 0;
   const canGoForward = trailIndex >= 0 && trailIndex < trail.length - 1;
   const focusedNeighborLabels = useMemo(
@@ -1622,18 +1660,42 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
         </div>
       )}
 
-      {/* Full-Bleed Graph Stage */}
+      {graphError && (
+        <div className="error-banner" role="alert" style={{ marginBottom: 0 }}>
+          <span>Unable to load relationship graph. {graphError}</span>
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={() => setGraphRetryNonce((n) => n + 1)}
+          >
+            Retry
+          </button>
+        </div>
+      )}
+
+      {/* Full-Bleed Graph Stage + Docked Right Rail Inspector */}
       <div
-        ref={containerRef}
-        className="card"
+        className="card graph-stage-shell"
         style={{
           padding: 0,
           position: "relative",
           overflow: "hidden",
           flex: 1,
           minHeight: 340,
-          borderColor: showLiveSpotify ? "rgba(30,215,96,0.28)" : undefined,
-          background: "radial-gradient(circle at 50% 38%, rgba(19, 30, 46, 0.96), rgba(6, 9, 14, 0.99))",
+          display: "flex",
+          flexDirection: "row",
+          borderColor: showLiveSpotify ? "var(--accent-border)" : undefined,
+        }}
+      >
+      <div
+        ref={containerRef}
+        style={{
+          position: "relative",
+          overflow: "hidden",
+          flex: 1,
+          minWidth: 0,
+          minHeight: 340,
+          background: "radial-gradient(circle at 48% 42%, #1b1917 0%, #0e0d0c 100%)",
         }}
       >
         <canvas
@@ -1655,7 +1717,7 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
 
         {/* Responsive Top HUD Row (flex-wrap prevents Top-Left / Top-Right HUD overlap at any scale) */}
         <div className="graph-hud-row">
-          {/* Floating Top-Left Glass Controls */}
+          {/* Top-Left Controls */}
           <div className="graph-hud-col graph-hud-col-left">
             <div
               className="graph-hud-bar"
@@ -1664,8 +1726,7 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
                 flexWrap: "wrap",
                 alignItems: "center",
                 gap: 8,
-                background: "rgba(10, 15, 24, 0.86)",
-                backdropFilter: "blur(14px)",
+                background: "rgba(21, 20, 18, 0.94)",
                 border: "1px solid var(--border-subtle)",
                 borderRadius: 12,
                 padding: "6px 8px",
@@ -1675,6 +1736,7 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
               {(["artist", "track", "genre"] as const).map((nt) => (
                 <button
                   key={nt}
+                  type="button"
                   className={`seg-btn ${nodeType === nt ? "active" : ""}`}
                   onClick={() => setNodeType(nt)}
                   style={{ textTransform: "capitalize", fontSize: 11.5 }}
@@ -1693,6 +1755,7 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
                 }
               >
                 <button
+                  type="button"
                   className={`seg-btn ${activeEdgeMode === "session" ? "active" : ""}`}
                   onClick={() => setActiveEdgeMode("session")}
                   style={{ fontSize: 11.5 }}
@@ -1708,6 +1771,7 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
                 }
               >
                 <button
+                  type="button"
                   className={`seg-btn ${activeEdgeMode === "era" ? "active" : ""}`}
                   onClick={() => setActiveEdgeMode("era")}
                   style={{ fontSize: 11.5 }}
@@ -1717,6 +1781,7 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
               </Tooltip>
               <Tooltip content="Connects nodes sharing overlapping subgenre & broad genre tags.">
                 <button
+                  type="button"
                   className={`seg-btn ${activeEdgeMode === "genre" ? "active" : ""}`}
                   onClick={() => setActiveEdgeMode("genre")}
                   style={{ fontSize: 11.5 }}
@@ -1729,10 +1794,12 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
             <div style={{ position: "relative" }}>
               <Search
                 size={12}
-                style={{ position: "absolute", left: 8, top: "50%", transform: "translateY(-50%)", color: "var(--text-muted)" }}
+                aria-hidden="true"
+                style={{ position: "absolute", left: 8, top: "50%", transform: "translateY(-50%)", color: "var(--ink-muted)" }}
               />
               <input
                 className="input graph-hud-search"
+                aria-label="Jump to node"
                 placeholder="Jump to node..."
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
@@ -1746,12 +1813,20 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
             </div>
 
             <button
-              className={`btn ${showTuningPopover ? "btn-primary" : ""}`}
+              type="button"
+              className="btn"
+              aria-pressed={showTuningPopover}
               onClick={() => {
                 setShowTuningPopover((v) => !v);
                 setShowClusterMenu(false);
               }}
-              style={{ padding: "4px 9px", fontSize: 11.5 }}
+              style={{
+                padding: "4px 9px",
+                fontSize: 11.5,
+                ...(showTuningPopover
+                  ? { background: "var(--accent-soft)", borderColor: "var(--accent-border)", color: "var(--accent)" }
+                  : {}),
+              }}
             >
               <SlidersHorizontal size={12} /> Tune
             </button>
@@ -1759,7 +1834,9 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
             {showLiveSpotify && (
               <Tooltip content="Sync fresh live Spotify snapshot">
                 <button
+                  type="button"
                   className="btn"
+                  aria-label="Sync fresh live Spotify snapshot"
                   onClick={() => setLiveRefreshNonce((n) => n + 1)}
                   disabled={loading}
                   style={{ padding: "4px 8px", fontSize: 11.5 }}
@@ -1777,8 +1854,7 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
                 display: "flex",
                 alignItems: "center",
                 gap: 4,
-                background: "rgba(8, 12, 18, 0.86)",
-                backdropFilter: "blur(12px)",
+                background: "rgba(21, 20, 18, 0.94)",
                 border: "1px solid var(--border-subtle)",
                 padding: "4px 10px",
                 borderRadius: 99,
@@ -1786,11 +1862,12 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
               }}
             >
               <button
+                type="button"
                 onClick={returnToFullGraph}
                 style={{
                   border: "none",
                   background: "transparent",
-                  color: "var(--text-muted)",
+                  color: "var(--ink-muted)",
                   cursor: "pointer",
                   padding: "1px 3px",
                   fontSize: 11.5,
@@ -1804,13 +1881,14 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
                 const isCurrent = realIdx === trailIndex;
                 return (
                   <React.Fragment key={`${tid}-${realIdx}`}>
-                    <span style={{ color: "var(--text-muted)" }}>›</span>
+                    <span style={{ color: "var(--ink-muted)" }}>›</span>
                     <button
+                      type="button"
                       onClick={() => jumpToTrailIndex(realIdx)}
                       style={{
                         border: "none",
                         background: "transparent",
-                        color: isCurrent ? "#1ed760" : "var(--text-secondary)",
+                        color: isCurrent ? "var(--accent)" : "var(--ink-secondary)",
                         fontWeight: isCurrent ? 700 : 500,
                         cursor: "pointer",
                         padding: "1px 3px",
@@ -1825,13 +1903,13 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
             </div>
           ) : (
             <div style={{ display: "flex", alignItems: "center", gap: 6, pointerEvents: "none" }}>
-              <span className="pill" style={{ background: "rgba(8,11,15,0.82)" }}>
-                <span className="mono" style={{ color: "var(--accent-emerald)" }}>{graphData?.stats.node_count ?? 0}</span> nodes
+              <span className="pill" style={{ background: "rgba(21, 20, 18, 0.92)" }}>
+                <span className="mono" style={{ color: "var(--accent)" }}>{graphData?.stats.node_count ?? 0}</span> nodes
               </span>
-              <span className="pill" style={{ background: "rgba(8,11,15,0.82)" }}>
+              <span className="pill" style={{ background: "rgba(21, 20, 18, 0.92)" }}>
                 <span className="mono" style={{ color: "var(--accent-cyan)" }}>{graphData?.stats.edge_count ?? 0}</span> edges
               </span>
-              {loading && <span className="pill pill-emerald">Updating...</span>}
+              {loading && <span className="pill pill-emerald">Updating…</span>}
             </div>
           )}
         {/* Collapsible Tune Popover */}
@@ -1839,8 +1917,7 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
           <div
             style={{
               width: 295,
-              background: "rgba(10, 15, 24, 0.96)",
-              backdropFilter: "blur(16px)",
+              background: "var(--bg-surface)",
               border: "1px solid var(--border-strong)",
               borderRadius: 12,
               padding: 14,
@@ -1849,11 +1926,18 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
               gap: 11,
               zIndex: 35,
               fontSize: 12,
+              boxShadow: "var(--shadow-popover)",
             }}
           >
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
               <strong>Graph Tuning</strong>
-              <button className="btn" style={{ padding: 3 }} onClick={() => setShowTuningPopover(false)}>
+              <button
+                type="button"
+                className="btn"
+                aria-label="Close Graph Tuning"
+                style={{ padding: 4 }}
+                onClick={() => setShowTuningPopover(false)}
+              >
                 <X size={12} />
               </button>
             </div>
@@ -1892,10 +1976,10 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
               </label>
             )}
             <div className="seg-control">
-              <button className={`seg-btn ${colorBy === "community" ? "active" : ""}`} onClick={() => setColorBy("community")}>
+              <button type="button" className={`seg-btn ${colorBy === "community" ? "active" : ""}`} onClick={() => setColorBy("community")}>
                 Ring: Cluster
               </button>
-              <button className={`seg-btn ${colorBy === "genre" ? "active" : ""}`} onClick={() => setColorBy("genre")}>
+              <button type="button" className={`seg-btn ${colorBy === "genre" ? "active" : ""}`} onClick={() => setColorBy("genre")}>
                 Ring: Genre
               </button>
             </div>
@@ -1912,8 +1996,7 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
                 alignItems: "center",
                 flexWrap: "wrap",
                 gap: 6,
-                background: "rgba(10, 15, 24, 0.86)",
-                backdropFilter: "blur(14px)",
+                background: "rgba(21, 20, 18, 0.94)",
                 border: "1px solid var(--border-subtle)",
                 borderRadius: 12,
                 padding: "6px 8px",
@@ -1922,35 +2005,48 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
           {viewMode !== "full" && (
             <>
               <button
+                type="button"
                 className="btn"
                 onClick={returnToFullGraph}
                 style={{ padding: "4px 9px", fontSize: 11.5 }}
                 title="Return to Full Graph (Esc)"
               >
-                <Compass size={12} color="#1ed760" /> Full Graph
+                <Compass size={12} color="var(--accent)" /> Full Graph
               </button>
               <button
+                type="button"
                 className="btn"
                 onClick={goBack}
                 disabled={!canGoBack}
                 style={{ padding: "4px 7px" }}
+                aria-label="Previous node in Trail"
                 title="Previous node in Trail (Alt+Left)"
               >
                 <ArrowLeft size={12} />
               </button>
               <button
+                type="button"
                 className="btn"
                 onClick={goForward}
                 disabled={!canGoForward}
                 style={{ padding: "4px 7px" }}
+                aria-label="Next node in Trail"
                 title="Next node in Trail (Alt+Right)"
               >
                 <ArrowRight size={12} />
               </button>
               <button
-                className={`btn ${showMinimap ? "btn-primary" : ""}`}
+                type="button"
+                className="btn"
+                aria-pressed={showMinimap}
                 onClick={toggleMinimap}
-                style={{ padding: "4px 8px", fontSize: 11.5 }}
+                style={{
+                  padding: "4px 8px",
+                  fontSize: 11.5,
+                  ...(showMinimap
+                    ? { background: "var(--accent-soft)", borderColor: "var(--accent-border)", color: "var(--accent)" }
+                    : {}),
+                }}
                 title={showMinimap ? "Hide Minimap" : "Show Minimap"}
               >
                 <MapIcon size={12} /> Map
@@ -1966,32 +2062,49 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
             }
           >
             <button
-              className={`btn ${hoverAudio.enabled ? "btn-primary" : ""}`}
+              type="button"
+              className="btn"
+              aria-pressed={hoverAudio.enabled}
+              aria-label={hoverAudio.enabled ? "Mute graph audio previews" : "Enable graph audio previews"}
               onClick={hoverAudio.toggleEnabled}
-              style={{ padding: "4px 8px", fontSize: 11.5 }}
+              style={{
+                padding: "4px 8px",
+                fontSize: 11.5,
+                ...(hoverAudio.enabled
+                  ? { background: "var(--accent-soft)", borderColor: "var(--accent-border)", color: "var(--accent)" }
+                  : {}),
+              }}
             >
               {hoverAudio.enabled ? <Volume2 size={13} /> : <VolumeX size={13} />}
             </button>
           </Tooltip>
 
           <button
-            className={`btn ${showClusterMenu ? "btn-primary" : ""}`}
+            type="button"
+            className="btn"
+            aria-pressed={showClusterMenu}
             onClick={() => {
               setShowClusterMenu((v) => !v);
               setShowTuningPopover(false);
             }}
-            style={{ padding: "4px 9px", fontSize: 11.5 }}
+            style={{
+              padding: "4px 9px",
+              fontSize: 11.5,
+              ...(showClusterMenu
+                ? { background: "var(--accent-soft)", borderColor: "var(--accent-border)", color: "var(--accent)" }
+                : {}),
+            }}
           >
             <Layers size={12} /> Clusters ({graphData?.communities.length ?? 0})
           </button>
 
-          <button className="btn" onClick={() => zoomBy(1.22)} style={{ padding: 5 }} title="Zoom in">
+          <button type="button" className="btn" onClick={() => zoomBy(1.22)} style={{ padding: 5 }} aria-label="Zoom in" title="Zoom in">
             <ZoomIn size={13} />
           </button>
-          <button className="btn" onClick={() => zoomBy(0.82)} style={{ padding: 5 }} title="Zoom out">
+          <button type="button" className="btn" onClick={() => zoomBy(0.82)} style={{ padding: 5 }} aria-label="Zoom out" title="Zoom out">
             <ZoomOut size={13} />
           </button>
-          <button className="btn" onClick={resetCamera} style={{ padding: 5 }} title="Reset camera">
+          <button type="button" className="btn" onClick={resetCamera} style={{ padding: 5 }} aria-label="Reset camera" title="Reset camera">
             <Maximize2 size={13} />
           </button>
         </div>
@@ -2022,13 +2135,12 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
                   width: 318,
                   padding: 13,
                   borderRadius: 14,
-                  background: "rgba(10, 15, 24, 0.96)",
-                  backdropFilter: "blur(18px)",
+                  background: "var(--bg-surface)",
                   border:
                     ps.status === "playing"
-                      ? "1px solid rgba(30, 215, 96, 0.55)"
+                      ? "1px solid var(--accent-border)"
                       : "1px solid var(--border-strong)",
-                  boxShadow: "0 16px 38px rgba(0,0,0,0.6)",
+                  boxShadow: "var(--shadow-popover)",
                   display: "flex",
                   flexDirection: "column",
                   gap: 11,
@@ -2046,16 +2158,18 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
                       fontWeight: 700,
                       textTransform: "uppercase",
                       letterSpacing: "0.07em",
-                      color: ps.status === "playing" ? "#1ed760" : "var(--text-secondary)",
+                      color: ps.status === "playing" ? "var(--accent)" : "var(--ink-secondary)",
                     }}
                   >
                     <Music2 size={11} />
                     {ps.status === "playing" ? "Now Playing" : ps.status === "paused" ? "Paused" : "Snippet Ended"} · {contextLabel}
                   </span>
                   <button
+                    type="button"
                     className="btn"
                     onClick={() => setAudioPillExpanded(false)}
                     style={{ padding: "3px 5px" }}
+                    aria-label="Collapse audio player"
                     title="Collapse player"
                   >
                     <ChevronUp size={13} />
@@ -2073,7 +2187,7 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
                         height: 56,
                         borderRadius: 10,
                         objectFit: "cover",
-                        border: "1px solid rgba(255,255,255,0.12)",
+                        border: "1px solid var(--border-subtle)",
                         flexShrink: 0,
                       }}
                     />
@@ -2083,13 +2197,13 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
                         width: 56,
                         height: 56,
                         borderRadius: 10,
-                        background: "rgba(30,215,96,0.14)",
+                        background: "var(--accent-soft)",
                         display: "grid",
                         placeItems: "center",
                         flexShrink: 0,
                       }}
                     >
-                      <Disc3 size={24} color="#1ed760" />
+                      <Disc3 size={24} color="var(--accent)" />
                     </div>
                   )}
                   <div style={{ minWidth: 0, flex: 1 }}>
@@ -2098,8 +2212,8 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
                         style={{
                           fontWeight: 700,
                           fontSize: 14,
-                          fontFamily: "var(--font-display)",
-                          color: "#fff",
+                          fontFamily: "var(--font-sans)",
+                          color: "var(--ink-primary)",
                           overflow: "hidden",
                           textOverflow: "ellipsis",
                           whiteSpace: "nowrap",
@@ -2114,8 +2228,8 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
                             fontWeight: 800,
                             padding: "1px 4px",
                             borderRadius: 4,
-                            background: "rgba(148,163,184,0.22)",
-                            color: "#e2e8f0",
+                            background: "rgba(245, 241, 234, 0.14)",
+                            color: "var(--ink-primary)",
                             flexShrink: 0,
                           }}
                         >
@@ -2127,7 +2241,7 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
                       <div
                         style={{
                           fontSize: 12,
-                          color: "var(--text-secondary)",
+                          color: "var(--ink-secondary)",
                           overflow: "hidden",
                           textOverflow: "ellipsis",
                           whiteSpace: "nowrap",
@@ -2141,7 +2255,7 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
                       <div
                         style={{
                           fontSize: 11,
-                          color: "var(--text-muted)",
+                          color: "var(--ink-muted)",
                           overflow: "hidden",
                           textOverflow: "ellipsis",
                           whiteSpace: "nowrap",
@@ -2158,34 +2272,21 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
 
                 {/* Scrubber + Playback controls */}
                 <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-                  <div
-                    onClick={(e) => {
-                      const rect = e.currentTarget.getBoundingClientRect();
-                      const frac = (e.clientX - rect.left) / Math.max(1, rect.width);
-                      hoverAudio.seekToFraction(frac);
-                    }}
-                    style={{
-                      height: 6,
-                      borderRadius: 99,
-                      background: "rgba(148,163,184,0.2)",
-                      overflow: "hidden",
-                      cursor: "pointer",
-                    }}
-                    title="Seek preview"
-                  >
-                    <div
-                      style={{
-                        width: `${Math.min(100, Math.max(0, ps.previewProgress))}%`,
-                        height: "100%",
-                        background: "linear-gradient(90deg, #1ed760, #38bdf8)",
-                        transition: "width 0.15s linear",
-                      }}
-                    />
-                  </div>
-                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", fontSize: 10.5, color: "var(--text-muted)" }}>
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    step={1}
+                    value={Math.min(100, Math.max(0, Math.round(ps.previewProgress)))}
+                    onChange={(e) => hoverAudio.seekToFraction(Number(e.target.value) / 100)}
+                    aria-label="Audio preview position"
+                    style={{ width: "100%", accentColor: "var(--accent)", cursor: "pointer" }}
+                  />
+                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", fontSize: 10.5, color: "var(--ink-muted)" }}>
                     <span className="mono">{fmtSec(ps.previewCurrentSec) ?? "0:00"}</span>
                     <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
                       <button
+                        type="button"
                         className="btn btn-primary"
                         onClick={hoverAudio.togglePlayPause}
                         style={{ padding: "4px 10px", fontSize: 11.5, borderRadius: 99 }}
@@ -2205,9 +2306,11 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
                         )}
                       </button>
                       <button
+                        type="button"
                         className="btn"
                         onClick={hoverAudio.toggleEnabled}
                         style={{ padding: "4px 8px", fontSize: 11.5, borderRadius: 99 }}
+                        aria-label="Mute graph audio previews"
                         title="Mute graph audio previews"
                       >
                         <VolumeX size={12} />
@@ -2257,88 +2360,104 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
             );
           }
 
+          const canExpand = ps.status !== "loading" && ps.status !== "blocked";
           return (
             <div
               onMouseEnter={() => setAudioPillHovered(true)}
               onMouseLeave={() => setAudioPillHovered(false)}
-              onClick={() => {
-                if (ps.status !== "loading" && ps.status !== "blocked") {
-                  setAudioPillExpanded(true);
-                  setShowClusterMenu(false);
-                }
-              }}
               style={{
                 position: "relative",
                 display: "flex",
                 alignItems: "center",
-                gap: 8,
-                padding: "5px 10px 7px 8px",
+                gap: 6,
+                padding: "4px 8px 6px 8px",
                 borderRadius: 999,
-                background: "rgba(9, 15, 24, 0.93)",
-                backdropFilter: "blur(14px)",
+                background: "rgba(21, 20, 18, 0.96)",
                 border:
                   ps.status === "playing"
-                    ? "1px solid rgba(30, 215, 96, 0.55)"
-                    : "1px solid rgba(148, 163, 184, 0.32)",
-                boxShadow: "0 10px 26px rgba(0,0,0,0.48)",
+                    ? "1px solid var(--accent-border)"
+                    : "1px solid var(--border-strong)",
+                boxShadow: "var(--shadow-popover)",
                 fontSize: 11.5,
                 maxWidth: 335,
-                cursor: ps.status !== "loading" && ps.status !== "blocked" ? "pointer" : "default",
                 overflow: "hidden",
                 zIndex: 24,
               }}
-              title={ps.status !== "loading" && ps.status !== "blocked" ? "Click to expand track details & Spotify link" : undefined}
             >
-              {ps.albumImageUrl ? (
-                <img
-                  src={ps.albumImageUrl}
-                  alt={ps.trackTitle || ""}
-                  style={{ width: 22, height: 22, borderRadius: "50%", objectFit: "cover", flexShrink: 0 }}
-                />
-              ) : (
-                <Music2
-                  size={14}
-                  color={ps.status === "playing" ? "#1ed760" : "#94a3b8"}
-                  style={{ flexShrink: 0 }}
-                />
-              )}
+              <button
+                type="button"
+                disabled={!canExpand}
+                onClick={() => {
+                  if (canExpand) {
+                    setAudioPillExpanded(true);
+                    setShowClusterMenu(false);
+                  }
+                }}
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 8,
+                  minWidth: 0,
+                  flex: 1,
+                  border: "none",
+                  background: "transparent",
+                  padding: 0,
+                  color: "inherit",
+                  font: "inherit",
+                  textAlign: "start",
+                  cursor: canExpand ? "pointer" : "default",
+                }}
+                title={canExpand ? "Expand track details & Spotify link" : undefined}
+              >
+                {ps.albumImageUrl ? (
+                  <img
+                    src={ps.albumImageUrl}
+                    alt={ps.trackTitle || ""}
+                    style={{ width: 22, height: 22, borderRadius: "50%", objectFit: "cover", flexShrink: 0 }}
+                  />
+                ) : (
+                  <Music2
+                    size={14}
+                    color={ps.status === "playing" ? "var(--accent)" : "var(--ink-muted)"}
+                    style={{ flexShrink: 0 }}
+                  />
+                )}
 
-              <div style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", flex: 1 }}>
-                {ps.status === "loading" && (
-                  <span style={{ color: "var(--text-secondary)" }}>
-                    Loading preview for <strong>{ps.nodeLabel}</strong>…
-                  </span>
-                )}
-                {(ps.status === "playing" || ps.status === "paused" || ps.status === "ended") && (
-                  <>
-                    <span style={{ color: ps.status === "playing" ? "#1ed760" : "#e2e8f0", fontWeight: 700 }}>
-                      {ps.trackTitle}
+                <span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", flex: 1 }}>
+                  {ps.status === "loading" && (
+                    <span style={{ color: "var(--ink-secondary)" }}>
+                      Loading preview for <strong>{ps.nodeLabel}</strong>…
                     </span>
-                    {ps.artistName && (
-                      <span style={{ color: "var(--text-secondary)" }}> — {ps.artistName}</span>
-                    )}
-                    {nodeType === "genre" && ps.nodeLabel && (
-                      <span style={{ color: "var(--text-muted)" }}> ({ps.nodeLabel})</span>
-                    )}
-                  </>
-                )}
-                {ps.status === "blocked" && (
-                  <span style={{ color: "#fbbf24" }}>Click anywhere to unlock audio previews</span>
-                )}
-              </div>
+                  )}
+                  {(ps.status === "playing" || ps.status === "paused" || ps.status === "ended") && (
+                    <>
+                      <span style={{ color: ps.status === "playing" ? "var(--accent)" : "var(--ink-primary)", fontWeight: 700 }}>
+                        {ps.trackTitle}
+                      </span>
+                      {ps.artistName && (
+                        <span style={{ color: "var(--ink-secondary)" }}> — {ps.artistName}</span>
+                      )}
+                      {nodeType === "genre" && ps.nodeLabel && (
+                        <span style={{ color: "var(--ink-muted)" }}> ({ps.nodeLabel})</span>
+                      )}
+                    </>
+                  )}
+                  {ps.status === "blocked" && (
+                    <span style={{ color: "var(--accent-amber)" }}>Click anywhere to unlock audio previews</span>
+                  )}
+                </span>
+              </button>
 
               {(ps.status === "playing" || ps.status === "paused" || ps.status === "ended") && (
                 <div style={{ display: "flex", alignItems: "center", gap: 4, flexShrink: 0 }}>
                   <button
                     type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      hoverAudio.togglePlayPause();
-                    }}
+                    onClick={hoverAudio.togglePlayPause}
+                    aria-label={ps.status === "playing" ? "Pause preview" : ps.status === "ended" ? "Replay preview" : "Play preview"}
                     style={{
                       border: "none",
-                      background: "rgba(255,255,255,0.08)",
-                      color: "#fff",
+                      background: "rgba(245, 241, 234, 0.1)",
+                      color: "var(--ink-primary)",
                       width: 22,
                       height: 22,
                       borderRadius: "50%",
@@ -2356,7 +2475,25 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
                       <Play size={10} />
                     )}
                   </button>
-                  <ChevronDown size={13} color="#94a3b8" />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAudioPillExpanded(true);
+                      setShowClusterMenu(false);
+                    }}
+                    aria-label="Expand audio preview details"
+                    style={{
+                      border: "none",
+                      background: "transparent",
+                      color: "var(--ink-muted)",
+                      padding: 2,
+                      display: "grid",
+                      placeItems: "center",
+                      cursor: "pointer",
+                    }}
+                  >
+                    <ChevronDown size={13} />
+                  </button>
                 </div>
               )}
 
@@ -2369,14 +2506,14 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
                     right: 0,
                     bottom: 0,
                     height: 2,
-                    background: "rgba(255,255,255,0.08)",
+                    background: "rgba(245, 241, 234, 0.08)",
                   }}
                 >
                   <div
                     style={{
                       width: `${Math.min(100, Math.max(0, ps.previewProgress))}%`,
                       height: "100%",
-                      background: "#1ed760",
+                      background: "var(--accent)",
                       transition: "width 0.15s linear",
                     }}
                   />
@@ -2393,8 +2530,7 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
               width: 265,
               maxHeight: 330,
               overflowY: "auto",
-              background: "rgba(10, 15, 24, 0.96)",
-              backdropFilter: "blur(16px)",
+              background: "var(--bg-surface)",
               border: "1px solid var(--border-strong)",
               borderRadius: 12,
               padding: 10,
@@ -2402,6 +2538,7 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
               flexDirection: "column",
               gap: 5,
               zIndex: 35,
+              boxShadow: "var(--shadow-popover)",
             }}
           >
             {(graphData?.communities || []).map((c) => {
@@ -2410,6 +2547,7 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
               return (
                 <button
                   key={c.id}
+                  type="button"
                   onClick={() => {
                     focusCluster(active ? null : c.id);
                     setShowClusterMenu(false);
@@ -2421,8 +2559,8 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
                     padding: "7px 9px",
                     borderRadius: 8,
                     border: active ? `1px solid ${col}` : "1px solid transparent",
-                    background: active ? `${col}22` : "rgba(255,255,255,0.03)",
-                    color: "var(--text-primary)",
+                    background: active ? `${col}22` : "rgba(245, 241, 234, 0.03)",
+                    color: "var(--ink-primary)",
                     cursor: "pointer",
                     fontSize: 12,
                   }}
@@ -2431,7 +2569,7 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
                     <span style={{ width: 8, height: 8, borderRadius: 99, background: col, flexShrink: 0 }} />
                     <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{c.name}</span>
                   </span>
-                  <span className="mono" style={{ color: "var(--text-muted)", fontSize: 11 }}>{c.size}</span>
+                  <span className="mono" style={{ color: "var(--ink-muted)", fontSize: 11 }}>{c.size}</span>
                 </button>
               );
             })}
@@ -2440,7 +2578,7 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
           </div>
         </div>
 
-        {/* Q12A: Floating Bottom-Left Year Scrubber Pill in Full Graph (Static Export only) */}
+        {/* Floating Bottom-Left Year Scrubber Pill in Full Graph (Static Export only) */}
         {viewMode === "full" && hasYears && (
           <div
             style={{
@@ -2452,15 +2590,15 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
               gap: 9,
               padding: "6px 12px",
               borderRadius: 999,
-              background: "rgba(10, 15, 24, 0.88)",
-              backdropFilter: "blur(14px)",
-              border: "1px solid rgba(30, 215, 96, 0.28)",
-              boxShadow: "0 8px 24px rgba(0,0,0,0.45)",
+              background: "rgba(21, 20, 18, 0.94)",
+              border: "1px solid var(--accent-border)",
+              boxShadow: "var(--shadow-popover)",
               zIndex: 20,
             }}
           >
             <Tooltip content="Step through your listening history year-by-year. Drag leftmost for All Years.">
               <button
+                type="button"
                 className="btn btn-primary"
                 style={{ padding: "4px 10px", fontSize: 11.5, borderRadius: 999 }}
                 onClick={() => {
@@ -2476,6 +2614,7 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
             </Tooltip>
             <input
               type="range"
+              aria-label="Graph year scrubber"
               min={0}
               max={availableYears.length}
               value={playbackYear === null ? 0 : availableYears.indexOf(playbackYear) + 1}
@@ -2484,9 +2623,9 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
                 setIsPlaying(false);
                 setPlaybackYear(v === 0 ? null : availableYears[v - 1]);
               }}
-              style={{ width: 120 }}
+              style={{ width: 120, accentColor: "var(--accent)" }}
             />
-            <span className="mono" style={{ color: "#1ed760", fontWeight: 700, fontSize: 12, minWidth: 52 }}>
+            <span className="mono" style={{ color: "var(--accent)", fontWeight: 700, fontSize: 12, minWidth: 52 }}>
               {playbackYear ?? "All Yrs"}
             </span>
           </div>
@@ -2500,18 +2639,19 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
               bottom: 14,
               right: 14,
               fontSize: 11,
-              color: "var(--text-muted)",
+              color: "var(--ink-muted)",
               pointerEvents: "none",
-              background: "rgba(8,11,15,0.74)",
+              background: "rgba(21, 20, 18, 0.86)",
               padding: "4px 9px",
               borderRadius: 7,
+              border: "1px solid var(--border-subtle)",
             }}
           >
             Click any node for Focus View · Click edges to jump in · Drag to explore
           </div>
         )}
 
-        {/* Toggleable Compact PiP Minimap (bottom-left above the bottom deck during Focus / Cluster) */}
+        {/* Toggleable Compact PiP Minimap (anchored bottom-right of canvas) */}
         {viewMode !== "full" && showMinimap && (
           <button
             type="button"
@@ -2519,16 +2659,15 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
             title="Click minimap to return to Full Graph"
             style={{
               position: "absolute",
-              bottom: minimapBottomOffset,
-              left: 14,
+              bottom: 14,
+              right: 14,
               padding: 0,
-              background: "rgba(8, 12, 18, 0.92)",
-              border: "1px solid rgba(56, 189, 248, 0.38)",
+              background: "rgba(21, 20, 18, 0.94)",
+              border: "1px solid var(--border-strong)",
               borderRadius: 10,
               overflow: "hidden",
               cursor: "pointer",
-              boxShadow: "0 10px 26px rgba(0,0,0,0.55)",
-              transition: "bottom 0.18s ease",
+              boxShadow: "var(--shadow-popover)",
               zIndex: 20,
             }}
           >
@@ -2537,8 +2676,9 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
                 padding: "3px 8px",
                 fontSize: 9.5,
                 fontWeight: 700,
-                color: "#38bdf8",
-                background: "rgba(56, 189, 248, 0.1)",
+                color: "var(--ink-secondary)",
+                background: "rgba(245, 241, 234, 0.04)",
+                borderBottom: "1px solid var(--border-subtle)",
                 display: "flex",
                 alignItems: "center",
                 justifyContent: "space-between",
@@ -2547,7 +2687,7 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
               <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
                 <MapIcon size={10} /> Full Graph
               </span>
-              <span style={{ opacity: 0.8 }}>Exit</span>
+              <span style={{ color: "var(--accent)" }}>Exit</span>
             </div>
             <canvas ref={minimapRef} style={{ width: 148, height: 96, display: "block" }} />
           </button>
@@ -2561,125 +2701,209 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
               left: Math.min(Math.max(12, hoveredEdge.screenX + 14), (containerRef.current?.clientWidth || 700) - 245),
               top: Math.max(60, hoveredEdge.screenY - 56),
               pointerEvents: "none",
-              background: "rgba(9, 14, 22, 0.96)",
-              border: `1px solid ${hoveredEdge.isCrossLink ? "rgba(56,189,248,0.55)" : viewMode === "focus" ? `${accent}88` : "rgba(30,215,96,0.5)"}`,
+              background: "var(--bg-surface)",
+              border: `1px solid ${hoveredEdge.isCrossLink ? "rgba(93,169,233,0.55)" : viewMode === "focus" ? `${accent}88` : "var(--accent-border)"}`,
               borderRadius: 10,
               padding: "8px 11px",
               fontSize: 11.5,
-              boxShadow: "0 10px 24px rgba(0,0,0,0.5)",
+              boxShadow: "var(--shadow-popover)",
               zIndex: 30,
               maxWidth: 235,
             }}
           >
-            <div style={{ fontWeight: 700, color: "#fff" }}>
+            <div style={{ fontWeight: 700, color: "var(--ink-primary)" }}>
               {hoveredEdge.sourceLabel} ↔ {hoveredEdge.targetLabel}
             </div>
-            <div style={{ color: hoveredEdge.isCrossLink ? "#38bdf8" : viewMode === "focus" ? accent : "#1ed760", fontSize: 11, marginTop: 2 }}>
+            <div style={{ color: hoveredEdge.isCrossLink ? "var(--accent-cyan)" : viewMode === "focus" ? readableAccent : "var(--accent)", fontSize: 11, marginTop: 2 }}>
               {hoveredEdge.isCrossLink ? "Neighbor Cross-Link · " : ""}
               {hoveredEdge.context} · {Math.round(hoveredEdge.weight * 100)}%
             </div>
-            <div style={{ color: "var(--text-muted)", fontSize: 10.5, marginTop: 3 }}>
+            <div style={{ color: "var(--ink-muted)", fontSize: 10.5, marginTop: 3 }}>
               {viewMode === "focus" && !hoveredEdge.isCrossLink
                 ? `Click edge to traverse to ${hoveredEdge.targetLabel}`
                 : "Click edge to focus nearest node"}
             </div>
           </div>
         )}
+      </div>
 
-        {/* ── SLIDE-UP HORIZONTAL BOTTOM GRAPH INSPECTOR DECK ── */}
-        {focusedNode && (
-          <div
-            style={{
-              position: "absolute",
-              left: 14,
-              right: 14,
-              bottom: 14,
-              height: deckCollapsed ? 58 : deckExpandedHeight,
-              background: "rgba(11, 16, 25, 0.94)",
-              backdropFilter: "blur(18px)",
-              border: `1px solid ${accent}66`,
-              borderRadius: 14,
-              boxShadow: "0 -12px 36px rgba(0,0,0,0.6)",
-              display: "flex",
-              flexDirection: "column",
-              overflow: "hidden",
-              transition: "height 0.18s ease",
-              zIndex: 25,
-            }}
-          >
-            {/* Deck Header */}
+      {/* ── RIGHT RAIL DOCKED GRAPH INSPECTOR (Listening Booth + Right Rail) ── */}
+      {focusedNode && (
+        <aside
+          className="graph-inspector-rail"
+          aria-label={`${focusedNode.label} inspector`}
+          style={{
+            width: deckCollapsed ? 48 : "clamp(296px, 30vw, 356px)",
+            flexShrink: 0,
+            background: "var(--bg-surface)",
+            borderLeft: "1px solid var(--border-subtle)",
+            display: "flex",
+            flexDirection: "column",
+            overflow: "hidden",
+            overscrollBehavior: "contain",
+            zIndex: 25,
+          }}
+        >
+          {deckCollapsed ? (
             <div
               style={{
                 display: "flex",
+                flexDirection: "column",
                 alignItems: "center",
-                justifyContent: "space-between",
-                gap: 12,
-                padding: "9px 14px",
-                borderBottom: deckCollapsed ? "none" : "1px solid var(--border-subtle)",
-                flexShrink: 0,
+                gap: 10,
+                padding: "10px 6px",
+                height: "100%",
               }}
             >
-              <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
-                {focusedNode.image_url ? (
-                  <img
-                    src={focusedNode.image_url}
-                    alt={focusedNode.label}
-                    style={{ width: 38, height: 38, borderRadius: "50%", objectFit: "cover", border: `2px solid ${accent}`, flexShrink: 0 }}
-                  />
-                ) : (
-                  <div
-                    style={{
-                      width: 38,
-                      height: 38,
-                      borderRadius: "50%",
-                      background: accent,
-                      display: "grid",
-                      placeItems: "center",
-                      fontWeight: 800,
-                      fontSize: 13,
-                      flexShrink: 0,
-                    }}
-                  >
-                    {focusedNode.label.slice(0, 2).toUpperCase()}
+              <button
+                type="button"
+                className="btn"
+                onClick={() => setDeckCollapsed(false)}
+                style={{ padding: 6 }}
+                aria-label="Expand inspector rail"
+                title="Expand inspector rail"
+              >
+                <ChevronLeft size={14} />
+              </button>
+              {focusedNode.image_url ? (
+                <img
+                  src={focusedNode.image_url}
+                  alt={focusedNode.label}
+                  style={{ width: 32, height: 32, borderRadius: "50%", objectFit: "cover", border: `2px solid ${accent}` }}
+                />
+              ) : (
+                <div
+                  style={{
+                    width: 32,
+                    height: 32,
+                    borderRadius: "50%",
+                    background: accent,
+                    color: "#0e0d0c",
+                    display: "grid",
+                    placeItems: "center",
+                    fontWeight: 800,
+                    fontSize: 11,
+                  }}
+                >
+                  {focusedNode.label.slice(0, 2).toUpperCase()}
+                </div>
+              )}
+              <button
+                type="button"
+                className="btn"
+                onClick={returnToFullGraph}
+                style={{ padding: 6, marginTop: "auto" }}
+                aria-label="Close Focus View"
+                title="Close Focus View (Esc)"
+              >
+                <X size={14} />
+              </button>
+            </div>
+          ) : (
+            <>
+              {/* Right Rail Header */}
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "flex-start",
+                  justifyContent: "space-between",
+                  gap: 10,
+                  padding: "12px 14px 10px",
+                  borderBottom: "1px solid var(--border-subtle)",
+                  flexShrink: 0,
+                }}
+              >
+                <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0, flex: 1 }}>
+                  {focusedNode.image_url ? (
+                    <img
+                      src={focusedNode.image_url}
+                      alt={focusedNode.label}
+                      style={{ width: 42, height: 42, borderRadius: "50%", objectFit: "cover", border: `2px solid ${accent}`, flexShrink: 0 }}
+                    />
+                  ) : (
+                    <div
+                      style={{
+                        width: 42,
+                        height: 42,
+                        borderRadius: "50%",
+                        background: accent,
+                        color: "#0e0d0c",
+                        display: "grid",
+                        placeItems: "center",
+                        fontWeight: 800,
+                        fontSize: 13,
+                        flexShrink: 0,
+                      }}
+                    >
+                      {focusedNode.label.slice(0, 2).toUpperCase()}
+                    </div>
+                  )}
+                  <div style={{ minWidth: 0, flex: 1 }}>
+                    <div
+                      style={{
+                        fontWeight: 700,
+                        fontSize: 15,
+                        color: "var(--ink-primary)",
+                        overflow: "hidden",
+                        textOverflow: "ellipsis",
+                        whiteSpace: "nowrap",
+                      }}
+                    >
+                      {focusedNode.label}
+                    </div>
+                    <div style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 4, flexWrap: "wrap" }}>
+                      {focusedNode.primary_genre && (
+                        <span className="pill" style={{ fontSize: 10.5 }}>{focusedNode.primary_genre}</span>
+                      )}
+                      <span
+                        className="pill mono"
+                        style={{
+                          fontSize: 10.5,
+                          background: `${accent}20`,
+                          borderColor: `${accent}55`,
+                          color: readableAccent,
+                        }}
+                      >
+                        {focusedNode.plays.toLocaleString()} {showLiveSpotify ? "score" : "plays"}
+                      </span>
+                    </div>
                   </div>
-                )}
-                <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0, flexWrap: "wrap" }}>
-                  <span
-                    style={{
-                      fontWeight: 700,
-                      fontSize: 15,
-                      fontFamily: "var(--font-display)",
-                      overflow: "hidden",
-                      textOverflow: "ellipsis",
-                      whiteSpace: "nowrap",
-                    }}
+                </div>
+
+                <div style={{ display: "flex", alignItems: "center", gap: 4, flexShrink: 0 }}>
+                  <button
+                    type="button"
+                    className="btn"
+                    onClick={() => setDeckCollapsed(true)}
+                    style={{ padding: 6 }}
+                    aria-label="Collapse inspector rail"
+                    title="Collapse inspector rail"
                   >
-                    {focusedNode.label}
-                  </span>
-                  <span className="pill" style={{ fontSize: 10 }}>{focusedNode.sublabel}</span>
-                  <span
-                    className="pill"
-                    style={{
-                      fontSize: 10,
-                      background: `${accent}22`,
-                      borderColor: `${accent}66`,
-                      color: accent,
-                    }}
+                    <ChevronRight size={14} />
+                  </button>
+                  <button
+                    type="button"
+                    className="btn"
+                    onClick={returnToFullGraph}
+                    style={{ padding: 6 }}
+                    aria-label="Close Focus View"
+                    title="Close Focus View (Esc)"
                   >
-                    {focusedNode.plays.toLocaleString()} {showLiveSpotify ? "score" : "plays"}
-                  </span>
+                    <X size={14} />
+                  </button>
                 </div>
               </div>
 
-              <div style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0 }}>
-                <div className="seg-control">
+              {/* Right Rail Tabs */}
+              <div style={{ padding: "8px 14px", borderBottom: "1px solid var(--border-subtle)", flexShrink: 0 }}>
+                <div className="seg-control" style={{ width: "100%", display: "grid", gridTemplateColumns: "1fr 1fr 1fr" }}>
                   {(
                     [
-                      { id: "connections", label: `Connections (${focusedNeighbors.length})`, icon: GitBranch },
+                      { id: "connections", label: `Links (${focusedNeighbors.length})`, icon: GitBranch },
                       { id: "timeline", label: "Timeline", icon: TrendingUp },
                       {
                         id: "info",
-                        label: `${nodeType === "genre" ? "Genre" : nodeType === "track" ? "Track" : "Artist"} Info`,
+                        label: `${nodeType === "genre" ? "Genre" : nodeType === "track" ? "Track" : "Artist"}`,
                         icon: BookOpen,
                       },
                     ] as { id: InspectorTab; label: string; icon: React.ElementType }[]
@@ -2689,21 +2913,19 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
                     return (
                       <button
                         key={t.id}
+                        type="button"
                         className={`seg-btn ${isActiveTab ? "active" : ""}`}
-                        onClick={() => {
-                          setInspectorTab(t.id);
-                          setDeckCollapsed(false);
-                        }}
+                        onClick={() => setInspectorTab(t.id)}
                         style={{
                           display: "inline-flex",
                           alignItems: "center",
+                          justifyContent: "center",
                           gap: 5,
                           fontSize: 11.5,
                           ...(isActiveTab
                             ? {
-                                background: `${accent}26`,
-                                color: accent,
-                                borderColor: `${accent}66`,
+                                background: `${accent}22`,
+                                color: readableAccent,
                                 boxShadow: `inset 0 0 0 1px ${accent}55`,
                               }
                             : {}),
@@ -2714,31 +2936,12 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
                     );
                   })}
                 </div>
-
-                <button
-                  className="btn"
-                  onClick={() => setDeckCollapsed((c) => !c)}
-                  style={{ padding: "5px 8px" }}
-                  title={deckCollapsed ? "Expand inspector deck" : "Collapse inspector deck"}
-                >
-                  {deckCollapsed ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
-                </button>
-                <button
-                  className="btn"
-                  onClick={returnToFullGraph}
-                  style={{ padding: "5px 8px" }}
-                  title="Close Focus View (Esc)"
-                >
-                  <X size={14} />
-                </button>
               </div>
-            </div>
 
-            {/* Deck Body */}
-            {!deckCollapsed && (
-              <div style={{ flex: 1, padding: "12px 14px", overflow: "hidden" }}>
+              {/* Right Rail Scrollable Body */}
+              <div style={{ flex: 1, padding: "12px 14px", overflowY: "auto", overscrollBehavior: "contain" }}>
                 {inspectorTab === "connections" && (
-                  <div style={{ display: "flex", gap: 10, overflowX: "auto", height: "100%", alignItems: "stretch", paddingBottom: 4 }}>
+                  <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
                     {focusedNeighbors.map((nb) => {
                       const target = nodeById.get(nb.neighborId);
                       if (!target) return null;
@@ -2746,70 +2949,62 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
                       return (
                         <button
                           key={nb.neighborId}
+                          type="button"
                           onClick={() => focusNode(nb.neighborId)}
                           style={{
-                            minWidth: 198,
-                            maxWidth: 218,
-                            flexShrink: 0,
-                            padding: 12,
-                            borderRadius: 11,
-                            background: "rgba(255,255,255,0.035)",
+                            width: "100%",
+                            padding: "10px 11px",
+                            borderRadius: 10,
+                            background: "rgba(245, 241, 234, 0.028)",
                             border: "1px solid var(--border-subtle)",
-                            color: "var(--text-primary)",
+                            color: "var(--ink-primary)",
                             cursor: "pointer",
                             display: "flex",
-                            flexDirection: "column",
-                            justifyContent: "space-between",
-                            textAlign: "left",
+                            alignItems: "center",
+                            gap: 10,
+                            textAlign: "start",
                           }}
                         >
-                          <div style={{ display: "flex", alignItems: "center", gap: 9 }}>
-                            {target.image_url ? (
-                              <img
-                                src={target.image_url}
-                                alt={target.label}
-                                style={{ width: 38, height: 38, borderRadius: "50%", objectFit: "cover", border: `2px solid ${tCol}`, flexShrink: 0 }}
-                              />
-                            ) : (
-                              <div
-                                style={{
-                                  width: 38,
-                                  height: 38,
-                                  borderRadius: "50%",
-                                  background: tCol,
-                                  display: "grid",
-                                  placeItems: "center",
-                                  fontWeight: 700,
-                                  fontSize: 12,
-                                  flexShrink: 0,
-                                }}
-                              >
-                                {target.label.slice(0, 2).toUpperCase()}
-                              </div>
-                            )}
-                            <div style={{ minWidth: 0 }}>
-                              <div style={{ fontWeight: 700, fontSize: 13, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                                {target.label}
-                              </div>
-                              <div style={{ fontSize: 11, color: "var(--text-muted)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                                {target.primary_genre}
-                              </div>
+                          {target.image_url ? (
+                            <img
+                              src={target.image_url}
+                              alt={target.label}
+                              style={{ width: 34, height: 34, borderRadius: "50%", objectFit: "cover", border: `2px solid ${tCol}`, flexShrink: 0 }}
+                            />
+                          ) : (
+                            <div
+                              style={{
+                                width: 34,
+                                height: 34,
+                                borderRadius: "50%",
+                                background: tCol,
+                                color: "#0e0d0c",
+                                display: "grid",
+                                placeItems: "center",
+                                fontWeight: 700,
+                                fontSize: 11,
+                                flexShrink: 0,
+                              }}
+                            >
+                              {target.label.slice(0, 2).toUpperCase()}
+                            </div>
+                          )}
+                          <div style={{ minWidth: 0, flex: 1 }}>
+                            <div style={{ fontWeight: 600, fontSize: 13, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                              {target.label}
+                            </div>
+                            <div style={{ fontSize: 11, color: "var(--ink-muted)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                              {nb.context} · {target.primary_genre}
                             </div>
                           </div>
-                          <div>
-                            <div style={{ fontSize: 11, color: "var(--text-secondary)", marginBottom: 6 }}>{nb.context}</div>
-                            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-                              <span className="mono" style={{ fontSize: 11, color: accent }}>
-                                {Math.round(nb.weight * 100)}% match
-                              </span>
-                              <span style={{ fontSize: 11, fontWeight: 600, color: accent }}>Walk Edge →</span>
-                            </div>
-                          </div>
+                          <span className="mono" style={{ fontSize: 11.5, color: readableAccent, fontWeight: 600, flexShrink: 0 }}>
+                            {Math.round(nb.weight * 100)}% →
+                          </span>
                         </button>
                       );
                     })}
                     {focusedNeighbors.length === 0 && (
-                      <div style={{ display: "flex", alignItems: "center", fontSize: 12.5, color: "var(--text-muted)" }}>
+                      <div style={{ fontSize: 12.5, color: "var(--ink-muted)", padding: "8px 2px", lineHeight: 1.5 }}>
                         No edges above current threshold ({minEdgeWeight.toFixed(2)}). Open <strong>Tune</strong> to lower Edge Min.
                       </div>
                     )}
@@ -2817,15 +3012,15 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
                 )}
 
                 {inspectorTab === "timeline" && (
-                  <div style={{ display: "grid", gridTemplateColumns: "1.6fr 1fr", gap: 16, height: "100%" }}>
-                    <div style={{ height: "100%", minHeight: 130 }}>
+                  <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+                    <div style={{ height: 175, minHeight: 150 }}>
                       {detailLoading ? (
-                        <div className="loading-state">Loading timeline...</div>
+                        <div className="loading-state">Loading timeline…</div>
                       ) : entityDetail && inspectorBuckets.length > 0 ? (
                         <InteractiveEntityTimeline
                           buckets={inspectorBuckets}
                           granularity={inspectorGranularity}
-                          accent={accent}
+                          accent={readableAccent}
                           gradientId="graphDeckTimelineGrad"
                           sliceState={timelineSliceState}
                           onChangeSliceState={setTimelineSliceState}
@@ -2839,12 +3034,12 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
                         >
                           <div style={{ fontWeight: 700, fontSize: 13.5 }}>
                             Live Window Momentum · Peak{" "}
-                            <span style={{ color: accent }}>{focusedNode.peak_month || "12m"}</span>
+                            <span style={{ color: readableAccent }}>{focusedNode.peak_month || "12m"}</span>
                           </div>
-                          <div style={{ fontSize: 12, color: "var(--text-secondary)" }}>
+                          <div style={{ fontSize: 12, color: "var(--ink-secondary)" }}>
                             Rank Score <span className="mono">{focusedNode.plays}</span> across your Spotify 12m / 6m / 4w windows.
                           </div>
-                          <div style={{ fontSize: 11.5, color: "var(--text-muted)" }}>
+                          <div style={{ fontSize: 11.5, color: "var(--ink-muted)" }}>
                             Not present in the currently selected static export slice.
                           </div>
                         </div>
@@ -2856,7 +3051,6 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
                         display: "flex",
                         flexDirection: "column",
                         gap: 6,
-                        overflowY: "auto",
                         opacity: inspectorSliceLoading ? 0.65 : 1,
                         transition: "opacity 140ms ease",
                       }}
@@ -2868,6 +3062,7 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
                             : `Top ${inspectorMetrics?.children_type === "artist" ? "Artists" : "Tracks"}`}
                         </span>
                         <button
+                          type="button"
                           className="btn"
                           style={{ padding: "3px 8px", fontSize: 11 }}
                           onClick={() => {
@@ -2899,17 +3094,17 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
                             flexWrap: "wrap",
                             alignItems: "center",
                             gap: 6,
-                            padding: "5px 8px",
-                            borderRadius: 7,
-                            background: inspectorActiveFilter ? `${accent}18` : "rgba(255,255,255,0.03)",
+                            padding: "6px 9px",
+                            borderRadius: 8,
+                            background: inspectorActiveFilter ? `${accent}18` : "rgba(245, 241, 234, 0.03)",
                             border: inspectorActiveFilter
                               ? `1px solid ${accent}44`
                               : "1px solid var(--border-subtle)",
                             fontSize: 11,
-                            color: "var(--text-secondary)",
+                            color: "var(--ink-secondary)",
                           }}
                         >
-                          <strong style={{ color: "#f8fafc" }}>
+                          <strong style={{ color: "var(--ink-primary)" }}>
                             {inspectorMetrics.plays.toLocaleString()} {inspectorMetrics.plays === 1 ? "play" : "plays"}
                           </strong>
                           <span>· {inspectorMetrics.hours}h</span>
@@ -2919,9 +3114,10 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
                       )}
 
                       {nodeType !== "track" &&
-                        (inspectorMetrics?.top_children || []).slice(0, 4).map((c) => (
-                          <div
+                        (inspectorMetrics?.top_children || []).slice(0, 6).map((c) => (
+                          <button
                             key={c.key}
+                            type="button"
                             onClick={() =>
                               onInspect({
                                 type: inspectorMetrics?.children_type || "track",
@@ -2930,20 +3126,26 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
                               })
                             }
                             style={{
+                              width: "100%",
                               display: "flex",
                               justifyContent: "space-between",
-                              padding: "5px 8px",
-                              borderRadius: 7,
-                              background: "rgba(255,255,255,0.03)",
+                              alignItems: "center",
+                              gap: 8,
+                              padding: "7px 9px",
+                              borderRadius: 8,
+                              border: "1px solid transparent",
+                              background: "rgba(245, 241, 234, 0.03)",
+                              color: "var(--ink-primary)",
                               fontSize: 12,
                               cursor: "pointer",
+                              textAlign: "start",
                             }}
                           >
                             <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{c.name}</span>
-                            <span className="mono" style={{ color: "var(--text-secondary)", marginLeft: 8 }}>
+                            <span className="mono" style={{ color: "var(--ink-secondary)", flexShrink: 0 }}>
                               {c.plays} · {c.hours}h
                             </span>
-                          </div>
+                          </button>
                         ))}
 
                       {!detailLoading &&
@@ -2957,7 +3159,7 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
                               justifyContent: "space-between",
                               gap: 8,
                               fontSize: 11.5,
-                              color: "var(--text-muted)",
+                              color: "var(--ink-muted)",
                               padding: "4px 2px",
                             }}
                           >
@@ -2976,7 +3178,7 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
                       {!detailLoading &&
                         !inspectorActiveFilter &&
                         (!inspectorMetrics || inspectorMetrics.top_children.length === 0) && (
-                          <div style={{ fontSize: 12, color: "var(--text-muted)" }}>
+                          <div style={{ fontSize: 12, color: "var(--ink-muted)" }}>
                             Active {focusedNode.first_year}–{focusedNode.last_year} · {focusedNode.degree} graph links.
                           </div>
                         )}
@@ -3000,15 +3202,16 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
                     neighborLabels={focusedNeighborLabels}
                     detail={entityDetail}
                     showLiveSpotify={showLiveSpotify}
-                    layout="horizontal"
-                    accent={accent}
+                    layout="vertical"
+                    accent={readableAccent}
                     onClickGenre={(g) => onInspect({ type: "genre", key: g })}
                   />
                 )}
               </div>
-            )}
-          </div>
-        )}
+            </>
+          )}
+        </aside>
+      )}
       </div>
     </div>
   );

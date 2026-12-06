@@ -11,6 +11,7 @@ import {
   YAxis,
 } from "recharts";
 import { api } from "../api";
+import { CHART_AXIS_TICK, CHART_GRID_STROKE, CHART_TOOLTIP_STYLE } from "../colors";
 import type {
   Dataset,
   GlobalFilters,
@@ -59,6 +60,8 @@ export const HabitsView: React.FC<HabitsViewProps> = ({
 }) => {
   const [data, setData] = useState<HabitsResponse | null>(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [retryNonce, setRetryNonce] = useState(0);
   const [hoveredCell, setHoveredCell] = useState<{ day: number; hour: number; plays: number; hours: number } | null>(
     null
   );
@@ -75,11 +78,12 @@ export const HabitsView: React.FC<HabitsViewProps> = ({
 
   useEffect(() => {
     if (!isActive || showLiveSpotify || showEmptyLast12mFallback) return;
-    const reqKey = JSON.stringify({ effectiveStaticFilters, cacheEpoch });
+    const reqKey = JSON.stringify({ effectiveStaticFilters, cacheEpoch, retryNonce });
     if (lastKeyRef.current === reqKey) return;
 
     let active = true;
     setLoading(true);
+    setError(null);
     api
       .getHabits(effectiveStaticFilters)
       .then((res) => {
@@ -88,13 +92,16 @@ export const HabitsView: React.FC<HabitsViewProps> = ({
           lastKeyRef.current = reqKey;
         }
       })
+      .catch((err: unknown) => {
+        if (active) setError(err instanceof Error ? err.message : "Unable to load listening habits.");
+      })
       .finally(() => {
         if (active) setLoading(false);
       });
     return () => {
       active = false;
     };
-  }, [effectiveStaticFilters, isActive, showLiveSpotify, showEmptyLast12mFallback, cacheEpoch]);
+  }, [effectiveStaticFilters, isActive, showLiveSpotify, showEmptyLast12mFallback, cacheEpoch, retryNonce]);
 
   const heatmapLookup = useMemo(() => {
     const map = new Map<string, { plays: number; hours: number }>();
@@ -146,11 +153,25 @@ export const HabitsView: React.FC<HabitsViewProps> = ({
     );
   }
 
+  if (error && !data) {
+    return (
+      <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+        {modeSwitcherBar}
+        <div className="error-banner" role="alert">
+          <span>Unable to load listening habits. {error}</span>
+          <button type="button" className="btn btn-primary" onClick={() => setRetryNonce((n) => n + 1)}>
+            Retry
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   if (loading && !data) {
     return (
       <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
         {modeSwitcherBar}
-        <div className="loading-state">Computing listening habits &amp; behavioral patterns...</div>
+        <div className="loading-state">Computing listening habits &amp; behavioral patterns…</div>
       </div>
     );
   }
@@ -220,21 +241,26 @@ export const HabitsView: React.FC<HabitsViewProps> = ({
                   const intensity = cell.hours / heatmapLookup.maxVal;
                   const bg =
                     cell.plays === 0
-                      ? "rgba(255,255,255,0.035)"
-                      : `rgba(30, 215, 96, ${(0.12 + intensity * 0.88).toFixed(2)})`;
+                      ? "rgba(245, 241, 234, 0.035)"
+                      : `rgba(52, 199, 123, ${(0.14 + intensity * 0.86).toFixed(2)})`;
                   return (
-                    <div
+                    <button
                       key={h}
+                      type="button"
+                      aria-label={`${dayLabel} ${String(h).padStart(2, "0")}:00 — ${cell.plays} plays, ${cell.hours} hours`}
                       onMouseEnter={() => setHoveredCell({ day: dIdx, hour: h, plays: cell.plays, hours: cell.hours })}
                       onMouseLeave={() => setHoveredCell(null)}
+                      onFocus={() => setHoveredCell({ day: dIdx, hour: h, plays: cell.plays, hours: cell.hours })}
+                      onBlur={() => setHoveredCell(null)}
                       style={{
                         height: 24,
+                        padding: 0,
                         borderRadius: 4,
                         background: bg,
                         border:
                           hoveredCell?.day === dIdx && hoveredCell?.hour === h
-                            ? "1px solid #fff"
-                            : "1px solid rgba(255,255,255,0.03)",
+                            ? "1px solid var(--ink-primary)"
+                            : "1px solid rgba(245, 241, 234, 0.04)",
                         cursor: "crosshair",
                       }}
                     />
@@ -260,20 +286,13 @@ export const HabitsView: React.FC<HabitsViewProps> = ({
           <div style={{ height: 240, width: "100%" }}>
             <ResponsiveContainer>
               <BarChart data={data.discovery}>
-                <CartesianGrid stroke="rgba(255,255,255,0.05)" vertical={false} />
-                <XAxis dataKey="year" tick={{ fill: "#94a3b8", fontSize: 11 }} />
-                <YAxis tick={{ fill: "#64748b", fontSize: 11 }} width={38} />
-                <Tooltip
-                  contentStyle={{
-                    background: "#0f1520",
-                    border: "1px solid rgba(255,255,255,0.14)",
-                    borderRadius: 10,
-                    fontSize: 12,
-                  }}
-                />
+                <CartesianGrid stroke={CHART_GRID_STROKE} vertical={false} />
+                <XAxis dataKey="year" tick={CHART_AXIS_TICK} />
+                <YAxis tick={CHART_AXIS_TICK} width={38} />
+                <Tooltip contentStyle={CHART_TOOLTIP_STYLE} />
                 <Legend wrapperStyle={{ fontSize: 11.5 }} />
-                <Bar dataKey="new_artists" name="New Artists" stackId="a" fill="#1ed760" radius={[0, 0, 0, 0]} />
-                <Bar dataKey="returning_artists" name="Returning" stackId="a" fill="#38bdf8" radius={[4, 4, 0, 0]} />
+                <Bar dataKey="new_artists" name="New Artists" stackId="a" fill="#34c77b" radius={[0, 0, 0, 0]} />
+                <Bar dataKey="returning_artists" name="Returning" stackId="a" fill="#5da9e9" radius={[4, 4, 0, 0]} />
               </BarChart>
             </ResponsiveContainer>
           </div>
@@ -289,20 +308,13 @@ export const HabitsView: React.FC<HabitsViewProps> = ({
           <div style={{ height: 240, width: "100%" }}>
             <ResponsiveContainer>
               <BarChart data={data.shuffle_by_year}>
-                <CartesianGrid stroke="rgba(255,255,255,0.05)" vertical={false} />
-                <XAxis dataKey="year" tick={{ fill: "#94a3b8", fontSize: 11 }} />
-                <YAxis tick={{ fill: "#64748b", fontSize: 11 }} width={42} />
-                <Tooltip
-                  contentStyle={{
-                    background: "#0f1520",
-                    border: "1px solid rgba(255,255,255,0.14)",
-                    borderRadius: 10,
-                    fontSize: 12,
-                  }}
-                />
+                <CartesianGrid stroke={CHART_GRID_STROKE} vertical={false} />
+                <XAxis dataKey="year" tick={CHART_AXIS_TICK} />
+                <YAxis tick={CHART_AXIS_TICK} width={42} />
+                <Tooltip contentStyle={CHART_TOOLTIP_STYLE} />
                 <Legend wrapperStyle={{ fontSize: 11.5 }} />
-                <Bar dataKey="intentional_plays" name="Intentional" stackId="b" fill="#a855f7" />
-                <Bar dataKey="shuffle_plays" name="Shuffle" stackId="b" fill="#f59e0b" radius={[4, 4, 0, 0]} />
+                <Bar dataKey="intentional_plays" name="Intentional" stackId="b" fill="#b48cf2" />
+                <Bar dataKey="shuffle_plays" name="Shuffle" stackId="b" fill="#e5a93b" radius={[4, 4, 0, 0]} />
               </BarChart>
             </ResponsiveContainer>
           </div>
@@ -321,18 +333,11 @@ export const HabitsView: React.FC<HabitsViewProps> = ({
           <div style={{ height: 210, width: "100%" }}>
             <ResponsiveContainer>
               <BarChart data={data.sessions.histogram}>
-                <CartesianGrid stroke="rgba(255,255,255,0.05)" vertical={false} />
-                <XAxis dataKey="bucket" tick={{ fill: "#94a3b8", fontSize: 11 }} />
-                <YAxis tick={{ fill: "#64748b", fontSize: 11 }} width={42} />
-                <Tooltip
-                  contentStyle={{
-                    background: "#0f1520",
-                    border: "1px solid rgba(255,255,255,0.14)",
-                    borderRadius: 10,
-                    fontSize: 12,
-                  }}
-                />
-                <Bar dataKey="sessions" fill="#38bdf8" radius={[5, 5, 0, 0]} />
+                <CartesianGrid stroke={CHART_GRID_STROKE} vertical={false} />
+                <XAxis dataKey="bucket" tick={CHART_AXIS_TICK} />
+                <YAxis tick={CHART_AXIS_TICK} width={42} />
+                <Tooltip contentStyle={CHART_TOOLTIP_STYLE} />
+                <Bar dataKey="sessions" fill="#5da9e9" radius={[5, 5, 0, 0]} />
               </BarChart>
             </ResponsiveContainer>
           </div>
@@ -345,30 +350,38 @@ export const HabitsView: React.FC<HabitsViewProps> = ({
               <p className="card-sub">Your highest single-day hours listened</p>
             </div>
           </div>
+          <div className="table-scroll">
           <table className="data-table">
             <thead>
               <tr>
                 <th>Date</th>
-                <th style={{ textAlign: "right" }}>Hours</th>
-                <th style={{ textAlign: "right" }}>Plays</th>
-                <th style={{ textAlign: "right" }}>Artists</th>
+                <th style={{ textAlign: "end" }}>Hours</th>
+                <th style={{ textAlign: "end" }}>Plays</th>
+                <th style={{ textAlign: "end" }}>Artists</th>
               </tr>
             </thead>
             <tbody>
-              {data.binge_days.slice(0, 7).map((d) => (
+              {data.binge_days.length === 0 ? (
+                <tr>
+                  <td colSpan={4} style={{ textAlign: "center", padding: "18px 10px", color: "var(--ink-muted)" }}>
+                    No listening days in this filter window.
+                  </td>
+                </tr>
+              ) : data.binge_days.slice(0, 7).map((d) => (
                 <tr key={d.day}>
                   <td className="mono">{d.day}</td>
-                  <td className="mono" style={{ textAlign: "right", color: "var(--accent-emerald)", fontWeight: 600 }}>
+                  <td className="mono" style={{ textAlign: "end", color: "var(--accent)", fontWeight: 600 }}>
                     {d.hours}h
                   </td>
-                  <td className="mono" style={{ textAlign: "right" }}>{d.plays}</td>
-                  <td className="mono" style={{ textAlign: "right", color: "var(--text-secondary)" }}>
+                  <td className="mono" style={{ textAlign: "end" }}>{d.plays}</td>
+                  <td className="mono" style={{ textAlign: "end", color: "var(--ink-secondary)" }}>
                     {d.unique_artists}
                   </td>
                 </tr>
               ))}
             </tbody>
           </table>
+          </div>
         </div>
       </div>
 
@@ -383,29 +396,48 @@ export const HabitsView: React.FC<HabitsViewProps> = ({
               <p className="card-sub">Most-played tracks with ≤ 8% skip rate (min 15 attempts)</p>
             </div>
           </div>
+          <div className="table-scroll">
           <table className="data-table">
             <thead>
               <tr>
                 <th>Track</th>
-                <th style={{ textAlign: "right" }}>Plays</th>
-                <th style={{ textAlign: "right" }}>Skip %</th>
+                <th style={{ textAlign: "end" }}>Plays</th>
+                <th style={{ textAlign: "end" }}>Skip %</th>
               </tr>
             </thead>
             <tbody>
-              {data.skip_analysis.zero_skip_gems.slice(0, 10).map((t) => (
+              {data.skip_analysis.zero_skip_gems.length === 0 ? (
+                <tr>
+                  <td colSpan={3} style={{ textAlign: "center", padding: "18px 10px", color: "var(--ink-muted)" }}>
+                    No qualifying zero-skip tracks in this window.
+                  </td>
+                </tr>
+              ) : data.skip_analysis.zero_skip_gems.slice(0, 10).map((t) => (
                 <tr key={t.key} className="clickable" onClick={() => onInspect({ type: "track", key: t.key })}>
                   <td>
-                    <div style={{ fontWeight: 500 }}>{t.track_name}</div>
-                    <div style={{ fontSize: 11.5, color: "var(--text-muted)" }}>{t.artist_name}</div>
+                    <button
+                      type="button"
+                      className="row-action-btn"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onInspect({ type: "track", key: t.key });
+                      }}
+                    >
+                      <div>
+                        <div style={{ fontWeight: 500 }}>{t.track_name}</div>
+                        <div style={{ fontSize: "0.74rem", color: "var(--ink-muted)" }}>{t.artist_name}</div>
+                      </div>
+                    </button>
                   </td>
-                  <td className="mono" style={{ textAlign: "right" }}>{t.attempts}</td>
-                  <td className="mono" style={{ textAlign: "right", color: "var(--accent-emerald)" }}>
+                  <td className="mono" style={{ textAlign: "end" }}>{t.attempts}</td>
+                  <td className="mono" style={{ textAlign: "end", color: "var(--accent)" }}>
                     {(t.skip_rate * 100).toFixed(1)}%
                   </td>
                 </tr>
               ))}
             </tbody>
           </table>
+          </div>
         </div>
 
         <div className="card">
@@ -417,31 +449,50 @@ export const HabitsView: React.FC<HabitsViewProps> = ({
               <p className="card-sub">Highest skip rate among tracks with ≥ 12 attempts</p>
             </div>
           </div>
+          <div className="table-scroll">
           <table className="data-table">
             <thead>
               <tr>
                 <th>Track</th>
-                <th style={{ textAlign: "right" }}>Skips / Total</th>
-                <th style={{ textAlign: "right" }}>Skip %</th>
+                <th style={{ textAlign: "end" }}>Skips / Total</th>
+                <th style={{ textAlign: "end" }}>Skip %</th>
               </tr>
             </thead>
             <tbody>
-              {data.skip_analysis.most_skipped.slice(0, 10).map((t) => (
+              {data.skip_analysis.most_skipped.length === 0 ? (
+                <tr>
+                  <td colSpan={3} style={{ textAlign: "center", padding: "18px 10px", color: "var(--ink-muted)" }}>
+                    No skipped track records in this window.
+                  </td>
+                </tr>
+              ) : data.skip_analysis.most_skipped.slice(0, 10).map((t) => (
                 <tr key={t.key} className="clickable" onClick={() => onInspect({ type: "track", key: t.key })}>
                   <td>
-                    <div style={{ fontWeight: 500 }}>{t.track_name}</div>
-                    <div style={{ fontSize: 11.5, color: "var(--text-muted)" }}>{t.artist_name}</div>
+                    <button
+                      type="button"
+                      className="row-action-btn"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onInspect({ type: "track", key: t.key });
+                      }}
+                    >
+                      <div>
+                        <div style={{ fontWeight: 500 }}>{t.track_name}</div>
+                        <div style={{ fontSize: "0.74rem", color: "var(--ink-muted)" }}>{t.artist_name}</div>
+                      </div>
+                    </button>
                   </td>
-                  <td className="mono" style={{ textAlign: "right", color: "var(--text-secondary)" }}>
+                  <td className="mono" style={{ textAlign: "end", color: "var(--ink-secondary)" }}>
                     {t.skips} / {t.attempts}
                   </td>
-                  <td className="mono" style={{ textAlign: "right", color: "var(--accent-rose)" }}>
+                  <td className="mono" style={{ textAlign: "end", color: "var(--accent-rose)" }}>
                     {Math.round(t.skip_rate * 100)}%
                   </td>
                 </tr>
               ))}
             </tbody>
           </table>
+          </div>
         </div>
       </div>
 
@@ -454,20 +505,38 @@ export const HabitsView: React.FC<HabitsViewProps> = ({
               <p className="card-sub">Heavy past favorites (≥ 15 plays) unplayed in the final 12 months</p>
             </div>
           </div>
+          <div className="table-scroll">
           <table className="data-table">
             <thead>
               <tr>
                 <th>Track</th>
-                <th style={{ textAlign: "right" }}>Plays</th>
-                <th style={{ textAlign: "right" }}>Last Played</th>
+                <th style={{ textAlign: "end" }}>Plays</th>
+                <th style={{ textAlign: "end" }}>Last Played</th>
               </tr>
             </thead>
             <tbody>
-              {data.forgotten_favorites.slice(0, 10).map((t) => (
+              {data.forgotten_favorites.length === 0 ? (
+                <tr>
+                  <td colSpan={3} style={{ textAlign: "center", padding: "18px 10px", color: "var(--ink-muted)" }}>
+                    No forgotten favorites match the active filter window.
+                  </td>
+                </tr>
+              ) : data.forgotten_favorites.slice(0, 10).map((t) => (
                 <tr key={t.key} className="clickable" onClick={() => onInspect({ type: "track", key: t.key })}>
                   <td>
-                    <div style={{ fontWeight: 500 }}>{t.track_name}</div>
-                    <div style={{ fontSize: 11.5, color: "var(--text-muted)" }}>{t.artist_name}</div>
+                    <button
+                      type="button"
+                      className="row-action-btn"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onInspect({ type: "track", key: t.key });
+                      }}
+                    >
+                      <div>
+                        <div style={{ fontWeight: 500 }}>{t.track_name}</div>
+                        <div style={{ fontSize: "0.74rem", color: "var(--ink-muted)" }}>{t.artist_name}</div>
+                      </div>
+                    </button>
                   </td>
                   <td className="mono" style={{ textAlign: "right" }}>{t.plays}</td>
                   <td className="mono" style={{ textAlign: "right", color: "var(--accent-amber)", fontSize: 11.5 }}>
@@ -477,6 +546,7 @@ export const HabitsView: React.FC<HabitsViewProps> = ({
               ))}
             </tbody>
           </table>
+          </div>
         </div>
 
         <div className="card">
@@ -495,28 +565,36 @@ export const HabitsView: React.FC<HabitsViewProps> = ({
               </span>
             ))}
           </div>
+          <div className="table-scroll">
           <table className="data-table">
             <thead>
               <tr>
                 <th>Country</th>
-                <th style={{ textAlign: "right" }}>Hours</th>
-                <th style={{ textAlign: "right" }}>Plays</th>
-                <th style={{ textAlign: "right" }}>Window</th>
+                <th style={{ textAlign: "end" }}>Hours</th>
+                <th style={{ textAlign: "end" }}>Plays</th>
+                <th style={{ textAlign: "end" }}>Window</th>
               </tr>
             </thead>
             <tbody>
-              {data.countries.slice(0, 8).map((c) => (
+              {data.countries.length === 0 ? (
+                <tr>
+                  <td colSpan={4} style={{ textAlign: "center", padding: "18px 10px", color: "var(--ink-muted)" }}>
+                    No country records in this filter window.
+                  </td>
+                </tr>
+              ) : data.countries.slice(0, 8).map((c) => (
                 <tr key={c.country}>
                   <td style={{ fontWeight: 600 }}>{c.country}</td>
-                  <td className="mono" style={{ textAlign: "right", color: "var(--accent-emerald)" }}>{c.hours}h</td>
-                  <td className="mono" style={{ textAlign: "right" }}>{c.plays.toLocaleString()}</td>
-                  <td className="mono" style={{ textAlign: "right", color: "var(--text-muted)", fontSize: 11 }}>
+                  <td className="mono" style={{ textAlign: "end", color: "var(--accent)" }}>{c.hours}h</td>
+                  <td className="mono" style={{ textAlign: "end" }}>{c.plays.toLocaleString()}</td>
+                  <td className="mono" style={{ textAlign: "end", color: "var(--ink-muted)", fontSize: 11 }}>
                     {c.first_seen.slice(0, 4)}–{c.last_seen.slice(0, 4)}
                   </td>
                 </tr>
               ))}
             </tbody>
           </table>
+          </div>
         </div>
       </div>
     </div>
