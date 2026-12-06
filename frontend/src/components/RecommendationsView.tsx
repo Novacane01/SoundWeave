@@ -474,8 +474,7 @@ export const RecommendationsView: React.FC<RecommendationsViewProps> = ({
                 height: "100%",
                 display: "grid",
                 placeItems: "center",
-                background:
-                  "linear-gradient(135deg, rgba(30,215,96,0.18), rgba(56,189,248,0.18))",
+                background: "var(--bg-elevated)",
                 fontFamily: "var(--font-display)",
                 fontSize: 30,
                 fontWeight: 700,
@@ -736,8 +735,8 @@ export const RecommendationsView: React.FC<RecommendationsViewProps> = ({
                   className="pill"
                   style={{
                     color: "#7dd3fc",
-                    borderColor: "rgba(56,189,248,0.4)",
-                    background: "rgba(56,189,248,0.12)",
+                    borderColor: "rgba(95, 168, 211, 0.4)",
+                    background: "rgba(95, 168, 211, 0.12)",
                   }}
                 >
                   <RefreshCw size={10} className="spin" /> Updating...
@@ -811,7 +810,7 @@ export const RecommendationsView: React.FC<RecommendationsViewProps> = ({
   if (loading && !data) {
     return (
       <div className="loading-state" style={{ flexDirection: "column", gap: 12, minHeight: 320 }}>
-        <Compass size={26} color="#1ed760" />
+        <Compass size={26} color="var(--accent)" />
         <div style={{ fontWeight: 600 }}>Building your personalized recommendations...</div>
         <div style={{ fontSize: 12.5, color: "var(--text-muted)" }}>
           Finding new artists, tracks, albums, and 30-second previews matched to your listening profile
@@ -1034,14 +1033,14 @@ export const RecommendationsView: React.FC<RecommendationsViewProps> = ({
         <div
           className="card"
           style={{
-            borderColor: "rgba(30,215,96,0.35)",
+            borderColor: "rgba(52, 199, 123, 0.35)",
             background: "rgba(14, 24, 22, 0.72)",
           }}
         >
           <div className="card-header">
             <div>
               <h3 className="card-title">
-                <BookmarkCheck size={16} color="#1ed760" /> Your Saved Crate
+                <BookmarkCheck size={16} color="var(--accent)" /> Your Saved Crate
               </h3>
               <p className="card-sub">
                 Tracks, artists, and albums you bookmarked to check out later
@@ -1072,14 +1071,14 @@ export const RecommendationsView: React.FC<RecommendationsViewProps> = ({
         <div style={{ display: "flex", flexDirection: "column", gap: 18 }}>
           {renderShelf(
             data.shelves.vibe,
-            "#1ed760",
-            <Sparkles size={16} color="#1ed760" />
+            "#34c77b",
+            <Sparkles size={16} color="var(--accent)" />
           )}
 
           {renderShelf(
             data.shelves.wildcard,
-            "#38bdf8",
-            <Compass size={16} color="#38bdf8" />,
+            "#5fa8d3",
+            <Compass size={16} color="var(--accent-cyan)" />,
             {
               activeGenre: wildcardGenre || data.shelves.wildcard.active_genre,
               availableGenres: data.available_wildcard_genres,
@@ -1106,7 +1105,7 @@ export const RecommendationsView: React.FC<RecommendationsViewProps> = ({
           className="floating-busy-toast"
           style={playingItem ? { bottom: 86 } : undefined}
         >
-          <RefreshCw size={14} className="spin" color="#38bdf8" />
+          <RefreshCw size={14} className="spin" color="var(--accent-cyan)" />
           <span>
             {busyLabel ||
               (selectedSource === "live"

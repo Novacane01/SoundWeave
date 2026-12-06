@@ -129,7 +129,7 @@ export const ScopeToggleBar: React.FC<ScopeToggleBarProps> = ({
           onClick={() => onChangeScopeMode("last12m")}
           style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "6px 12px" }}
         >
-          <Radio size={13} color={resolved.isSpotifyConnected ? "#1ed760" : undefined} />
+          <Radio size={13} color={resolved.isSpotifyConnected ? "var(--accent)" : undefined} />
           Last 12 Months
           {resolved.isSpotifyConnected ? (
             <span
@@ -137,7 +137,7 @@ export const ScopeToggleBar: React.FC<ScopeToggleBarProps> = ({
                 width: 6,
                 height: 6,
                 borderRadius: "50%",
-                background: "#1ed760",
+                background: "var(--accent)",
                 display: "inline-block",
               }}
               title="Powered by connected Spotify account"
@@ -210,7 +210,7 @@ export const EmptyLast12mCard: React.FC<EmptyLast12mCardProps> = ({
         flexDirection: "column",
         alignItems: "center",
         gap: 14,
-        borderColor: "rgba(56,189,248,0.28)",
+        borderColor: "rgba(95, 168, 211, 0.28)",
       }}
     >
       <div
@@ -218,11 +218,11 @@ export const EmptyLast12mCard: React.FC<EmptyLast12mCardProps> = ({
           width: 52,
           height: 52,
           borderRadius: 14,
-          background: "rgba(30,215,96,0.12)",
-          border: "1px solid rgba(30,215,96,0.3)",
+          background: "rgba(52, 199, 123, 0.12)",
+          border: "1px solid rgba(52, 199, 123, 0.3)",
           display: "grid",
           placeItems: "center",
-          color: "#1ed760",
+          color: "var(--accent)",
         }}
       >
         <CalendarClock size={24} />

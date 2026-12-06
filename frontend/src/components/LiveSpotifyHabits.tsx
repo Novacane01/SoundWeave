@@ -22,7 +22,15 @@ import {
   YAxis,
 } from "recharts";
 import { api } from "../api";
-import { CHART_AXIS_TICK, CHART_GRID_STROKE, CHART_TOOLTIP_STYLE, colorForGenre } from "../colors";
+import {
+  CHART_AXIS_TICK,
+  CHART_BAR_CURSOR,
+  CHART_GRID_STROKE,
+  CHART_TOOLTIP_ITEM_STYLE,
+  CHART_TOOLTIP_LABEL_STYLE,
+  CHART_TOOLTIP_STYLE,
+  colorForGenre,
+} from "../colors";
 import type { SpotifyLiveHabitsResponse } from "../types";
 import type { SelectedEntity } from "./EntityDrawer";
 import { InfoTip } from "./Tooltip";
@@ -166,7 +174,7 @@ export const LiveSpotifyHabits: React.FC<LiveSpotifyHabitsProps> = ({
         <div className="card-header">
           <div>
             <h3 className="card-title">
-              <Flame size={16} color="#1ed760" /> Live Circadian Rhythm (UTC Hour × Day of Week)
+              <Flame size={16} color="var(--accent)" /> Live Circadian Rhythm (UTC Hour × Day of Week)
             </h3>
             <p className="card-sub">
               {hoveredCell
@@ -248,7 +256,7 @@ export const LiveSpotifyHabits: React.FC<LiveSpotifyHabitsProps> = ({
           <div className="card-header">
             <div>
               <h3 className="card-title">
-                <Compass size={16} color="#38bdf8" /> Artist Discovery &amp; Taste Turnover
+                <Compass size={16} color="var(--accent-cyan)" /> Artist Discovery &amp; Taste Turnover
               </h3>
               <p className="card-sub">
                 {turnoverView === "export"
@@ -277,7 +285,12 @@ export const LiveSpotifyHabits: React.FC<LiveSpotifyHabitsProps> = ({
                 <CartesianGrid stroke={CHART_GRID_STROKE} vertical={false} />
                 <XAxis dataKey="window" tick={CHART_AXIS_TICK} />
                 <YAxis allowDecimals={false} tick={CHART_AXIS_TICK} width={36} />
-                <Tooltip contentStyle={CHART_TOOLTIP_STYLE} />
+                <Tooltip
+                  cursor={CHART_BAR_CURSOR}
+                  contentStyle={CHART_TOOLTIP_STYLE}
+                  itemStyle={CHART_TOOLTIP_ITEM_STYLE}
+                  labelStyle={CHART_TOOLTIP_LABEL_STYLE}
+                />
                 <Legend wrapperStyle={{ fontSize: 11.5 }} />
                 {turnoverView === "export" ? (
                   <>
@@ -327,7 +340,10 @@ export const LiveSpotifyHabits: React.FC<LiveSpotifyHabitsProps> = ({
                 <XAxis dataKey="bucket" tick={CHART_AXIS_TICK} />
                 <YAxis allowDecimals={false} tick={CHART_AXIS_TICK} width={36} />
                 <Tooltip
+                  cursor={CHART_BAR_CURSOR}
                   contentStyle={CHART_TOOLTIP_STYLE}
+                  itemStyle={CHART_TOOLTIP_ITEM_STYLE}
+                  labelStyle={CHART_TOOLTIP_LABEL_STYLE}
                   formatter={(v: number) => [`${v} tracks`, "Top 50 (12m)"]}
                 />
                 <Bar dataKey="tracks" fill="#b48cf2" radius={[5, 5, 0, 0]} />
@@ -343,7 +359,7 @@ export const LiveSpotifyHabits: React.FC<LiveSpotifyHabitsProps> = ({
           <div className="card-header">
             <div>
               <h3 className="card-title">
-                <Sparkles size={15} color="#1ed760" /> Rising Obsessions (4 Weeks vs 12 Months)
+                <Sparkles size={15} color="var(--accent)" /> Rising Obsessions (4 Weeks vs 12 Months)
               </h3>
               <p className="card-sub">Biggest rank climbers &amp; new entries surging in your recent listening</p>
             </div>
@@ -547,7 +563,12 @@ export const LiveSpotifyHabits: React.FC<LiveSpotifyHabitsProps> = ({
                 <CartesianGrid stroke={CHART_GRID_STROKE} vertical={false} />
                 <XAxis dataKey="bucket" tick={CHART_AXIS_TICK} />
                 <YAxis allowDecimals={false} tick={CHART_AXIS_TICK} width={36} />
-                <Tooltip contentStyle={CHART_TOOLTIP_STYLE} />
+                <Tooltip
+                  cursor={CHART_BAR_CURSOR}
+                  contentStyle={CHART_TOOLTIP_STYLE}
+                  itemStyle={CHART_TOOLTIP_ITEM_STYLE}
+                  labelStyle={CHART_TOOLTIP_LABEL_STYLE}
+                />
                 <Bar dataKey="sessions" fill="#5da9e9" radius={[5, 5, 0, 0]} />
               </BarChart>
             </ResponsiveContainer>

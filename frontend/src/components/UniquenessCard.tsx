@@ -10,7 +10,15 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import { CHART_AXIS_TICK, CHART_GRID_STROKE, CHART_TOOLTIP_STYLE, colorForGenre } from "../colors";
+import {
+  CHART_AXIS_TICK,
+  CHART_BAR_CURSOR,
+  CHART_GRID_STROKE,
+  CHART_TOOLTIP_ITEM_STYLE,
+  CHART_TOOLTIP_LABEL_STYLE,
+  CHART_TOOLTIP_STYLE,
+  colorForGenre,
+} from "../colors";
 import type { UniquenessProfile } from "../types";
 import type { SelectedEntity } from "./EntityDrawer";
 import { InfoTip } from "./Tooltip";
@@ -40,7 +48,7 @@ export const UniquenessCard: React.FC<UniquenessCardProps> = ({
         <div className="card-header">
           <div>
             <h3 className="card-title">
-              <Compass size={16} color="#38bdf8" /> Taste Uniqueness &amp; Obscurity Index
+              <Compass size={16} color="var(--accent-cyan)" /> Taste Uniqueness &amp; Obscurity Index
             </h3>
             <p className="card-sub">
               Combines global artist obscurity (75%) + broad genre diversity (25%) using on-the-fly Deezer global fan counts (in-memory only)
@@ -58,8 +66,8 @@ export const UniquenessCard: React.FC<UniquenessCardProps> = ({
             gap: 14,
             padding: "14px 16px",
             borderRadius: 10,
-            background: "rgba(56,189,248,0.06)",
-            border: "1px solid rgba(56,189,248,0.22)",
+            background: "rgba(95, 168, 211, 0.06)",
+            border: "1px solid rgba(95, 168, 211, 0.22)",
           }}
         >
           <div style={{ fontSize: "var(--text-xs)", color: "var(--ink-secondary)", maxWidth: 640, lineHeight: 1.5 }}>
@@ -87,7 +95,7 @@ export const UniquenessCard: React.FC<UniquenessCardProps> = ({
       <div className="card-header">
         <div>
           <h3 className="card-title">
-            <Compass size={16} color="#38bdf8" /> Taste Uniqueness &amp; Obscurity Profile
+            <Compass size={16} color="var(--accent-cyan)" /> Taste Uniqueness &amp; Obscurity Profile
             <InfoTip content="Uniqueness = 75% Obscurity (100 minus listening-weighted global popularity) + 25% Genre Diversity (Shannon entropy across broad genres). Popularity is log-calibrated 1–100 from global fan counts." />
           </h3>
           <p className="card-sub">
@@ -132,7 +140,7 @@ export const UniquenessCard: React.FC<UniquenessCardProps> = ({
                     fontSize: 38,
                     fontWeight: 700,
                     letterSpacing: "-0.04em",
-                    color: score >= 60 ? "#1ed760" : score >= 40 ? "#38bdf8" : "#f59e0b",
+                    color: score >= 60 ? "var(--accent)" : score >= 40 ? "var(--accent-cyan)" : "var(--accent-amber)",
                   }}
                 >
                   {score}
@@ -168,7 +176,7 @@ export const UniquenessCard: React.FC<UniquenessCardProps> = ({
                     width: `${profile.obscurity_score ?? 0}%`,
                     height: "100%",
                     borderRadius: 99,
-                    background: "linear-gradient(90deg, #a855f7, #38bdf8)",
+                    background: "var(--accent-violet)",
                   }}
                 />
               </div>
@@ -177,7 +185,7 @@ export const UniquenessCard: React.FC<UniquenessCardProps> = ({
             <div>
               <div style={{ display: "flex", justifyContent: "space-between", fontSize: 11.5, marginBottom: 4 }}>
                 <span style={{ color: "var(--text-secondary)" }}>Genre Diversity Entropy (25% weight)</span>
-                <span className="mono" style={{ color: "#1ed760", fontWeight: 600 }}>
+                <span className="mono" style={{ color: "var(--accent)", fontWeight: 600 }}>
                   {profile.genre_diversity_score !== null ? `${profile.genre_diversity_score}/100` : "Tag genres"}
                 </span>
               </div>
@@ -187,7 +195,7 @@ export const UniquenessCard: React.FC<UniquenessCardProps> = ({
                     width: `${profile.genre_diversity_score ?? 0}%`,
                     height: "100%",
                     borderRadius: 99,
-                    background: "linear-gradient(90deg, #1ed760, #38bdf8)",
+                    background: "var(--accent)",
                   }}
                 />
               </div>
@@ -206,7 +214,10 @@ export const UniquenessCard: React.FC<UniquenessCardProps> = ({
                 <XAxis dataKey="bucket" tick={CHART_AXIS_TICK} />
                 <YAxis unit="%" tick={CHART_AXIS_TICK} width={40} />
                 <Tooltip
+                  cursor={CHART_BAR_CURSOR}
                   contentStyle={CHART_TOOLTIP_STYLE}
+                  itemStyle={CHART_TOOLTIP_ITEM_STYLE}
+                  labelStyle={CHART_TOOLTIP_LABEL_STYLE}
                   formatter={(value: number, _name: string, props: { payload?: { artists?: number } }) => [
                     `${value}% share (${props?.payload?.artists ?? 0} artists)`,
                     "Listening Share",

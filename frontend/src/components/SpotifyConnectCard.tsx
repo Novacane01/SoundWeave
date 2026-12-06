@@ -159,11 +159,11 @@ export const SpotifyConnectCard: React.FC<SpotifyConnectCardProps> = ({
   const activeNotice = localMsg || authNotice;
 
   return (
-    <div className="card" style={{ borderColor: status?.connected ? "rgba(30,215,96,0.32)" : undefined }}>
+    <div className="card" style={{ borderColor: status?.connected ? "rgba(52, 199, 123, 0.32)" : undefined }}>
       <div className="card-header">
         <div>
           <h3 className="card-title">
-            <Link2 size={16} color="#1ed760" /> Spotify Account Connection
+            <Link2 size={16} color="var(--accent)" /> Spotify Account Connection
           </h3>
           <p className="card-sub">
             Link your Spotify account via OAuth 2.0 (PKCE) to unlock live recent listening history, top tracks &amp; artists, and future gap-filling syncs.
@@ -193,11 +193,11 @@ export const SpotifyConnectCard: React.FC<SpotifyConnectCardProps> = ({
             fontSize: 12.5,
             background:
               activeNotice.kind === "success"
-                ? "rgba(30, 215, 96, 0.1)"
+                ? "rgba(52, 199, 123, 0.1)"
                 : "rgba(251, 113, 133, 0.12)",
             border:
               activeNotice.kind === "success"
-                ? "1px solid rgba(30, 215, 96, 0.32)"
+                ? "1px solid rgba(52, 199, 123, 0.32)"
                 : "1px solid rgba(251, 113, 133, 0.35)",
             color: activeNotice.kind === "success" ? "#86efac" : "#fda4af",
           }}
@@ -234,8 +234,8 @@ export const SpotifyConnectCard: React.FC<SpotifyConnectCardProps> = ({
               gap: 14,
               padding: "13px 15px",
               borderRadius: 12,
-              background: "rgba(30, 215, 96, 0.06)",
-              border: "1px solid rgba(30, 215, 96, 0.22)",
+              background: "rgba(52, 199, 123, 0.06)",
+              border: "1px solid rgba(52, 199, 123, 0.22)",
             }}
           >
             <div style={{ display: "flex", alignItems: "center", gap: 13 }}>
@@ -248,7 +248,7 @@ export const SpotifyConnectCard: React.FC<SpotifyConnectCardProps> = ({
                     height: 48,
                     borderRadius: "50%",
                     objectFit: "cover",
-                    border: "2px solid rgba(30, 215, 96, 0.55)",
+                    border: "2px solid rgba(52, 199, 123, 0.55)",
                     flexShrink: 0,
                   }}
                 />
@@ -258,8 +258,8 @@ export const SpotifyConnectCard: React.FC<SpotifyConnectCardProps> = ({
                     width: 48,
                     height: 48,
                     borderRadius: "50%",
-                    background: "linear-gradient(135deg, #1ed760, #0ea5e9)",
-                    color: "#06100a",
+                    background: "var(--accent)",
+                    color: "var(--accent-ink)",
                     display: "grid",
                     placeItems: "center",
                     fontWeight: 700,
@@ -342,7 +342,7 @@ export const SpotifyConnectCard: React.FC<SpotifyConnectCardProps> = ({
             }}
           >
             <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-              <ShieldCheck size={14} color="#1ed760" />
+              <ShieldCheck size={14} color="var(--accent)" />
               <span>Granted read-only scopes:</span>
               {account.scopes.map((sc) => (
                 <span key={sc} className="pill mono" style={{ fontSize: 10.5 }}>
@@ -379,7 +379,7 @@ export const SpotifyConnectCard: React.FC<SpotifyConnectCardProps> = ({
                   href="https://developer.spotify.com/dashboard"
                   target="_blank"
                   rel="noreferrer"
-                  style={{ color: "#38bdf8" }}
+                  style={{ color: "var(--accent-cyan)" }}
                 >
                   developer.spotify.com/dashboard
                 </a>{" "}
@@ -448,14 +448,14 @@ export const SpotifyConnectCard: React.FC<SpotifyConnectCardProps> = ({
                   background: "rgba(8, 11, 15, 0.85)",
                   border: "1px solid var(--border-subtle)",
                   fontSize: 12,
-                  color: "#38bdf8",
+                  color: "var(--accent-cyan)",
                   overflowX: "auto",
                 }}
               >
                 {redirectUri}
               </code>
               <button type="button" className="btn" onClick={handleCopyRedirectUri}>
-                {copiedUri ? <Check size={13} color="#1ed760" /> : <Copy size={13} />}
+                {copiedUri ? <Check size={13} color="var(--accent)" /> : <Copy size={13} />}
                 {copiedUri ? "Copied!" : "Copy URI"}
               </button>
             </div>
@@ -498,7 +498,7 @@ export const SpotifyConnectCard: React.FC<SpotifyConnectCardProps> = ({
           >
             <div style={{ display: "flex", flexDirection: "column", gap: 5 }}>
               <div style={{ fontSize: 11.5, color: "var(--text-muted)", display: "flex", alignItems: "center", gap: 5 }}>
-                <ShieldCheck size={13} color="#1ed760" /> Read-only permissions requested:
+                <ShieldCheck size={13} color="var(--accent)" /> Read-only permissions requested:
               </div>
               <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
                 {(status?.required_scopes || []).map((item) => (

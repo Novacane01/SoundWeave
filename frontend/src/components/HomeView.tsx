@@ -179,6 +179,9 @@ export const HomeView: React.FC<HomeViewProps> = ({
   const recentAlbums = data?.recent_albums || [];
   const recentArtists = data?.recent_artists || [];
   const recentPlays = data?.recent_plays || [];
+  const visibleAlbums = recentAlbums.slice(0, 6);
+  const visibleArtists = recentArtists.slice(0, 12);
+  const visiblePlays = recentPlays.slice(0, 12);
   const vibe = data?.current_vibe;
   const heroAccent = lastPlayed ? colorForGenre(lastPlayed.primary_genre) : "#c4723e";
 
@@ -515,13 +518,13 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 <p className="card-sub">Albums you have been spinning most recently</p>
               </div>
               <span className="mono" style={{ fontSize: "var(--text-xs)", color: "var(--ink-muted)" }}>
-                {recentAlbums.length} albums
+                {visibleAlbums.length} {visibleAlbums.length === 1 ? "album" : "albums"}
               </span>
             </div>
 
-            {recentAlbums.length > 0 ? (
+            {visibleAlbums.length > 0 ? (
               <div className="booth-album-grid">
-                {recentAlbums.slice(0, 6).map((alb) => (
+                {visibleAlbums.map((alb) => (
                   <div key={alb.album_key} className="media-tile">
                     <button
                       type="button"
@@ -595,7 +598,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
             )}
           </section>
 
-          <section className="card" aria-label="Recent Plays">
+          <section className="card booth-plays-card" aria-label="Recent Plays">
             <div className="card-header">
               <div>
                 <h3 className="card-title">
@@ -604,22 +607,23 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 <p className="card-sub">Select any track to open its listening timeline</p>
               </div>
               <span className="mono" style={{ fontSize: "var(--text-xs)", color: "var(--ink-muted)" }}>
-                {recentPlays.length} plays
+                {visiblePlays.length} {visiblePlays.length === 1 ? "play" : "plays"}
               </span>
             </div>
 
-            {recentPlays.length > 0 ? (
-              <div className="table-scroll">
-                <table className="data-table">
-                  <thead>
-                    <tr>
-                      <th>Track</th>
-                      <th style={{ textAlign: "end" }}>Length</th>
-                      <th style={{ textAlign: "end" }}>Played</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {recentPlays.slice(0, 12).map((p, idx) => {
+            {visiblePlays.length > 0 ? (
+              <div className="booth-plays-body">
+                <div className="table-scroll booth-plays-scroll">
+                  <table className="data-table">
+                    <thead>
+                      <tr>
+                        <th>Track</th>
+                        <th style={{ textAlign: "end" }}>Length</th>
+                        <th style={{ textAlign: "end" }}>Played</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {visiblePlays.map((p, idx) => {
                       const canInspect = Boolean(p.in_static_dataset && (p.track_key || p.artist_key));
                       const handleRowInspect = () => {
                         if (p.track_key) onInspect({ type: "track", key: p.track_key });
@@ -691,8 +695,9 @@ export const HomeView: React.FC<HomeViewProps> = ({
                         </tr>
                       );
                     })}
-                  </tbody>
-                </table>
+                    </tbody>
+                  </table>
+                </div>
               </div>
             ) : (
               <p style={{ margin: 0, fontSize: "var(--text-sm)", color: "var(--ink-muted)" }}>
@@ -703,7 +708,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
         </div>
 
         {/* Recent Artists Shelf */}
-        {recentArtists.length > 0 && (
+        {visibleArtists.length > 0 && (
           <section className="card" aria-label="Recent Artists">
             <div className="card-header">
               <div>
@@ -713,12 +718,12 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 <p className="card-sub">Artists in your latest listening sessions</p>
               </div>
               <span className="mono" style={{ fontSize: "var(--text-xs)", color: "var(--ink-muted)" }}>
-                {recentArtists.length} artists
+                {visibleArtists.length} {visibleArtists.length === 1 ? "artist" : "artists"}
               </span>
             </div>
 
             <div className="artist-shelf-grid">
-              {recentArtists.slice(0, 8).map((art) => (
+              {visibleArtists.map((art) => (
                 <button
                   key={art.artist_key}
                   type="button"

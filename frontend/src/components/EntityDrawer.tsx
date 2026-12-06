@@ -226,6 +226,7 @@ export const EntityDrawer: React.FC<EntityDrawerProps> = ({
                   neighborLabels={detail.neighbors.map((nb) => nb.name)}
                   detail={detail}
                   layout="vertical"
+                  accent={accent}
                   onClickGenre={(g) => onInspect({ type: "genre", key: g })}
                 />
               ) : (

@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { ExternalLink, Globe, MapPin, RefreshCw, Sparkles } from "lucide-react";
 import { api } from "../api";
-import { colorForGenre } from "../colors";
+import { colorForGenre, ensureReadableOnDark, hexToRgba } from "../colors";
 import type { EntityDetail, EntityExternalInfo } from "../types";
 
 export interface EntityInfoTabProps {
@@ -85,6 +85,26 @@ export const EntityInfoTab: React.FC<EntityInfoTabProps> = ({
   }, [entityType, entityKey, title, subtitle, refreshNonce]);
 
   const resolvedPrimaryGenre = detail?.primary_genre || primaryGenre || "Unclassified";
+  const resolvedAccent =
+    accent ||
+    (resolvedPrimaryGenre && resolvedPrimaryGenre !== "Unclassified"
+      ? colorForGenre(resolvedPrimaryGenre)
+      : "#34c77b");
+  const readableAccent = ensureReadableOnDark(resolvedAccent, "#171513", 4.6);
+
+  const displaySources = useMemo(() => {
+    if (!extInfo?.sources?.length) return [];
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const src of extInfo.sources) {
+      const label = src === "Open Catalog" ? "MusicBrainz" : src;
+      if (!seen.has(label)) {
+        seen.add(label);
+        out.push(label);
+      }
+    }
+    return out;
+  }, [extInfo?.sources]);
   const resolvedGenres = useMemo(() => {
     const merged = new Set<string>();
     for (const g of detail?.broad_genres || []) if (g) merged.add(g);
@@ -146,7 +166,7 @@ export const EntityInfoTab: React.FC<EntityInfoTabProps> = ({
             fontSize: 10,
             textTransform: "uppercase",
             letterSpacing: "0.08em",
-            color: "var(--accent)",
+            color: readableAccent,
             fontWeight: 700,
             display: "inline-flex",
             alignItems: "center",
@@ -154,8 +174,8 @@ export const EntityInfoTab: React.FC<EntityInfoTabProps> = ({
           }}
         >
           <Globe size={11} />
-          {extInfo?.sources && extInfo.sources.length > 0
-            ? `${extInfo.sources.join(" + ")}${extInfo.cached ? " · Cached" : ""}`
+          {displaySources.length > 0
+            ? `${displaySources.join(" + ")}${extInfo?.cached ? " · Cached" : ""}`
             : loadingExt
             ? "Fetching encyclopedic bio..."
             : `${entityHeading} Overview`}
@@ -275,7 +295,7 @@ export const EntityInfoTab: React.FC<EntityInfoTabProps> = ({
         className="nav-section-label"
         style={{ padding: 0, marginBottom: 2, display: "flex", alignItems: "center", gap: 5 }}
       >
-        <Sparkles size={11} color={accent || "#38bdf8"} /> {entityHeading} Notes
+        <Sparkles size={11} color={readableAccent} /> {entityHeading} Notes
       </div>
       {notes.map((note, idx) => (
         <div key={idx} style={{ fontSize: 11.5, color: "var(--text-secondary)", lineHeight: 1.45 }}>
@@ -305,7 +325,7 @@ export const EntityInfoTab: React.FC<EntityInfoTabProps> = ({
             style={{
               cursor: onClickGenre ? "pointer" : "default",
               borderColor: colorForGenre(resolvedPrimaryGenre),
-              color: colorForGenre(resolvedPrimaryGenre),
+              color: ensureReadableOnDark(colorForGenre(resolvedPrimaryGenre), "#171513", 4.6),
               background: "rgba(255,255,255,0.03)",
               fontSize: 11,
             }}
@@ -365,8 +385,8 @@ export const EntityInfoTab: React.FC<EntityInfoTabProps> = ({
         style={{
           padding: 12,
           borderRadius: 10,
-          background: "rgba(30, 215, 96, 0.05)",
-          border: "1px solid rgba(30, 215, 96, 0.2)",
+          background: hexToRgba(resolvedAccent, 0.06),
+          border: `1px solid ${hexToRgba(resolvedAccent, 0.28)}`,
         }}
       >
         {bioBlock}

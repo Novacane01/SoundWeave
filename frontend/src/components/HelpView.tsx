@@ -57,7 +57,7 @@ export const HelpView: React.FC<HelpViewProps> = ({ onNavigateTab }) => {
               className="card-title"
               style={{ fontSize: 20, fontFamily: "var(--font-display)", gap: 9 }}
             >
-              <BookOpen size={20} color="#1ed760" /> Help Me — SoundWeave Guide
+              <BookOpen size={20} color="var(--accent)" /> Help Me — SoundWeave Guide
             </h2>
             <p className="card-sub" style={{ fontSize: 13, marginTop: 4, maxWidth: 780 }}>
               An overview of every Listening and Analytics view, interactive shortcut, slider, toggle, and the logic behind
@@ -81,7 +81,7 @@ export const HelpView: React.FC<HelpViewProps> = ({ onNavigateTab }) => {
         <div className="card-header">
           <div>
             <h3 className="card-title">
-              <MousePointerClick size={16} color="#1ed760" /> What&apos;s Accessible &amp; Interactive
+              <MousePointerClick size={16} color="var(--accent)" /> What&apos;s Accessible &amp; Interactive
             </h3>
             <p className="card-sub">
               Many charts, tables, and graph elements are clickable — here&apos;s everything you can interact with directly.
@@ -150,7 +150,7 @@ export const HelpView: React.FC<HelpViewProps> = ({ onNavigateTab }) => {
               <span style={{ display: "inline-flex", gap: 4 }}>
                 <span
                   className="pill"
-                  style={{ fontSize: 10, padding: "1px 6px", color: "#38bdf8", borderColor: "rgba(56,189,248,0.45)" }}
+                  style={{ fontSize: 10, padding: "1px 6px", color: "var(--accent-cyan)", borderColor: "rgba(95, 168, 211, 0.45)" }}
                 >
                   Broad
                 </span>
@@ -175,7 +175,7 @@ export const HelpView: React.FC<HelpViewProps> = ({ onNavigateTab }) => {
         <div className="card-header">
           <div>
             <h3 className="card-title">
-              <Home size={16} color="#1ed760" /> Home / Recent
+              <Home size={16} color="var(--accent)" /> Home / Recent
             </h3>
             <p className="card-sub">
               Your default Spotify-home-style landing screen showing what you&apos;ve been listening to right now.
@@ -222,7 +222,7 @@ export const HelpView: React.FC<HelpViewProps> = ({ onNavigateTab }) => {
         <div className="card-header">
           <div>
             <h3 className="card-title">
-              <Compass size={16} color="#38bdf8" /> Recommendations
+              <Compass size={16} color="var(--accent-cyan)" /> Recommendations
             </h3>
             <p className="card-sub">
               Personalized new music discovery across Tracks, Artists, and Albums — zero API keys required out of the box.
@@ -388,7 +388,7 @@ export const HelpView: React.FC<HelpViewProps> = ({ onNavigateTab }) => {
         <div className="card-header">
           <div>
             <h3 className="card-title">
-              <SlidersHorizontal size={16} color="#1ed760" /> Global Filter Bar &amp; Analytics Scope
+              <SlidersHorizontal size={16} color="var(--accent)" /> Global Filter Bar &amp; Analytics Scope
             </h3>
             <p className="card-sub">
               Pinned at the top of all Analytics views (hidden on Listening tabs so Home, Recommendations &amp; Time Machine
@@ -472,7 +472,7 @@ export const HelpView: React.FC<HelpViewProps> = ({ onNavigateTab }) => {
         <div className="card-header">
           <div>
             <h3 className="card-title">
-              <BarChart3 size={16} color="#38bdf8" /> Rankings &amp; Stats
+              <BarChart3 size={16} color="var(--accent-cyan)" /> Rankings &amp; Stats
             </h3>
             <p className="card-sub">
               Defaults to Last 12 Months (Live Spotify when connected) with one-click switching to All-Time Export —
@@ -601,7 +601,7 @@ export const HelpView: React.FC<HelpViewProps> = ({ onNavigateTab }) => {
         <div className="card-header">
           <div>
             <h3 className="card-title">
-              <Network size={16} color="#1ed760" /> Relationship Graph Lab
+              <Network size={16} color="var(--accent)" /> Relationship Graph Lab
             </h3>
             <p className="card-sub">
               Interactive force-directed network of your artists, tracks, or genres — with automatic cluster detection and
@@ -751,7 +751,7 @@ export const HelpView: React.FC<HelpViewProps> = ({ onNavigateTab }) => {
         <div className="card-header">
           <div>
             <h3 className="card-title">
-              <Database size={16} color="#38bdf8" /> Datasets, Metadata Enrichment &amp; Spotify OAuth
+              <Database size={16} color="var(--accent-cyan)" /> Datasets, Metadata Enrichment &amp; Spotify OAuth
             </h3>
             <p className="card-sub">
               Importing Spotify Extended Streaming History, filling missing genres/art, and customizing genre roll-ups.
@@ -766,7 +766,7 @@ export const HelpView: React.FC<HelpViewProps> = ({ onNavigateTab }) => {
           <div className="help-item">
             <div className="help-item-title">
               <span>Open Metadata Enrichment</span>
-              <Sparkles size={13} color="#1ed760" />
+              <Sparkles size={13} color="var(--accent)" />
             </div>
             <div className="help-item-desc">
               Spotify&apos;s raw JSON export does not include genres or release years. SoundWeave pairs a bundled CC0{" "}

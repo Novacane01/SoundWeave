@@ -635,6 +635,96 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
   const drawMinimapRef = useRef<() => void>(() => {});
   const imgCacheRef = useGraphImageCache(graphData?.nodes, () => drawRef.current());
 
+  // Interruptible in-place hover scale, press feedback, and spotlight dim (zero idle CPU)
+  const hoverProgressRef = useRef<Map<string, number>>(new Map());
+  const pressProgressRef = useRef<Map<string, number>>(new Map());
+  const pressedNodeIdRef = useRef<string | null>(null);
+  const hoveredNodeIdRef = useRef<string | null>(null);
+  const lastHoveredNodeIdRef = useRef<string | null>(null);
+  const spotlightDimRef = useRef(0);
+  const interactRafRef = useRef<number | null>(null);
+
+  const startInteractLoop = useCallback(() => {
+    if (interactRafRef.current !== null) return;
+    let lastTs = performance.now();
+    const step = (now: number) => {
+      const dt = Math.min(0.05, Math.max(0.001, (now - lastTs) / 1000));
+      lastTs = now;
+      let dirty = false;
+
+      const curHover = hoveredNodeIdRef.current;
+      const curPress = pressedNodeIdRef.current;
+
+      // 1. Per-node hover progress (asymmetric: ~145ms enter, ~115ms exit)
+      const hMap = hoverProgressRef.current;
+      if (curHover && !hMap.has(curHover)) hMap.set(curHover, 0);
+      for (const [id, val] of Array.from(hMap.entries())) {
+        const target = id === curHover ? 1 : 0;
+        const tau = target > val ? 0.048 : 0.038;
+        const next = val + (target - val) * (1 - Math.exp(-dt / tau));
+        if (Math.abs(target - next) < 0.004) {
+          if (target === 0) hMap.delete(id);
+          else hMap.set(id, 1);
+        } else {
+          hMap.set(id, next);
+          dirty = true;
+        }
+      }
+
+      // 2. Per-node press feedback (~95ms press down, ~110ms release)
+      const pMap = pressProgressRef.current;
+      if (curPress && !pMap.has(curPress)) pMap.set(curPress, 0);
+      for (const [id, val] of Array.from(pMap.entries())) {
+        const target = id === curPress ? 1 : 0;
+        const tau = target > val ? 0.032 : 0.036;
+        const next = val + (target - val) * (1 - Math.exp(-dt / tau));
+        if (Math.abs(target - next) < 0.004) {
+          if (target === 0) pMap.delete(id);
+          else pMap.set(id, 1);
+        } else {
+          pMap.set(id, next);
+          dirty = true;
+        }
+      }
+
+      // 3. Full Graph spotlight dim (asymmetric: ~145ms enter, ~110ms exit)
+      const dimTarget = curHover ? 1 : 0;
+      const dimCur = spotlightDimRef.current;
+      const dimTau = dimTarget > dimCur ? 0.048 : 0.036;
+      const dimNext = dimCur + (dimTarget - dimCur) * (1 - Math.exp(-dt / dimTau));
+      if (Math.abs(dimTarget - dimNext) < 0.004) {
+        spotlightDimRef.current = dimTarget;
+        if (dimTarget === 0) lastHoveredNodeIdRef.current = null;
+      } else {
+        spotlightDimRef.current = dimNext;
+        dirty = true;
+      }
+
+      drawRef.current();
+      if (dirty) {
+        interactRafRef.current = requestAnimationFrame(step);
+      } else {
+        interactRafRef.current = null;
+      }
+    };
+    interactRafRef.current = requestAnimationFrame(step);
+  }, []);
+
+  useEffect(() => {
+    hoveredNodeIdRef.current = hoveredNodeId;
+    if (hoveredNodeId) lastHoveredNodeIdRef.current = hoveredNodeId;
+    startInteractLoop();
+  }, [hoveredNodeId, startInteractLoop]);
+
+  useEffect(() => {
+    return () => {
+      if (interactRafRef.current !== null) {
+        cancelAnimationFrame(interactRafRef.current);
+        interactRafRef.current = null;
+      }
+    };
+  }, []);
+
   // Lightweight audio ripple animation ONLY while a hover preview is actively playing
   useEffect(() => {
     const prefersReduced =
@@ -1029,7 +1119,7 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
         ctx.moveTo(cl.source.x, cl.source.y);
         ctx.lineTo(cl.target.x, cl.target.y);
         ctx.setLineDash([4, 5]);
-        ctx.strokeStyle = isClHot ? "#38bdf8" : isNodeHot ? "rgba(56, 189, 248, 0.55)" : "rgba(148, 163, 184, 0.22)";
+        ctx.strokeStyle = isClHot ? "#5fa8d3" : isNodeHot ? "rgba(95, 168, 211, 0.55)" : "rgba(186, 179, 168, 0.22)";
         ctx.lineWidth = (isClHot ? 2.4 : 1.1) / Math.sqrt(k);
         ctx.stroke();
         ctx.restore();
@@ -1048,12 +1138,22 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
         const cy = sat.ctrlY ?? (center.y + sat.y) / 2;
         const w = sat.edgeWeight ?? 0.4;
 
+        const satColor = getNodeRingColor(sat.node, colorBy);
+        const spokeAlpha = 0.34 + w * 0.3;
+
         ctx.save();
         ctx.globalAlpha = Math.max(0.25, animP);
         ctx.beginPath();
         ctx.moveTo(center.x, center.y);
         ctx.quadraticCurveTo(cx, cy, sat.x, sat.y);
-        ctx.strokeStyle = hot ? centerColor : hexToRgba(centerColor, 0.34 + w * 0.3);
+        if (centerColor === satColor) {
+          ctx.strokeStyle = hot ? centerColor : hexToRgba(centerColor, spokeAlpha);
+        } else {
+          const grad = ctx.createLinearGradient(center.x, center.y, sat.x, sat.y);
+          grad.addColorStop(0, hot ? centerColor : hexToRgba(centerColor, spokeAlpha));
+          grad.addColorStop(1, hot ? satColor : hexToRgba(satColor, spokeAlpha));
+          ctx.strokeStyle = grad;
+        }
         ctx.lineWidth = (hot ? 3.4 : 1.4 + w * 2.3) / Math.sqrt(k);
         ctx.stroke();
 
@@ -1085,14 +1185,20 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
         ctx.restore();
       }
 
+      const prefersReducedMotion =
+        typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
       // 3. Satellite nodes + Center focused node
       for (const sat of wings) {
         const satColor = getNodeRingColor(sat.node, colorBy);
+        const satHp = hoverProgressRef.current.get(sat.node.id) ?? (hoveredNodeId === sat.node.id ? 1 : 0);
+        const satPp = pressProgressRef.current.get(sat.node.id) ?? 0;
+        const satScale = prefersReducedMotion ? 1 : 1 + 0.07 * satHp - 0.05 * satPp;
         if (playingNodeId === sat.node.id) {
           drawAudioWaveformBubble(ctx, {
             x: sat.x,
             y: sat.y,
-            radius: sat.radius,
+            radius: sat.radius * satScale,
             color: satColor,
             timeSec: audioWaveTimeRef.current,
             zoomK: k,
@@ -1112,14 +1218,20 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
           alpha: 0.98,
           zoomK: k,
           showLabel: true,
+          hoverProgress: satHp,
+          scale: satScale,
         });
       }
+
+      const centerHp = hoverProgressRef.current.get(center.node.id) ?? (hoveredNodeId === center.node.id ? 1 : 0);
+      const centerPp = pressProgressRef.current.get(center.node.id) ?? 0;
+      const centerScale = prefersReducedMotion ? 1 : 1 + 0.04 * centerHp - 0.04 * centerPp;
 
       if (playingNodeId === center.node.id) {
         drawAudioWaveformBubble(ctx, {
           x: center.x,
           y: center.y,
-          radius: center.radius,
+          radius: center.radius * centerScale,
           color: centerColor,
           timeSec: audioWaveTimeRef.current,
           zoomK: k,
@@ -1142,6 +1254,8 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
         zoomK: k,
         showLabel: true,
         labelMaxChars: 30,
+        hoverProgress: centerHp,
+        scale: centerScale,
       });
 
       ctx.restore();
@@ -1153,10 +1267,14 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
     const fullAlpha = fullFadeRef.current;
     const hasSearch = searchMatches.size > 0;
     const isCluster = viewMode === "cluster" && activeClusterId !== null;
+    const prefersReducedMotion =
+      typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const dimFactor = spotlightDimRef.current;
+    const activeHoverId = hoveredNodeId ?? (dimFactor > 0.01 ? lastHoveredNodeIdRef.current : null);
     const hoverNbrs = new Set<string>();
-    if (hoveredNodeId) {
-      hoverNbrs.add(hoveredNodeId);
-      for (const nb of adjacency.get(hoveredNodeId) || []) hoverNbrs.add(nb.neighborId);
+    if (activeHoverId) {
+      hoverNbrs.add(activeHoverId);
+      for (const nb of adjacency.get(activeHoverId) || []) hoverNbrs.add(nb.neighborId);
     }
 
     for (const link of linksRef.current) {
@@ -1169,15 +1287,40 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
         hoveredEdge &&
         ((hoveredEdge.sourceId === s.id && hoveredEdge.targetId === t.id) ||
           (hoveredEdge.targetId === s.id && hoveredEdge.sourceId === t.id));
-      const isHoverIncident = hoveredNodeId && (s.id === hoveredNodeId || t.id === hoveredNodeId);
-      const isDim = (hoveredNodeId && !isHoverIncident) || (hasSearch && !searchMatches.has(s.id) && !searchMatches.has(t.id));
+      const isHoverIncident = Boolean(activeHoverId && (s.id === activeHoverId || t.id === activeHoverId));
+      const isSearchDim = hasSearch && !searchMatches.has(s.id) && !searchMatches.has(t.id);
+      const baseEdgeAlpha = isSearchDim ? 0.04 : 0.16 + link.weight * 0.3;
+      const edgeAlpha = isHovEdge
+        ? 0.98
+        : isHoverIncident
+        ? baseEdgeAlpha + (0.78 - baseEdgeAlpha) * dimFactor
+        : activeHoverId
+        ? baseEdgeAlpha + (0.04 - baseEdgeAlpha) * dimFactor
+        : baseEdgeAlpha;
 
       ctx.beginPath();
       ctx.moveTo(s.x, s.y);
       ctx.lineTo(t.x, t.y);
-      ctx.globalAlpha = (isHovEdge ? 0.98 : isHoverIncident ? 0.78 : isDim ? 0.04 : 0.16 + link.weight * 0.3) * fullAlpha;
-      ctx.strokeStyle = isHovEdge || isHoverIncident ? "#34c77b" : "rgba(186, 179, 168, 0.85)";
-      ctx.lineWidth = (isHovEdge ? 3 : isHoverIncident ? 1.8 + link.weight * 2 : 0.8 + link.weight * 1.5) / Math.sqrt(k);
+      ctx.globalAlpha = edgeAlpha * fullAlpha;
+      if (isHovEdge || (isHoverIncident && dimFactor > 0.05)) {
+        const sColor = getNodeRingColor(s, colorBy);
+        const tColor = getNodeRingColor(t, colorBy);
+        if (sColor === tColor) {
+          ctx.strokeStyle = sColor;
+        } else {
+          const grad = ctx.createLinearGradient(s.x, s.y, t.x, t.y);
+          grad.addColorStop(0, sColor);
+          grad.addColorStop(1, tColor);
+          ctx.strokeStyle = grad;
+        }
+      } else {
+        ctx.strokeStyle = "rgba(186, 179, 168, 0.85)";
+      }
+      const baseWidth = 0.8 + link.weight * 1.5;
+      const hoverWidth = 1.8 + link.weight * 2;
+      ctx.lineWidth =
+        (isHovEdge ? 3 : isHoverIncident ? baseWidth + (hoverWidth - baseWidth) * dimFactor : baseWidth) /
+        Math.sqrt(k);
       ctx.stroke();
     }
     ctx.globalAlpha = 1;
@@ -1186,7 +1329,13 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
       if (isCluster && node.community !== activeClusterId) continue;
       const isHov = node.id === hoveredNodeId;
       const isHit = searchMatches.has(node.id);
-      const isDim = (hoveredNodeId !== null && !hoverNbrs.has(node.id)) || (hasSearch && !isHit);
+      const isSearchDim = hasSearch && !isHit;
+      const isHoverDim = Boolean(activeHoverId && !hoverNbrs.has(node.id));
+      const baseNodeAlpha = isSearchDim ? 0.16 : 0.98;
+      const nodeAlpha = isHoverDim ? baseNodeAlpha + (0.16 - baseNodeAlpha) * dimFactor : baseNodeAlpha;
+      const hp = hoverProgressRef.current.get(node.id) ?? (isHov ? 1 : 0);
+      const pp = pressProgressRef.current.get(node.id) ?? 0;
+      const nodeScale = prefersReducedMotion ? 1 : 1 + 0.07 * hp - 0.05 * pp;
       const showLabel =
         isHov ||
         isHit ||
@@ -1200,7 +1349,7 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
         drawAudioWaveformBubble(ctx, {
           x: node.x,
           y: node.y,
-          radius: node.radius,
+          radius: node.radius * nodeScale,
           color: nodeColor,
           timeSec: audioWaveTimeRef.current,
           zoomK: k,
@@ -1218,9 +1367,11 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
         isFocused: false,
         isHovered: isHov,
         isSearchHit: isHit,
-        alpha: (isDim ? 0.16 : 0.98) * fullAlpha,
+        alpha: nodeAlpha * fullAlpha,
         zoomK: k,
         showLabel,
+        hoverProgress: hp,
+        scale: nodeScale,
       });
     }
 
@@ -1428,12 +1579,19 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const { wx, wy } = screenToWorld(e.clientX, e.clientY);
     if (viewMode === "focus") {
+      const hit = hitTestSpotlight(wx, wy);
+      if (hit?.kind === "node") {
+        pressedNodeIdRef.current = hit.node.id;
+        startInteractLoop();
+      }
       dragStateRef.current = { mode: "pan", node: null, startX: e.clientX, startY: e.clientY, moved: false };
       (e.target as HTMLElement).setPointerCapture(e.pointerId);
       return;
     }
     const hit = hitTestFull(wx, wy);
     if (hit?.kind === "node") {
+      pressedNodeIdRef.current = hit.simNode.id;
+      startInteractLoop();
       dragStateRef.current = { mode: "node", node: hit.simNode, startX: e.clientX, startY: e.clientY, moved: false };
       hit.simNode.fx = hit.simNode.x;
       hit.simNode.fy = hit.simNode.y;
@@ -1452,6 +1610,10 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
       ds.node.fy = wy;
       if (!ds.moved && Math.hypot(e.clientX - ds.startX, e.clientY - ds.startY) > 4) {
         ds.moved = true;
+        if (pressedNodeIdRef.current) {
+          pressedNodeIdRef.current = null;
+          startInteractLoop();
+        }
         hoverAudio.stopImmediately();
       }
       drawCanvas();
@@ -1518,6 +1680,10 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
   };
 
   const handlePointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (pressedNodeIdRef.current) {
+      pressedNodeIdRef.current = null;
+      startInteractLoop();
+    }
     const ds = dragStateRef.current;
     const { wx, wy } = screenToWorld(e.clientX, e.clientY);
 
@@ -1915,6 +2081,7 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
         {/* Collapsible Tune Popover */}
         {showTuningPopover && (
           <div
+            className="graph-popover-enter"
             style={{
               width: 295,
               background: "var(--bg-surface)",
@@ -1927,6 +2094,7 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
               zIndex: 35,
               fontSize: 12,
               boxShadow: "var(--shadow-popover)",
+              transformOrigin: "top left",
             }}
           >
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
@@ -1975,7 +2143,7 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
                 />
               </label>
             )}
-            <div className="seg-control">
+            <div className="seg-control" style={{ width: "100%", display: "grid", gridTemplateColumns: "1fr 1fr" }}>
               <button type="button" className={`seg-btn ${colorBy === "community" ? "active" : ""}`} onClick={() => setColorBy("community")}>
                 Ring: Cluster
               </button>
@@ -2112,6 +2280,13 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
         {/* Clickable & Expandable Now-Playing Audio Preview Pill / Card */}
         {hoverAudio.enabled && hoverAudio.previewState.status !== "idle" && (() => {
           const ps = hoverAudio.previewState;
+          const previewNode = ps.nodeId ? nodeById.get(ps.nodeId) || null : null;
+          const previewRingColor = previewNode ? getNodeRingColor(previewNode, colorBy) : "#34c77b";
+          const previewReadableAccent = ensureReadableOnDark(previewRingColor, "#171513", 4.6);
+          const previewBorder =
+            ps.status === "playing"
+              ? `1px solid ${hexToRgba(previewRingColor, 0.55)}`
+              : "1px solid var(--border-strong)";
           const fmtSec = (sec: number | null | undefined) => {
             if (sec === null || sec === undefined || !Number.isFinite(sec)) return null;
             const total = Math.max(0, Math.round(sec));
@@ -2136,10 +2311,7 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
                   padding: 13,
                   borderRadius: 14,
                   background: "var(--bg-surface)",
-                  border:
-                    ps.status === "playing"
-                      ? "1px solid var(--accent-border)"
-                      : "1px solid var(--border-strong)",
+                  border: previewBorder,
                   boxShadow: "var(--shadow-popover)",
                   display: "flex",
                   flexDirection: "column",
@@ -2158,7 +2330,7 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
                       fontWeight: 700,
                       textTransform: "uppercase",
                       letterSpacing: "0.07em",
-                      color: ps.status === "playing" ? "var(--accent)" : "var(--ink-secondary)",
+                      color: ps.status === "playing" ? previewReadableAccent : "var(--ink-secondary)",
                     }}
                   >
                     <Music2 size={11} />
@@ -2197,13 +2369,13 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
                         width: 56,
                         height: 56,
                         borderRadius: 10,
-                        background: "var(--accent-soft)",
+                        background: hexToRgba(previewRingColor, 0.14),
                         display: "grid",
                         placeItems: "center",
                         flexShrink: 0,
                       }}
                     >
-                      <Disc3 size={24} color="var(--accent)" />
+                      <Disc3 size={24} color={previewReadableAccent} />
                     </div>
                   )}
                   <div style={{ minWidth: 0, flex: 1 }}>
@@ -2280,7 +2452,7 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
                     value={Math.min(100, Math.max(0, Math.round(ps.previewProgress)))}
                     onChange={(e) => hoverAudio.seekToFraction(Number(e.target.value) / 100)}
                     aria-label="Audio preview position"
-                    style={{ width: "100%", accentColor: "var(--accent)", cursor: "pointer" }}
+                    style={{ width: "100%", accentColor: previewRingColor, cursor: "pointer" }}
                   />
                   <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", fontSize: 10.5, color: "var(--ink-muted)" }}>
                     <span className="mono">{fmtSec(ps.previewCurrentSec) ?? "0:00"}</span>
@@ -2373,10 +2545,7 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
                 padding: "4px 8px 6px 8px",
                 borderRadius: 999,
                 background: "rgba(21, 20, 18, 0.96)",
-                border:
-                  ps.status === "playing"
-                    ? "1px solid var(--accent-border)"
-                    : "1px solid var(--border-strong)",
+                border: previewBorder,
                 boxShadow: "var(--shadow-popover)",
                 fontSize: 11.5,
                 maxWidth: 335,
@@ -2418,7 +2587,7 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
                 ) : (
                   <Music2
                     size={14}
-                    color={ps.status === "playing" ? "var(--accent)" : "var(--ink-muted)"}
+                    color={ps.status === "playing" ? previewReadableAccent : "var(--ink-muted)"}
                     style={{ flexShrink: 0 }}
                   />
                 )}
@@ -2431,7 +2600,7 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
                   )}
                   {(ps.status === "playing" || ps.status === "paused" || ps.status === "ended") && (
                     <>
-                      <span style={{ color: ps.status === "playing" ? "var(--accent)" : "var(--ink-primary)", fontWeight: 700 }}>
+                      <span style={{ color: ps.status === "playing" ? previewReadableAccent : "var(--ink-primary)", fontWeight: 700 }}>
                         {ps.trackTitle}
                       </span>
                       {ps.artistName && (
@@ -2513,7 +2682,7 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
                     style={{
                       width: `${Math.min(100, Math.max(0, ps.previewProgress))}%`,
                       height: "100%",
-                      background: "var(--accent)",
+                      background: previewRingColor,
                       transition: "width 0.15s linear",
                     }}
                   />
@@ -2526,6 +2695,7 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
         {/* Cluster Picker Popover */}
         {showClusterMenu && (
           <div
+            className="graph-popover-enter"
             style={{
               width: 265,
               maxHeight: 330,
@@ -2539,6 +2709,7 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
               gap: 5,
               zIndex: 35,
               boxShadow: "var(--shadow-popover)",
+              transformOrigin: "top right",
             }}
           >
             {(graphData?.communities || []).map((c) => {

@@ -579,7 +579,26 @@ a {
   display: grid;
   grid-template-columns: minmax(0, 1.42fr) minmax(0, 1fr);
   gap: 18px;
-  align-items: start;
+  align-items: stretch;
+}
+
+.booth-plays-card {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.booth-plays-body {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 260px;
+}
+
+.booth-plays-scroll {
+  position: absolute;
+  inset: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .booth-album-grid {
@@ -1824,12 +1843,47 @@ input[type="checkbox"] {
   .booth-album-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+  .booth-plays-body {
+    position: static;
+    min-height: 0;
+  }
+  .booth-plays-scroll {
+    position: static;
+    max-height: 460px;
+  }
+}
+
+/* Origin-aware Graph Lab HUD popover entrance */
+.graph-popover-enter {
+  opacity: 1;
+  transform: scale(1);
+  transition:
+    transform 160ms var(--ease-out),
+    opacity 160ms var(--ease-out);
+}
+
+@starting-style {
+  .graph-popover-enter {
+    opacity: 0;
+    transform: scale(0.96);
+  }
 }
 
 /* ============================================================================
    Comprehensive Reduced-Motion Gate (WCAG 2.3.3)
    ============================================================================ */
 @media (prefers-reduced-motion: reduce) {
+  .graph-popover-enter {
+    transition: opacity 140ms ease;
+    transform: none;
+  }
+
+  @starting-style {
+    .graph-popover-enter {
+      opacity: 0;
+      transform: none;
+    }
+  }
   .tm-marquee-active,
   .live-dot,
   .loading-bar-fill {

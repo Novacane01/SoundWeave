@@ -308,7 +308,7 @@ export const GenreTimelineView: React.FC<GenreTimelineViewProps> = ({
         <div className="card-header">
           <div>
             <h3 className="card-title">
-              <Activity size={16} color="#1ed760" />
+              <Activity size={16} color="var(--accent)" />
               {level === "subgenre" && parentGenre
                 ? `Subgenre Evolution inside ${parentGenre}`
                 : level === "subgenre"
@@ -586,7 +586,7 @@ export const GenreTimelineView: React.FC<GenreTimelineViewProps> = ({
                             display: "inline-flex",
                             alignItems: "center",
                             gap: 2,
-                            color: rising ? "#1ed760" : falling ? "#fb7185" : "var(--text-muted)",
+                            color: rising ? "var(--accent)" : falling ? "var(--accent-rose)" : "var(--text-muted)",
                             fontWeight: 600,
                           }}
                         >

@@ -27,7 +27,15 @@ import {
   YAxis,
 } from "recharts";
 import { api } from "../api";
-import { CHART_AXIS_TICK, CHART_GRID_STROKE, CHART_TOOLTIP_STYLE, colorForGenre } from "../colors";
+import {
+  CHART_AXIS_TICK,
+  CHART_BAR_CURSOR,
+  CHART_GRID_STROKE,
+  CHART_TOOLTIP_ITEM_STYLE,
+  CHART_TOOLTIP_LABEL_STYLE,
+  CHART_TOOLTIP_STYLE,
+  colorForGenre,
+} from "../colors";
 import type {
   SpotifyLiveArtist,
   SpotifyLiveOverview,
@@ -93,9 +101,9 @@ function renderTrendBadge(
           style={{
             fontSize: 10,
             padding: "2px 6px",
-            color: hot ? "#1ed760" : "#38bdf8",
-            borderColor: hot ? "rgba(30,215,96,0.35)" : "rgba(56,189,248,0.3)",
-            background: hot ? "rgba(30,215,96,0.12)" : "rgba(56,189,248,0.1)",
+            color: hot ? "var(--accent)" : "var(--accent-cyan)",
+            borderColor: hot ? "rgba(52, 199, 123, 0.35)" : "rgba(95, 168, 211, 0.3)",
+            background: hot ? "rgba(52, 199, 123, 0.12)" : "rgba(95, 168, 211, 0.1)",
           }}
         >
           4w #{item.compare_rank}
@@ -123,7 +131,7 @@ function renderTrendBadge(
           alignItems: "center",
           gap: 2,
           fontSize: 11,
-          color: "#1ed760",
+          color: "var(--accent)",
           fontWeight: 600,
         }}
       >
@@ -244,7 +252,7 @@ export const LiveSpotifyOverview: React.FC<LiveSpotifyOverviewProps> = ({
   if (loading && !data) {
     return (
       <div className="loading-state" style={{ flexDirection: "column", gap: 10 }}>
-        <Radio size={20} color="#1ed760" />
+        <Radio size={20} color="var(--accent)" />
         <span>Syncing live Spotify listening profile ({TIME_WINDOWS.find((w) => w.id === timeRange)?.label})...</span>
       </div>
     );
@@ -300,7 +308,7 @@ export const LiveSpotifyOverview: React.FC<LiveSpotifyOverviewProps> = ({
                 width: 6,
                 height: 6,
                 borderRadius: "50%",
-                background: "#1ed760",
+                background: "var(--accent)",
                 display: "inline-block",
               }}
             />
@@ -365,7 +373,7 @@ export const LiveSpotifyOverview: React.FC<LiveSpotifyOverviewProps> = ({
         <div className="kpi-grid" style={{ marginBottom: 0 }}>
           <div className="kpi-card">
             <div className="kpi-label">
-              Top Genre ({TIME_WINDOWS.find((w) => w.id === timeRange)?.short}) <Sparkles size={13} color="#1ed760" />
+              Top Genre ({TIME_WINDOWS.find((w) => w.id === timeRange)?.short}) <Sparkles size={13} color="var(--accent)" />
             </div>
             <div className="kpi-value" style={{ fontSize: k.top_genre && k.top_genre.length > 14 ? 17 : 20 }}>
               {k.top_genre || "Untagged"}
@@ -383,7 +391,7 @@ export const LiveSpotifyOverview: React.FC<LiveSpotifyOverviewProps> = ({
 
           <div className="kpi-card">
             <div className="kpi-label">
-              Uniqueness Score <Compass size={13} color="#38bdf8" />
+              Uniqueness Score <Compass size={13} color="var(--accent-cyan)" />
             </div>
             <div className="kpi-value">
               {k.uniqueness_score !== null ? `${k.uniqueness_score}/100` : "—"}
@@ -421,7 +429,7 @@ export const LiveSpotifyOverview: React.FC<LiveSpotifyOverviewProps> = ({
 
           <div className="kpi-card">
             <div className="kpi-label">
-              Recently Played <History size={13} color="#1ed760" />
+              Recently Played <History size={13} color="var(--accent)" />
             </div>
             <div className="kpi-value">{k.recent_plays_archived.toLocaleString()}</div>
             <div className="kpi-meta">timestamped plays archived locally</div>
@@ -476,7 +484,10 @@ export const LiveSpotifyOverview: React.FC<LiveSpotifyOverviewProps> = ({
                     width={136}
                   />
                   <Tooltip
+                    cursor={CHART_BAR_CURSOR}
                     contentStyle={CHART_TOOLTIP_STYLE}
+                    itemStyle={CHART_TOOLTIP_ITEM_STYLE}
+                    labelStyle={CHART_TOOLTIP_LABEL_STYLE}
                     formatter={(value: number, _name: string, props: { payload?: { artists?: number } }) => [
                       `${value}% (${props?.payload?.artists ?? 0} artists)`,
                       "Weighted Share",
@@ -505,7 +516,7 @@ export const LiveSpotifyOverview: React.FC<LiveSpotifyOverviewProps> = ({
           ) : (
             <div className="loading-state" style={{ flexDirection: "column", gap: 10 }}>
               <span style={{ color: "var(--text-muted)" }}>
-                Spotify Dev Mode omits artist genres — resolved from the bundled CC0 Open Catalog and Runtime Cache.
+                Spotify Dev Mode omits artist genres — enrich your library in Datasets &amp; Spotify to populate genre tags.
               </span>
               <button type="button" className="btn btn-primary" onClick={onGoToEnrichment}>
                 <Sparkles size={14} aria-hidden="true" /> Open Datasets &amp; Spotify
@@ -515,8 +526,8 @@ export const LiveSpotifyOverview: React.FC<LiveSpotifyOverviewProps> = ({
         </div>
 
         <div className="card">
-          <div className="card-header">
-            <div>
+          <div className="card-header" style={{ alignItems: "flex-start", flexWrap: "nowrap" }}>
+            <div style={{ flex: "1 1 auto", minWidth: 0 }}>
               <h3 className="card-title">
                 {rightChart === "decades" ? "Release Decade Spread" : "Popularity & Uniqueness Spectrum"}
               </h3>
@@ -526,14 +537,16 @@ export const LiveSpotifyOverview: React.FC<LiveSpotifyOverviewProps> = ({
                   : "How mainstream vs. underground your Top 50 tracks are (Spotify 0–100 score)"}
               </p>
             </div>
-            <div className="seg-control">
+            <div className="seg-control" style={{ flexShrink: 0 }}>
               <button
+                type="button"
                 className={`seg-btn ${rightChart === "decades" ? "active" : ""}`}
                 onClick={() => setRightChart("decades")}
               >
                 Decades
               </button>
               <button
+                type="button"
                 className={`seg-btn ${rightChart === "popularity" ? "active" : ""}`}
                 onClick={() => setRightChart("popularity")}
               >
@@ -551,7 +564,10 @@ export const LiveSpotifyOverview: React.FC<LiveSpotifyOverviewProps> = ({
                     <XAxis dataKey="decade" tick={{ fill: "#bab3a8", fontSize: 11.5 }} />
                     <YAxis allowDecimals={false} tick={CHART_AXIS_TICK} width={34} />
                     <Tooltip
+                      cursor={CHART_BAR_CURSOR}
                       contentStyle={CHART_TOOLTIP_STYLE}
+                      itemStyle={CHART_TOOLTIP_ITEM_STYLE}
+                      labelStyle={CHART_TOOLTIP_LABEL_STYLE}
                       formatter={(value: number) => [`${value} tracks`, "In Top 50"]}
                     />
                     <Bar dataKey="tracks" fill="#5da9e9" radius={[6, 6, 0, 0]} />
@@ -568,7 +584,12 @@ export const LiveSpotifyOverview: React.FC<LiveSpotifyOverviewProps> = ({
                   <CartesianGrid stroke={CHART_GRID_STROKE} vertical={false} />
                   <XAxis dataKey="bucket" tick={{ fill: "#bab3a8", fontSize: 10.5 }} />
                   <YAxis allowDecimals={false} tick={CHART_AXIS_TICK} width={34} />
-                  <Tooltip contentStyle={CHART_TOOLTIP_STYLE} />
+                  <Tooltip
+                    cursor={CHART_BAR_CURSOR}
+                    contentStyle={CHART_TOOLTIP_STYLE}
+                    itemStyle={CHART_TOOLTIP_ITEM_STYLE}
+                    labelStyle={CHART_TOOLTIP_LABEL_STYLE}
+                  />
                   <Bar dataKey="tracks" name="Top Tracks" fill="#34c77b" radius={[5, 5, 0, 0]} />
                   <Bar dataKey="artists" name="Top Artists" fill="#b48cf2" radius={[5, 5, 0, 0]} />
                 </BarChart>

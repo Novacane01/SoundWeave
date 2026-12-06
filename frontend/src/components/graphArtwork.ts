@@ -64,7 +64,7 @@ export function hexToRgba(hex: string, alpha: number): string {
     const b = parseInt(clean.slice(4, 6), 16);
     return `rgba(${r}, ${g}, ${b}, ${alpha})`;
   }
-  return `rgba(30, 215, 96, ${alpha})`;
+  return `rgba(52, 199, 123, ${alpha})`;
 }
 
 function traceOrganicWavePath(
@@ -295,6 +295,8 @@ export function drawEntityNode(
     zoomK: number;
     showLabel: boolean;
     labelMaxChars?: number;
+    hoverProgress?: number;
+    scale?: number;
   }
 ) {
   const {
@@ -312,71 +314,84 @@ export function drawEntityNode(
     zoomK,
     showLabel,
     labelMaxChars = 22,
+    hoverProgress,
+    scale = 1,
   } = opts;
 
   const safeK = Math.max(0.42, zoomK);
   const readyImgs = getReadyImages(node, imgCache);
+  const hp = hoverProgress ?? (isHovered ? 1 : 0);
+  const visualRadius = Math.max(2, radius * scale);
 
   ctx.save();
   ctx.globalAlpha = alpha;
 
   // Outer aura ring for focused / hovered / search match
-  if (isFocused || isHovered || isSearchHit) {
+  if (isFocused || isSearchHit || hp > 0.01) {
+    const auraStrength = isFocused ? 0.28 : isSearchHit ? 0.22 : 0.22 * hp;
+    const auraPad = (isFocused ? 8 : 3.5 + 2.5 * hp) / Math.sqrt(safeK);
     ctx.beginPath();
-    ctx.arc(x, y, radius + (isFocused ? 8 : 5) / Math.sqrt(safeK), 0, Math.PI * 2);
-    ctx.fillStyle = isFocused ? `${ringColor}48` : `${ringColor}36`;
+    ctx.arc(x, y, visualRadius + auraPad, 0, Math.PI * 2);
+    ctx.fillStyle = hexToRgba(ringColor, auraStrength);
     ctx.fill();
   }
 
   // Clipped circular interior
   ctx.save();
   ctx.beginPath();
-  ctx.arc(x, y, radius, 0, Math.PI * 2);
+  ctx.arc(x, y, visualRadius, 0, Math.PI * 2);
   ctx.closePath();
   ctx.clip();
 
   if (nodeType === "genre" && readyImgs.length >= 2) {
     // 2x2 mosaic (4 images) or 2-panel split (2–3 images) from locally cached top-artist portraits
     if (readyImgs.length >= 4) {
-      drawCoverImage(ctx, readyImgs[0], x - radius, y - radius, radius, radius);
-      drawCoverImage(ctx, readyImgs[1], x, y - radius, radius, radius);
-      drawCoverImage(ctx, readyImgs[2], x - radius, y, radius, radius);
-      drawCoverImage(ctx, readyImgs[3], x, y, radius, radius);
+      drawCoverImage(ctx, readyImgs[0], x - visualRadius, y - visualRadius, visualRadius, visualRadius);
+      drawCoverImage(ctx, readyImgs[1], x, y - visualRadius, visualRadius, visualRadius);
+      drawCoverImage(ctx, readyImgs[2], x - visualRadius, y, visualRadius, visualRadius);
+      drawCoverImage(ctx, readyImgs[3], x, y, visualRadius, visualRadius);
       ctx.strokeStyle = "rgba(14, 13, 12, 0.72)";
       ctx.lineWidth = Math.max(0.8, 1.3 / Math.sqrt(safeK));
       ctx.beginPath();
-      ctx.moveTo(x, y - radius);
-      ctx.lineTo(x, y + radius);
-      ctx.moveTo(x - radius, y);
-      ctx.lineTo(x + radius, y);
+      ctx.moveTo(x, y - visualRadius);
+      ctx.lineTo(x, y + visualRadius);
+      ctx.moveTo(x - visualRadius, y);
+      ctx.lineTo(x + visualRadius, y);
       ctx.stroke();
     } else {
-      drawCoverImage(ctx, readyImgs[0], x - radius, y - radius, radius, radius * 2);
-      drawCoverImage(ctx, readyImgs[1], x, y - radius, radius, radius * 2);
+      drawCoverImage(ctx, readyImgs[0], x - visualRadius, y - visualRadius, visualRadius, visualRadius * 2);
+      drawCoverImage(ctx, readyImgs[1], x, y - visualRadius, visualRadius, visualRadius * 2);
       ctx.strokeStyle = "rgba(14, 13, 12, 0.72)";
       ctx.lineWidth = Math.max(0.8, 1.3 / Math.sqrt(safeK));
       ctx.beginPath();
-      ctx.moveTo(x, y - radius);
-      ctx.lineTo(x, y + radius);
+      ctx.moveTo(x, y - visualRadius);
+      ctx.lineTo(x, y + visualRadius);
       ctx.stroke();
     }
   } else if (readyImgs.length >= 1) {
-    drawCoverImage(ctx, readyImgs[0], x - radius, y - radius, radius * 2, radius * 2);
+    drawCoverImage(ctx, readyImgs[0], x - visualRadius, y - visualRadius, visualRadius * 2, visualRadius * 2);
   } else if (nodeType === "genre") {
     // Stylized vinyl disc fallback for genres with no cached artist portraits
-    const grad = ctx.createRadialGradient(x - radius * 0.3, y - radius * 0.3, radius * 0.15, x, y, radius);
+    const grad = ctx.createRadialGradient(
+      x - visualRadius * 0.3,
+      y - visualRadius * 0.3,
+      visualRadius * 0.15,
+      x,
+      y,
+      visualRadius
+    );
     grad.addColorStop(0, ringColor);
     grad.addColorStop(1, "#1b1917");
     ctx.fillStyle = grad;
-    ctx.fillRect(x - radius, y - radius, radius * 2, radius * 2);
+    ctx.fillRect(x - visualRadius, y - visualRadius, visualRadius * 2, visualRadius * 2);
 
     ctx.strokeStyle = "rgba(245, 241, 234, 0.22)";
-    ctx.lineWidth = Math.max(0.8, radius * 0.06);
+    ctx.lineWidth = Math.max(0.8, visualRadius * 0.06);
     ctx.beginPath();
-    ctx.arc(x, y, radius * 0.62, 0, Math.PI * 2);
+    ctx.arc(x, y, visualRadius * 0.62, 0, Math.PI * 2);
     ctx.stroke();
 
-    if (radius * safeK >= 10) {
+    if (visualRadius * safeK >= 10) {
       const letters = node.label
         .split(/\s+/)
         .map((w) => w[0])
@@ -384,20 +399,25 @@ export function drawEntityNode(
         .slice(0, 2)
         .toUpperCase();
       ctx.fillStyle = "#f5f1ea";
-      ctx.font = `700 ${Math.max(8, radius * 0.72)}px Inter, sans-serif`;
+      ctx.font = `700 ${Math.max(8, visualRadius * 0.72)}px Inter, sans-serif`;
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
       ctx.fillText(letters || "G", x, y + 0.5);
     }
   } else {
     // Crisp monogram fallback for un-enriched artists/tracks
-    const grad = ctx.createLinearGradient(x - radius, y - radius, x + radius, y + radius);
+    const grad = ctx.createLinearGradient(
+      x - visualRadius,
+      y - visualRadius,
+      x + visualRadius,
+      y + visualRadius
+    );
     grad.addColorStop(0, ringColor);
     grad.addColorStop(1, "#1b1917");
     ctx.fillStyle = grad;
-    ctx.fillRect(x - radius, y - radius, radius * 2, radius * 2);
+    ctx.fillRect(x - visualRadius, y - visualRadius, visualRadius * 2, visualRadius * 2);
 
-    if (radius * safeK >= 9) {
+    if (visualRadius * safeK >= 9) {
       const initials = node.label
         .split(/\s+/)
         .map((w) => w[0])
@@ -405,7 +425,7 @@ export function drawEntityNode(
         .slice(0, 2)
         .toUpperCase();
       ctx.fillStyle = "#f5f1ea";
-      ctx.font = `700 ${Math.max(8, radius * 0.76)}px Inter, sans-serif`;
+      ctx.font = `700 ${Math.max(8, visualRadius * 0.76)}px Inter, sans-serif`;
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
       ctx.fillText(initials || "?", x, y + 0.5);
@@ -415,14 +435,14 @@ export function drawEntityNode(
 
   // Colored cluster/genre ring border
   ctx.beginPath();
-  ctx.arc(x, y, radius, 0, Math.PI * 2);
-  ctx.lineWidth = (isFocused ? 3.2 : isHovered ? 2.6 : 1.9) / Math.sqrt(safeK);
+  ctx.arc(x, y, visualRadius, 0, Math.PI * 2);
+  ctx.lineWidth = (isFocused ? 3.2 : 1.9 + 0.75 * hp) / Math.sqrt(safeK);
   ctx.strokeStyle = isFocused || isHovered || isSearchHit ? "#ffffff" : ringColor;
   ctx.stroke();
 
   if (isFocused) {
     ctx.beginPath();
-    ctx.arc(x, y, Math.max(2, radius - 2.2 / Math.sqrt(safeK)), 0, Math.PI * 2);
+    ctx.arc(x, y, Math.max(2, visualRadius - 2.2 / Math.sqrt(safeK)), 0, Math.PI * 2);
     ctx.lineWidth = 1.6 / Math.sqrt(safeK);
     ctx.strokeStyle = ringColor;
     ctx.stroke();
@@ -436,7 +456,7 @@ export function drawEntityNode(
     ctx.textBaseline = "top";
     const text =
       node.label.length > labelMaxChars ? `${node.label.slice(0, labelMaxChars - 1)}…` : node.label;
-    const ly = y + radius + (isFocused ? 6 : 4) / Math.sqrt(safeK);
+    const ly = y + visualRadius + (isFocused ? 6 : 4) / Math.sqrt(safeK);
     const tw = ctx.measureText(text).width;
     const padX = 5;
     const padY = 2;

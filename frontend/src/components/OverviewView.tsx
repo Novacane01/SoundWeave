@@ -23,7 +23,15 @@ import {
   YAxis,
 } from "recharts";
 import { api } from "../api";
-import { CHART_AXIS_TICK, CHART_GRID_STROKE, CHART_TOOLTIP_STYLE, colorForGenre } from "../colors";
+import {
+  CHART_AXIS_TICK,
+  CHART_BAR_CURSOR,
+  CHART_GRID_STROKE,
+  CHART_TOOLTIP_ITEM_STYLE,
+  CHART_TOOLTIP_LABEL_STYLE,
+  CHART_TOOLTIP_STYLE,
+  colorForGenre,
+} from "../colors";
 import type {
   Dataset,
   GlobalFilters,
@@ -287,7 +295,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
         <div className="kpi-grid">
           <div className="kpi-card">
             <div className="kpi-label">
-              Listening Time <Clock size={13} color="#1ed760" />
+              Listening Time <Clock size={13} color="var(--accent)" />
             </div>
             <div className="kpi-value">{k.total_hours.toLocaleString()}h</div>
             <div className="kpi-meta">
@@ -297,7 +305,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
 
           <div className="kpi-card">
             <div className="kpi-label">
-              Streams <Headphones size={13} color="#38bdf8" />
+              Streams <Headphones size={13} color="var(--accent-cyan)" />
             </div>
             <div className="kpi-value">{k.total_streams.toLocaleString()}</div>
             <div className="kpi-meta">
@@ -376,7 +384,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                 Uniqueness
                 <InfoTip content="75% artist obscurity (100 - listening-weighted global popularity) + 25% broad genre diversity entropy." />
               </span>
-              <Compass size={13} color="#38bdf8" />
+              <Compass size={13} color="var(--accent-cyan)" />
             </div>
             <div className="kpi-value">
               {k.uniqueness_score != null ? `${k.uniqueness_score}/100` : "—"}
@@ -400,7 +408,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
           <div className="card-header">
             <div>
               <h3 className="card-title">
-                <TrendingUp size={15} color="#1ed760" /> Listening Volume Over Time
+                <TrendingUp size={15} color="var(--accent)" /> Listening Volume Over Time
               </h3>
               <p className="card-sub">Monthly activity across your selected date window</p>
             </div>
@@ -468,7 +476,10 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                     width={136}
                   />
                   <Tooltip
+                    cursor={CHART_BAR_CURSOR}
                     contentStyle={CHART_TOOLTIP_STYLE}
+                    itemStyle={CHART_TOOLTIP_ITEM_STYLE}
+                    labelStyle={CHART_TOOLTIP_LABEL_STYLE}
                     formatter={(value: number) => [`${value} hrs`, "Listening Time"]}
                   />
                   <Bar
@@ -500,7 +511,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
         <div className="card-header">
           <div>
             <h3 className="card-title">
-              <Calendar size={15} color="#38bdf8" /> Release Decade Spread
+              <Calendar size={15} color="var(--accent-cyan)" /> Release Decade Spread
             </h3>
             <p className="card-sub">
               {overview?.decades && overview.decades.length > 0
@@ -533,7 +544,10 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                 <XAxis dataKey="decade" tick={{ fill: "#bab3a8", fontSize: 11.5 }} />
                 <YAxis tick={CHART_AXIS_TICK} width={42} />
                 <Tooltip
+                  cursor={CHART_BAR_CURSOR}
                   contentStyle={CHART_TOOLTIP_STYLE}
+                  itemStyle={CHART_TOOLTIP_ITEM_STYLE}
+                  labelStyle={CHART_TOOLTIP_LABEL_STYLE}
                   formatter={(value: number) => [
                     decadeMetric === "hours" ? `${value} hrs` : `${value.toLocaleString()} plays`,
                     decadeMetric === "hours" ? "Listening Time" : "Qualifying Plays",

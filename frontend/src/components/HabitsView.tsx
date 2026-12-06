@@ -11,7 +11,14 @@ import {
   YAxis,
 } from "recharts";
 import { api } from "../api";
-import { CHART_AXIS_TICK, CHART_GRID_STROKE, CHART_TOOLTIP_STYLE } from "../colors";
+import {
+  CHART_AXIS_TICK,
+  CHART_BAR_CURSOR,
+  CHART_GRID_STROKE,
+  CHART_TOOLTIP_ITEM_STYLE,
+  CHART_TOOLTIP_LABEL_STYLE,
+  CHART_TOOLTIP_STYLE,
+} from "../colors";
 import type {
   Dataset,
   GlobalFilters,
@@ -196,7 +203,7 @@ export const HabitsView: React.FC<HabitsViewProps> = ({
         <div className="card-header">
           <div>
             <h3 className="card-title">
-              <Flame size={16} color="#1ed760" /> Circadian Listening Rhythm (UTC Hour × Day of Week)
+              <Flame size={16} color="var(--accent)" /> Circadian Listening Rhythm (UTC Hour × Day of Week)
             </h3>
             <p className="card-sub">
               {hoveredCell
@@ -278,7 +285,7 @@ export const HabitsView: React.FC<HabitsViewProps> = ({
           <div className="card-header">
             <div>
               <h3 className="card-title">
-                <Compass size={16} color="#38bdf8" /> Artist Discovery vs. Returning Favorites
+                <Compass size={16} color="var(--accent-cyan)" /> Artist Discovery vs. Returning Favorites
               </h3>
               <p className="card-sub">First-time artists discovered each year vs. returning artists</p>
             </div>
@@ -289,7 +296,12 @@ export const HabitsView: React.FC<HabitsViewProps> = ({
                 <CartesianGrid stroke={CHART_GRID_STROKE} vertical={false} />
                 <XAxis dataKey="year" tick={CHART_AXIS_TICK} />
                 <YAxis tick={CHART_AXIS_TICK} width={38} />
-                <Tooltip contentStyle={CHART_TOOLTIP_STYLE} />
+                <Tooltip
+                  cursor={CHART_BAR_CURSOR}
+                  contentStyle={CHART_TOOLTIP_STYLE}
+                  itemStyle={CHART_TOOLTIP_ITEM_STYLE}
+                  labelStyle={CHART_TOOLTIP_LABEL_STYLE}
+                />
                 <Legend wrapperStyle={{ fontSize: 11.5 }} />
                 <Bar dataKey="new_artists" name="New Artists" stackId="a" fill="#34c77b" radius={[0, 0, 0, 0]} />
                 <Bar dataKey="returning_artists" name="Returning" stackId="a" fill="#5da9e9" radius={[4, 4, 0, 0]} />
@@ -311,7 +323,12 @@ export const HabitsView: React.FC<HabitsViewProps> = ({
                 <CartesianGrid stroke={CHART_GRID_STROKE} vertical={false} />
                 <XAxis dataKey="year" tick={CHART_AXIS_TICK} />
                 <YAxis tick={CHART_AXIS_TICK} width={42} />
-                <Tooltip contentStyle={CHART_TOOLTIP_STYLE} />
+                <Tooltip
+                  cursor={CHART_BAR_CURSOR}
+                  contentStyle={CHART_TOOLTIP_STYLE}
+                  itemStyle={CHART_TOOLTIP_ITEM_STYLE}
+                  labelStyle={CHART_TOOLTIP_LABEL_STYLE}
+                />
                 <Legend wrapperStyle={{ fontSize: 11.5 }} />
                 <Bar dataKey="intentional_plays" name="Intentional" stackId="b" fill="#b48cf2" />
                 <Bar dataKey="shuffle_plays" name="Shuffle" stackId="b" fill="#e5a93b" radius={[4, 4, 0, 0]} />
@@ -336,7 +353,12 @@ export const HabitsView: React.FC<HabitsViewProps> = ({
                 <CartesianGrid stroke={CHART_GRID_STROKE} vertical={false} />
                 <XAxis dataKey="bucket" tick={CHART_AXIS_TICK} />
                 <YAxis tick={CHART_AXIS_TICK} width={42} />
-                <Tooltip contentStyle={CHART_TOOLTIP_STYLE} />
+                <Tooltip
+                  cursor={CHART_BAR_CURSOR}
+                  contentStyle={CHART_TOOLTIP_STYLE}
+                  itemStyle={CHART_TOOLTIP_ITEM_STYLE}
+                  labelStyle={CHART_TOOLTIP_LABEL_STYLE}
+                />
                 <Bar dataKey="sessions" fill="#5da9e9" radius={[5, 5, 0, 0]} />
               </BarChart>
             </ResponsiveContainer>
@@ -391,7 +413,7 @@ export const HabitsView: React.FC<HabitsViewProps> = ({
           <div className="card-header">
             <div>
               <h3 className="card-title">
-                <Sparkles size={15} color="#1ed760" /> Zero-Skip Gems
+                <Sparkles size={15} color="var(--accent)" /> Zero-Skip Gems
               </h3>
               <p className="card-sub">Most-played tracks with ≤ 8% skip rate (min 15 attempts)</p>
             </div>
@@ -553,7 +575,7 @@ export const HabitsView: React.FC<HabitsViewProps> = ({
           <div className="card-header">
             <div>
               <h3 className="card-title">
-                <Globe size={15} color="#38bdf8" /> Platforms & Travel History
+                <Globe size={15} color="var(--accent-cyan)" /> Platforms & Travel History
               </h3>
               <p className="card-sub">Devices and countries recorded in your stream metadata</p>
             </div>

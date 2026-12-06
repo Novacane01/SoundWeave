@@ -62,6 +62,33 @@ export const CHART_TOOLTIP_STYLE: React.CSSProperties = {
   boxShadow: "0 12px 28px rgba(0, 0, 0, 0.45)",
 };
 
+/** Ensures Recharts tooltip series items stay warm ivory even on <Bar>+<Cell> charts without a bar-level fill. */
+export const CHART_TOOLTIP_ITEM_STYLE: React.CSSProperties = {
+  color: "#f5f1ea",
+};
+
+export const CHART_TOOLTIP_LABEL_STYLE: React.CSSProperties = {
+  color: "#bab3a8",
+  fontWeight: 600,
+  marginBottom: 4,
+};
+
+/** Subtle warm matte hover band for Recharts BarCharts (replaces Recharts' bright #ccc default). */
+export const CHART_BAR_CURSOR = {
+  fill: "rgba(245, 241, 234, 0.06)",
+};
+
+export function hexToRgba(hex: string, alpha: number): string {
+  const clean = hex.replace("#", "").trim();
+  if (clean.length !== 6) return `rgba(52, 199, 123, ${alpha})`;
+  const n = parseInt(clean, 16);
+  if (Number.isNaN(n)) return `rgba(52, 199, 123, ${alpha})`;
+  const r = (n >> 16) & 255;
+  const g = (n >> 8) & 255;
+  const b = n & 255;
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+
 export const CHART_AXIS_TICK = {
   fill: "#968e83",
   fontSize: 11,

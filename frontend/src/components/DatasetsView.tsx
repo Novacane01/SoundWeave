@@ -271,7 +271,7 @@ export const DatasetsView: React.FC<DatasetsViewProps> = ({
           <div className="card-header">
             <div>
               <h3 className="card-title">
-                <Upload size={15} color="#1ed760" /> Drag & Drop Spotify Export
+                <Upload size={15} color="var(--accent)" /> Drag & Drop Spotify Export
               </h3>
               <p className="card-sub">
                 Drop a Spotify Extended Streaming History .zip or JSON files to add a new profile
@@ -312,7 +312,7 @@ export const DatasetsView: React.FC<DatasetsViewProps> = ({
               handleFiles(e.dataTransfer.files);
             }}
           >
-            <Upload size={26} color="#1ed760" style={{ marginBottom: 8 }} />
+            <Upload size={26} color="var(--accent)" style={{ marginBottom: 8 }} />
             <div style={{ fontWeight: 600, fontSize: 13.5 }}>
               {uploading ? "Importing streaming history into Personal Store…" : "Drop .zip or Streaming_History_*.json files here"}
             </div>
@@ -345,7 +345,7 @@ export const DatasetsView: React.FC<DatasetsViewProps> = ({
           <div className="card-header">
             <div>
               <h3 className="card-title">
-                <Database size={15} color="#38bdf8" /> Loaded Datasets
+                <Database size={15} color="var(--accent-cyan)" /> Loaded Datasets
               </h3>
               <p className="card-sub">Switch active dataset or remove imported profiles</p>
             </div>
@@ -457,7 +457,7 @@ export const DatasetsView: React.FC<DatasetsViewProps> = ({
           <div className="card-header">
             <div>
               <h3 className="card-title">
-                <Sparkles size={15} color="#1ed760" /> Open Metadata Enrichment
+                <Sparkles size={15} color="var(--accent)" /> Open Metadata Enrichment
               </h3>
               <p className="card-sub">
                 Powered by the bundled CC0 Open Catalog + on-demand MusicBrainz &amp; ListenBrainz lookups cached locally in Runtime Cache
@@ -517,14 +517,14 @@ export const DatasetsView: React.FC<DatasetsViewProps> = ({
               <Tooltip content="Free CC0 open music encyclopedia providing artist subgenres, MBIDs, bio facts, and track release years/durations for items absent from the Open Catalog.">
                 <label style={{ display: "flex", alignItems: "center", gap: 6, cursor: "pointer" }}>
                   <input type="checkbox" checked={useMusicBrainz} onChange={(e) => setUseMusicBrainz(e.target.checked)} />
-                  MusicBrainz <span style={{ color: "#1ed760", fontSize: 11 }}>(CC0 genres, bios &amp; tracks)</span>
+                  MusicBrainz <span style={{ color: "var(--accent)", fontSize: 11 }}>(CC0 genres, bios &amp; tracks)</span>
                 </label>
               </Tooltip>
 
               <Tooltip content="Free CC0 global listener & listen counts mapped to a 1–100 popularity scale for Uniqueness Scores & Hidden Gems.">
                 <label style={{ display: "flex", alignItems: "center", gap: 6, cursor: "pointer" }}>
                   <input type="checkbox" checked={useListenBrainz} onChange={(e) => setUseListenBrainz(e.target.checked)} />
-                  ListenBrainz <span style={{ color: "#38bdf8", fontSize: 11 }}>(CC0 artist &amp; track popularity)</span>
+                  ListenBrainz <span style={{ color: "var(--accent-cyan)", fontSize: 11 }}>(CC0 artist &amp; track popularity)</span>
                 </label>
               </Tooltip>
             </div>
