@@ -2,6 +2,8 @@ import React from "react";
 import {
   Activity,
   BarChart3,
+  ChevronDown,
+  ChevronRight,
   Clock,
   Compass,
   Database,
@@ -10,7 +12,6 @@ import {
   Home,
   Link2,
   Network,
-  Radio,
   Search,
   Sparkles,
   type LucideIcon,
@@ -84,83 +85,121 @@ export const SidebarContent: React.FC<SidebarProps> = ({
   const activeDs = datasets.find((d) => d.id === activeDatasetId);
   const spAccount = spotifyStatus?.account || null;
   const selectId = `${idPrefix}-dataset-select`;
-  const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent);
+  const isMac =
+    typeof navigator !== "undefined" && /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent);
   const shortcutLabel = isMac ? "⌘K" : "Ctrl K";
+  const enrichPct =
+    enrichment && enrichment.total > 0
+      ? Math.min(100, Math.round((enrichment.processed / enrichment.total) * 100))
+      : 0;
 
   return (
     <>
       <div className="brand">
-        <div className="brand-left">
-          <div className="brand-mark" aria-hidden="true">
-            <Radio size={16} strokeWidth={2.2} />
-          </div>
-          <div style={{ minWidth: 0 }}>
-            <div className="brand-title">SoundWeave</div>
-            <div className="brand-sub">Listening Studio</div>
-          </div>
-        </div>
-        {spAccount && (
-          <span className="mono" style={{ fontSize: "0.68rem", color: "var(--accent)", fontWeight: 600 }}>
-            LIVE
-          </span>
-        )}
+        <button
+          type="button"
+          className="brand-home-btn"
+          onClick={() => onSelectTab("home")}
+          aria-label="SoundWeave — go to Home / Recent"
+          title="SoundWeave — Home / Recent"
+        >
+          <img
+            src="/logo-lockup.png"
+            alt="SoundWeave"
+            className="brand-lockup-img"
+            width={640}
+            height={414}
+            decoding="async"
+          />
+        </button>
       </div>
 
-      <button
-        type="button"
-        className="sidebar-jump-btn"
-        onClick={onOpenCommandPalette}
-        aria-label={`Open Command Palette (${shortcutLabel})`}
-      >
-        <span className="sidebar-jump-left">
-          <Search size={14} aria-hidden="true" />
-          <span>Command Palette…</span>
-        </span>
-        <kbd className="cmd-kbd mono">{shortcutLabel}</kbd>
-      </button>
-
-      <div>
-        <label htmlFor={selectId} className="nav-section-label">
-          Dataset Profile
-        </label>
-        <select
-          id={selectId}
-          className="select"
-          style={{ width: "100%", marginTop: 4 }}
-          value={activeDatasetId ?? ""}
-          disabled={datasets.length === 0}
-          title={activeDs?.name ?? "No dataset loaded"}
-          onChange={(e) => {
-            if (e.target.value) onSelectDataset(Number(e.target.value));
-          }}
+      <div className="sidebar-controls">
+        <button
+          type="button"
+          className="sidebar-jump-btn"
+          onClick={onOpenCommandPalette}
+          aria-label={`Open Command Palette (${shortcutLabel})`}
         >
+          <span className="sidebar-jump-left">
+            <Search size={13} strokeWidth={2} aria-hidden="true" />
+            <span>Command Palette…</span>
+          </span>
+          <kbd className="cmd-kbd mono">{shortcutLabel}</kbd>
+        </button>
+
+        <div className="sidebar-profile">
           {datasets.length === 0 ? (
-            <option value="">No dataset loaded</option>
+            <button
+              type="button"
+              className="sidebar-profile-strip is-empty"
+              onClick={() => onSelectTab("datasets")}
+              title="Import your Spotify Extended Streaming History in Datasets & Spotify"
+            >
+              <span className="sidebar-profile-head">
+                <span className="sidebar-profile-name">No dataset loaded</span>
+                <ChevronRight size={13} className="sidebar-profile-chevron" aria-hidden="true" />
+              </span>
+              <span className="sidebar-profile-meta">Import in Datasets &amp; Spotify</span>
+            </button>
+          ) : datasets.length === 1 && activeDs ? (
+            <button
+              type="button"
+              className="sidebar-profile-strip"
+              onClick={() => onSelectTab("datasets")}
+              title={`${activeDs.name} (${activeDs.total_rows.toLocaleString()} streams) — Manage in Datasets & Spotify`}
+            >
+              <span className="sidebar-profile-head">
+                <span className="sidebar-profile-name clamp-1">{activeDs.name}</span>
+                <ChevronRight size={13} className="sidebar-profile-chevron" aria-hidden="true" />
+              </span>
+              <span className="sidebar-profile-meta">
+                <span className="mono">{activeDs.total_rows.toLocaleString()}</span> streams ·{" "}
+                <span className="mono">
+                  {activeDs.min_ts?.slice(0, 4)}–{activeDs.max_ts?.slice(0, 4)}
+                </span>
+              </span>
+            </button>
           ) : (
-            datasets.map((d) => (
-              <option key={d.id} value={d.id}>
-                {d.name}
-              </option>
-            ))
+            <div className="sidebar-profile-picker">
+              <div className="sidebar-profile-select-wrap">
+                <select
+                  id={selectId}
+                  className="sidebar-profile-select"
+                  aria-label="Dataset profile"
+                  value={activeDatasetId ?? ""}
+                  title={activeDs?.name ?? "Select dataset profile"}
+                  onChange={(e) => {
+                    if (e.target.value) onSelectDataset(Number(e.target.value));
+                  }}
+                >
+                  {datasets.map((d) => (
+                    <option key={d.id} value={d.id}>
+                      {d.name}
+                    </option>
+                  ))}
+                </select>
+                <ChevronDown size={13} className="sidebar-profile-chevron" aria-hidden="true" />
+              </div>
+              {activeDs && (
+                <div
+                  className="sidebar-profile-meta"
+                  title={`${activeDs.name} (${activeDs.total_rows.toLocaleString()} streams)`}
+                >
+                  <span className="mono">{activeDs.total_rows.toLocaleString()}</span> streams ·{" "}
+                  <span className="mono">
+                    {activeDs.min_ts?.slice(0, 4)}–{activeDs.max_ts?.slice(0, 4)}
+                  </span>
+                </div>
+              )}
+            </div>
           )}
-        </select>
-        {activeDs && (
-          <div
-            className="sidebar-dataset-meta"
-            style={{ fontSize: "0.72rem", color: "var(--ink-muted)", padding: "6px 4px 0" }}
-            title={`${activeDs.name} (${activeDs.total_rows.toLocaleString()} streams)`}
-          >
-            <span className="mono">{activeDs.total_rows.toLocaleString()}</span> streams ·{" "}
-            <span className="mono">
-              {activeDs.min_ts?.slice(0, 4)}–{activeDs.max_ts?.slice(0, 4)}
-            </span>
-          </div>
-        )}
+        </div>
       </div>
 
       <div className="sidebar-nav-scroll">
         {NAV_GROUPS.map((group) => (
-          <div key={group.label}>
+          <div key={group.label} className="nav-group">
             <div className="nav-section-label">{group.label}</div>
             <nav className="nav-list" aria-label={group.label}>
               {group.items.map((item) => {
@@ -175,21 +214,9 @@ export const SidebarContent: React.FC<SidebarProps> = ({
                     onClick={() => onSelectTab(item.id)}
                   >
                     <span className="nav-item-main">
-                      <Icon size={15} aria-hidden="true" />
+                      <Icon size={15} strokeWidth={isActive ? 2.1 : 1.75} aria-hidden="true" />
                       <span>{item.label}</span>
                     </span>
-                    {isActive && (
-                      <span
-                        aria-hidden="true"
-                        style={{
-                          width: 6,
-                          height: 6,
-                          borderRadius: "50%",
-                          background: "var(--accent)",
-                          flexShrink: 0,
-                        }}
-                      />
-                    )}
                   </button>
                 );
               })}
@@ -199,130 +226,85 @@ export const SidebarContent: React.FC<SidebarProps> = ({
       </div>
 
       <div className="sidebar-footer">
-        <button
-          type="button"
-          className={`sidebar-footer-card ${spAccount ? "connected" : ""}`}
-          onClick={() => onSelectTab("datasets")}
-          title={spAccount ? `${spAccount.display_name} — Spotify Connected` : "Connect Spotify in Datasets & Spotify"}
-        >
-          {spAccount ? (
-            <div style={{ display: "flex", alignItems: "center", gap: 9 }}>
-              {spAccount.avatar_url ? (
-                <img
-                  src={spAccount.avatar_url}
-                  alt=""
-                  aria-hidden="true"
-                  style={{
-                    width: 28,
-                    height: 28,
-                    borderRadius: "50%",
-                    objectFit: "cover",
-                    outline: "1px solid oklch(1 0 0 / 0.14)",
-                    outlineOffset: "-1px",
-                    flexShrink: 0,
-                  }}
-                />
-              ) : (
-                <div
-                  aria-hidden="true"
-                  style={{
-                    width: 28,
-                    height: 28,
-                    borderRadius: "50%",
-                    background: "var(--accent)",
-                    color: "var(--accent-ink)",
-                    display: "grid",
-                    placeItems: "center",
-                    fontWeight: 700,
-                    fontSize: "0.75rem",
-                    flexShrink: 0,
-                  }}
-                >
-                  {spAccount.display_name.slice(0, 1).toUpperCase()}
-                </div>
-              )}
-              <div style={{ minWidth: 0, flex: 1 }}>
-                <div className="clamp-1" style={{ fontSize: "0.78rem", fontWeight: 600, color: "var(--ink-primary)" }}>
-                  {spAccount.display_name}
-                </div>
-                <div
-                  style={{
-                    fontSize: "0.7rem",
-                    color: "var(--accent)",
-                    display: "flex",
-                    alignItems: "center",
-                    gap: 5,
-                  }}
-                >
-                  <span
-                    aria-hidden="true"
-                    style={{
-                      width: 6,
-                      height: 6,
-                      borderRadius: "50%",
-                      background: "var(--accent)",
-                      display: "inline-block",
-                    }}
-                  />
-                  Spotify Connected
-                </div>
-              </div>
-            </div>
-          ) : (
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", fontSize: "0.76rem" }}>
-              <span style={{ display: "flex", alignItems: "center", gap: 6, color: "var(--ink-secondary)" }}>
-                <Link2 size={13} color="var(--accent)" aria-hidden="true" />
-                Connect Spotify
-              </span>
-              <span style={{ fontSize: "0.7rem", color: "var(--ink-muted)" }}>OAuth</span>
-            </div>
-          )}
-        </button>
-
-        {enrichment && (
+        <div className="sidebar-status-dock">
           <button
             type="button"
-            className="sidebar-footer-card"
+            className="sidebar-status-row"
             onClick={() => onSelectTab("datasets")}
             title={
-              enrichment.running
-                ? enrichment.message
-                : `${enrichment.cache.tagged_artists.toLocaleString()} of ${enrichment.cache.total_artists.toLocaleString()} artists tagged`
+              spAccount
+                ? `${spAccount.display_name} — Spotify Connected`
+                : "Connect Spotify in Datasets & Spotify"
             }
           >
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", fontSize: "0.76rem" }}>
-              <span style={{ display: "flex", alignItems: "center", gap: 6, color: "var(--ink-secondary)" }}>
-                <Sparkles
-                  size={13}
-                  color={enrichment.running ? "var(--accent)" : "var(--accent-cyan)"}
-                  aria-hidden="true"
-                />
-                {enrichment.running ? "Enriching…" : "Metadata Cache"}
-              </span>
-              <span className="mono" style={{ fontSize: "0.72rem", color: "var(--accent)" }}>
-                {enrichment.cache.tagged_artists.toLocaleString()}
-              </span>
-            </div>
-            {enrichment.running && enrichment.total > 0 ? (
-              <div style={{ marginTop: 7 }}>
-                <div className="progress-track">
-                  <div
-                    className="progress-fill"
-                    style={{ width: `${Math.min(100, Math.round((enrichment.processed / enrichment.total) * 100))}%` }}
+            {spAccount ? (
+              <span className="sidebar-spotify-row">
+                {spAccount.avatar_url ? (
+                  <img
+                    src={spAccount.avatar_url}
+                    alt=""
+                    aria-hidden="true"
+                    className="sidebar-avatar"
                   />
-                </div>
-                <div className="clamp-1" style={{ fontSize: "0.7rem", color: "var(--ink-muted)", marginTop: 4 }}>
-                  {enrichment.message}
-                </div>
-              </div>
+                ) : (
+                  <span className="sidebar-avatar-fallback" aria-hidden="true">
+                    {spAccount.display_name.slice(0, 1).toUpperCase()}
+                  </span>
+                )}
+                <span className="sidebar-spotify-name clamp-1">{spAccount.display_name}</span>
+                <span className="sidebar-live-badge" aria-label="Spotify Connected">
+                  <span className="sidebar-live-dot" aria-hidden="true" />
+                  Live
+                </span>
+              </span>
             ) : (
-              <div style={{ fontSize: "0.7rem", color: "var(--ink-muted)", marginTop: 4 }}>
-                <span className="mono">{enrichment.cache.tagged_artists.toLocaleString()}</span> /{" "}
-                <span className="mono">{enrichment.cache.total_artists.toLocaleString()}</span> artists tagged
-              </div>
+              <span className="sidebar-connect-row">
+                <span className="sidebar-connect-label">
+                  <Link2 size={13} color="var(--accent)" aria-hidden="true" />
+                  Connect Spotify
+                </span>
+                <span className="sidebar-status-hint mono">OAuth</span>
+              </span>
             )}
           </button>
-        )}
+
+          {enrichment && (
+            <button
+              type="button"
+              className="sidebar-status-row sidebar-enrichment-row"
+              onClick={() => onSelectTab("datasets")}
+              title={
+                enrichment.running
+                  ? enrichment.message
+                  : `${enrichment.cache.tagged_artists.toLocaleString()} of ${enrichment.cache.total_artists.toLocaleString()} artists tagged`
+              }
+            >
+              {enrichment.running && enrichment.total > 0 ? (
+                <div className="sidebar-enrich-progress">
+                  <div className="sidebar-enrich-head">
+                    <span className="sidebar-enrich-label is-running">
+                      <Sparkles size={12} aria-hidden="true" />
+                      Tagging artists…
+                    </span>
+                    <span className="mono sidebar-enrich-pct">{enrichPct}%</span>
+                  </div>
+                  <div className="progress-track">
+                    <div className="progress-fill" style={{ width: `${enrichPct}%` }} />
+                  </div>
+                  <div className="clamp-1 sidebar-enrich-msg">{enrichment.message}</div>
+                </div>
+              ) : (
+                <span className="sidebar-enrich-idle">
+                  <Sparkles size={12} className="sidebar-enrich-icon" aria-hidden="true" />
+                  <span>
+                    <span className="mono">{enrichment.cache.tagged_artists.toLocaleString()}</span> /{" "}
+                    <span className="mono">{enrichment.cache.total_artists.toLocaleString()}</span> artists tagged
+                  </span>
+                </span>
+              )}
+            </button>
+          )}
+        </div>
       </div>
     </>
   );

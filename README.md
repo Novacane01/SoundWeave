@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="docs/assets/soundweave-logo-dark.jpg" alt="SoundWeave" width="380" />
+</p>
+
 # SoundWeave · Spotify History Studio
 
 A local-first interactive analytics and graph visualization studio for your **Spotify Extended Streaming History**, with optional **Live Spotify OAuth** integration.

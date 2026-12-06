@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { Dialog } from "@base-ui/react/dialog";
-import { Menu, Radio, Search, X } from "lucide-react";
+import { Menu, Search, X } from "lucide-react";
 import { toast, Toaster } from "sonner";
 import { api, clearClientAnalyticsCache, subscribeDataVersionChange } from "./api";
 import { CommandPalette } from "./components/CommandPalette";
@@ -388,11 +388,24 @@ export default function App() {
             >
               <Menu size={17} aria-hidden="true" />
             </button>
-            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-              <span className="brand-mark" style={{ width: 26, height: 26 }} aria-hidden="true">
-                <Radio size={14} />
-              </span>
-              <span style={{ fontWeight: 600, fontSize: "0.92rem" }}>{labelForTab(activeTab)}</span>
+            <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
+              <button
+                type="button"
+                className="mobile-brand-btn"
+                aria-label="SoundWeave — go to Home / Recent"
+                onClick={() => handleSelectTab("home")}
+              >
+                <img
+                  src="/logo-mark.png"
+                  alt="SoundWeave"
+                  className="mobile-brand-mark"
+                  width={256}
+                  height={134}
+                  decoding="async"
+                />
+              </button>
+              <span className="mobile-nav-sep" aria-hidden="true">/</span>
+              <span className="mobile-nav-title clamp-1">{labelForTab(activeTab)}</span>
             </div>
           </div>
           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
@@ -417,11 +430,9 @@ export default function App() {
           <Dialog.Portal>
             <Dialog.Backdrop className="drawer-backdrop" />
             <Dialog.Popup className="nav-drawer-panel" aria-label="Navigation menu">
-              <div style={{ display: "flex", justifyContent: "flex-end" }}>
-                <Dialog.Close className="btn btn-icon" aria-label="Close navigation menu">
-                  <X size={16} aria-hidden="true" />
-                </Dialog.Close>
-              </div>
+              <Dialog.Close className="btn btn-icon nav-drawer-close" aria-label="Close navigation menu">
+                <X size={16} aria-hidden="true" />
+              </Dialog.Close>
               <SidebarContent
                 activeTab={activeTab}
                 onSelectTab={handleSelectTab}

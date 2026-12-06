@@ -121,7 +121,7 @@ SoundWeave explicitly rejects cold blue-slate obsidian (`#080b0f`), frosted glas
 A warm, low-glare matte charcoal palette anchored by one calm studio emerald accent so album artwork and genre charts carry the chromatic signal.
 
 ### Primary
-- **Studio Emerald** (`#34c77b`, `--accent`): Sole primary CTA fill, live connection indicators, active audio progress bars, and active nav dots (`8.25:1` on surface). Paired with **Deep Pine Ink** (`#08170e`, `--accent-ink`, `8.43:1` on emerald).
+- **Studio Emerald** (`#34c77b`, `--accent`): Sole primary CTA fill, live connection indicators, active audio progress bars, and active sidebar indicator bar (`8.25:1` on surface). Paired with **Deep Pine Ink** (`#08170e`, `--accent-ink`, `8.43:1` on emerald).
 - **Studio Emerald Hover** (`#42d689`, `--accent-hover`): Hover state for primary buttons on fine-pointer devices (`@media (hover: hover)`).
 - **Focus Mint** (`#68dfa0`, `--focus-ring`): 2px `:focus-visible` keyboard focus outline with 2px offset.
 
@@ -183,7 +183,7 @@ Restrained studio geometry:
   - `EntityDrawer` (`Dialog.Root` + `Dialog.Backdrop` + `Dialog.Popup`): Slide-over inspector with focus trap, Escape handling (`document.body.dataset.modalOpen`), `overscroll-behavior: contain`, and retryable error banner.
   - `ConfirmDialog` (`AlertDialog.Root`): Destructive confirmation modal (`Disconnect Spotify`, `Restore N dismissed`).
   - `Tooltip` & `InfoTip` (`Tooltip.Provider` + `Tooltip.Root`): Shared hover delay group, origin-aware scale/opacity transitions, instant switching (`[data-instant]`), and native `<button>` triggers.
-  - Mobile Navigation Drawer (`Dialog.Root`): Left slide-over drawer reusing `SidebarContent`.
+- **Navigation Rail (`Sidebar` & Mobile Drawer)**: `252px` matte Charcoal Rail (`--bg-rail`) anchored by the centered transparent SoundWeave woven lockup (clickable home return), `Command Palette…` trigger, integrated Dataset Profile control, hairline-separated nav groups with a left-edge Studio Emerald active indicator bar, and a single unified Studio Status footer (Spotify profile/live dot + plain-language artist tagging status). Narrow viewports (`≤1040px`) render the transparent icon mark in `.mobile-nav-bar` alongside a Base UI slide-over `.nav-drawer-panel`.
 - **Feedback (`sonner`)**: Root `<Toaster position="bottom-right" theme="dark" />` styled to match matte charcoal surfaces; carries Undo actions on Recommendation Dismiss / Saved Crate removal and error feedback on background refreshes/mutations.
 - **Buttons**: Only one `.btn-primary` per toolbar/card context; secondary toggles use calm active border/tint (`--accent-soft` + `--accent-border`). Tactile `:not(:disabled):active` press feedback (`scale(0.96)`, `150ms`), hover styles gated behind `@media (hover: hover) and (pointer: fine)`.
 - **Motion**: Custom `--ease-out: cubic-bezier(0.23, 1, 0.32, 1)`; zero `transition: all`; Base UI `[data-starting-style]` / `[data-ending-style]` hooks for interruptible CSS transitions; `@media (prefers-reduced-motion: reduce)` honored in CSS and Canvas/Time Machine JS animations.
