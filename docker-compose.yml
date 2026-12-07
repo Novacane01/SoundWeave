@@ -1,0 +1,19 @@
+services:
+  soundweave:
+    build: .
+    container_name: soundweave
+    restart: unless-stopped
+    # Binds strictly to loopback so local use stays private and Tailscale Funnel proxies cleanly
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - ./data:/app/data
+    environment:
+      - SOUNDWEAVE_DATA_DIR=/app/data
+      - SOUNDWEAVE_HOSTED_MODE=${SOUNDWEAVE_HOSTED_MODE:-false}
+      - SOUNDWEAVE_SECRET_KEY=${SOUNDWEAVE_SECRET_KEY:-}
+      - SOUNDWEAVE_PUBLIC_ORIGIN=${SOUNDWEAVE_PUBLIC_ORIGIN:-}
+      - SPOTIFY_CLIENT_ID=${SPOTIFY_CLIENT_ID:-}
+      - SPOTIFY_REDIRECT_URI=${SPOTIFY_REDIRECT_URI:-}
+      - LASTFM_API_KEY=${LASTFM_API_KEY:-}
+      - SOUNDWEAVE_LOW_RAM=${SOUNDWEAVE_LOW_RAM:-false}

@@ -3,10 +3,14 @@ from contextlib import asynccontextmanager
 from typing import Any, Dict, List, Literal, Optional
 from urllib.parse import urlencode
 
-from fastapi import FastAPI, File, Form, HTTPException, Query, Response, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import RedirectResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel
+
+from . import auth as auth_mod
+from .config import FRONTEND_DIST_DIR, get_public_origin
+from .listener_context import is_current_listener_admin, listener_scope_context
 
 from .analytics import (
     FilterParams,
@@ -57,8 +61,9 @@ from .taxonomy import BROAD_GENRES, load_overrides, reapply_taxonomy_to_db, save
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     init_db()
-    ensure_default_dataset()
-    reapply_taxonomy_to_db()
+    if not auth_mod.is_hosted_mode():
+        ensure_default_dataset()
+        reapply_taxonomy_to_db()
     yield
 
 
@@ -76,6 +81,39 @@ app.add_middleware(
     allow_headers=["*"],
     expose_headers=["X-Cache", "X-Data-Version"],
 )
+
+_PUBLIC_API_PATHS = frozenset({
+    "/api/health",
+    "/api/auth/status",
+    "/api/auth/login",
+    "/api/auth/logout",
+})
+
+
+@app.middleware("http")
+async def hosted_mode_auth_middleware(request: Request, call_next):
+    path = request.url.path
+    if not auth_mod.is_hosted_mode() or not path.startswith("/api/"):
+        return await call_next(request)
+
+    if path in _PUBLIC_API_PATHS or request.method == "OPTIONS":
+        return await call_next(request)
+
+    token = request.cookies.get(auth_mod.SESSION_COOKIE_NAME)
+    user = auth_mod.verify_session_token(token)
+    if not user:
+        if path == "/api/spotify/callback":
+            origin = get_public_origin() or ""
+            err_q = urlencode({
+                "spotify_auth": "error",
+                "spotify_error": "Session expired. Please sign in and try connecting Spotify again.",
+            })
+            return RedirectResponse(url=f"{origin}/?{err_q}", status_code=302)
+        return JSONResponse({"detail": "Authentication required."}, status_code=401)
+
+    request.state.user = user
+    with listener_scope_context(user["username"], is_admin=bool(user.get("is_admin"))):
+        return await call_next(request)
 
 
 def _parse_filters(
@@ -103,7 +141,64 @@ def _parse_filters(
 
 @app.get("/api/health")
 def health() -> Dict[str, Any]:
-    return {"status": "ok", "data_version": analytics_cache.get_data_version()}
+    if auth_mod.is_hosted_mode():
+        return {"status": "ok", "hosted_mode": True}
+    return {"status": "ok", "hosted_mode": False, "data_version": analytics_cache.get_data_version()}
+
+
+# ── Hosted Mode Authentication ────────────────────────────────────────────────
+
+class LoginBody(BaseModel):
+    username: str
+    password: str
+
+
+def _cookie_is_secure(request: Request) -> bool:
+    proto = (request.headers.get("x-forwarded-proto") or request.url.scheme or "").split(",")[0].strip().lower()
+    return proto == "https"
+
+
+@app.get("/api/auth/status")
+def api_auth_status(request: Request) -> Dict[str, Any]:
+    if not auth_mod.is_hosted_mode():
+        return {
+            "hosted_mode": False,
+            "authenticated": True,
+            "user": None,
+        }
+    token = request.cookies.get(auth_mod.SESSION_COOKIE_NAME)
+    user = auth_mod.verify_session_token(token)
+    return {
+        "hosted_mode": True,
+        "authenticated": user is not None,
+        "user": user,
+    }
+
+
+@app.post("/api/auth/login")
+def api_auth_login(body: LoginBody, request: Request, response: Response) -> Dict[str, Any]:
+    if not auth_mod.is_hosted_mode():
+        raise HTTPException(status_code=400, detail="Hosted Mode authentication is not enabled.")
+    user = auth_mod.authenticate_user(body.username, body.password)
+    if not user:
+        raise HTTPException(status_code=401, detail="Invalid username or passphrase.")
+    session_token = auth_mod.create_session_token(user["username"])
+    response.set_cookie(
+        key=auth_mod.SESSION_COOKIE_NAME,
+        value=session_token,
+        max_age=auth_mod.SESSION_TTL_SECONDS,
+        httponly=True,
+        samesite="lax",
+        secure=_cookie_is_secure(request),
+        path="/",
+    )
+    return {"hosted_mode": True, "authenticated": True, "user": user}
+
+
+@app.post("/api/auth/logout")
+def api_auth_logout(response: Response) -> Dict[str, Any]:
+    response.delete_cookie(key=auth_mod.SESSION_COOKIE_NAME, path="/")
+    return {"ok": True}
 
 
 @app.get("/api/cache/status")
@@ -586,6 +681,11 @@ def api_get_settings() -> Dict[str, Any]:
 
 @app.put("/api/settings")
 def api_put_settings(body: SettingsUpdate) -> Dict[str, Any]:
+    if auth_mod.is_hosted_mode() and not is_current_listener_admin():
+        raise HTTPException(
+            status_code=403,
+            detail="Only the host admin can modify server API settings in Hosted Mode.",
+        )
     updated = save_settings(body.model_dump())
     return {"settings": updated}
 
@@ -881,3 +981,32 @@ def api_delete_recommendation_feedback(item_key: str) -> Dict[str, Any]:
 @app.delete("/api/recommendations/dismissed")
 def api_clear_dismissed_recommendations() -> Dict[str, Any]:
     return clear_dismissed_feedback()
+
+
+# ── Built Frontend SPA Serving (Docker / Single-Process Mode) ─────────────────
+
+@app.get("/{full_path:path}", include_in_schema=False)
+def serve_frontend_spa(full_path: str) -> Response:
+    if full_path == "api" or full_path.startswith("api/"):
+        raise HTTPException(status_code=404, detail="Not Found")
+
+    dist_root = FRONTEND_DIST_DIR.resolve()
+    index_file = dist_root / "index.html"
+    if not dist_root.is_dir() or not index_file.is_file():
+        raise HTTPException(status_code=404, detail="Frontend build not found. Run `npm --prefix frontend run build` or start Vite dev server.")
+
+    if full_path:
+        try:
+            candidate = (dist_root / full_path).resolve()
+            candidate.relative_to(dist_root)
+            if candidate.is_file():
+                headers = (
+                    {"Cache-Control": "public, max-age=31536000, immutable"}
+                    if full_path.startswith("assets/")
+                    else {"Cache-Control": "public, max-age=3600"}
+                )
+                return FileResponse(candidate, headers=headers)
+        except ValueError:
+            raise HTTPException(status_code=404, detail="Not Found")
+
+    return FileResponse(index_file, headers={"Cache-Control": "no-cache"})

@@ -26,10 +26,18 @@ _Avoid_: Quick jump, search modal, launcher
 A local date period or contiguous start–end date range selected on an **Entity**'s timeline inside **Entity Drawer** or **Graph Inspector**, filtering its KPIs and top children without modifying the app's global filters.
 _Avoid_: Chart filter, date brush, local date mode
 
+**Demo Mode**:
+A read-only public showcase state of SoundWeave populated with a curated synthetic listening history so visitors can explore every view and **Audio Preview** without uploading data or connecting an account.
+_Avoid_: Sandbox mode, static mode, preview site
+
+**Hosted Mode**:
+An invite-only multi-listener deployment of SoundWeave where each signed-in listener gets an isolated **Personal Store** and optional shared Spotify app access, as opposed to zero-login local solo use.
+_Avoid_: Cloud mode, multi-tenant mode, server mode
+
 ### Data & Catalog
 
 **Personal Store**:
-The private local storage holding a listener's streaming history, imported datasets, connected account credentials, recommendation feedback, and personal genre overrides.
+The private storage isolated to a single listener, holding their streaming history, imported datasets, connected account credentials, recommendation feedback, and personal genre overrides.
 _Avoid_: User DB, main database, private database
 
 **Open Catalog**:

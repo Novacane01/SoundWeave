@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite --port 5173",
     "build": "tsc -b && vite build",
+    "build:demo": "tsc -b && vite build --mode demo",
     "lint:design": "node scripts/check-design-rules.mjs",
     "preview": "vite preview --port 5173",
     "test:visual": "node e2e/run-visual.mjs",

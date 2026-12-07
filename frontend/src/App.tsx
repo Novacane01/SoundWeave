@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import { Dialog } from "@base-ui/react/dialog";
 import { Menu, Search, X } from "lucide-react";
 import { toast, Toaster } from "sonner";
-import { api, clearClientAnalyticsCache, subscribeDataVersionChange } from "./api";
+import { api, clearClientAnalyticsCache, isDemoMode, subscribeDataVersionChange } from "./api";
 import { CommandPalette } from "./components/CommandPalette";
 import { DatasetsView } from "./components/DatasetsView";
 import { EntityDrawer, type SelectedEntity } from "./components/EntityDrawer";
@@ -12,6 +12,7 @@ import { GraphLabView } from "./components/GraphLabView";
 import { HabitsView } from "./components/HabitsView";
 import { HelpView } from "./components/HelpView";
 import { HomeView } from "./components/HomeView";
+import { HostedLoginView } from "./components/HostedLoginView";
 import { OverviewView } from "./components/OverviewView";
 import { RecommendationsView } from "./components/RecommendationsView";
 import { NAV_GROUPS, Sidebar, SidebarContent, type TabId } from "./components/Sidebar";
@@ -19,9 +20,11 @@ import { TimeMachineView } from "./components/TimeMachineView";
 import { TooltipProvider } from "./components/Tooltip";
 import type { SpotifyAuthNotice } from "./components/SpotifyConnectCard";
 import type {
+  AuthStatusResponse,
   Dataset,
   EnrichmentStatus,
   GlobalFilters,
+  HostedUser,
   ListeningSourceMode,
   ScopeMode,
   SpotifyConnectionStatus,
@@ -68,6 +71,7 @@ export default function App() {
   const [paletteOpen, setPaletteOpen] = useState<boolean>(false);
   const [bootError, setBootError] = useState<string | null>(null);
   const [bootLoaded, setBootLoaded] = useState<boolean>(false);
+  const [authStatus, setAuthStatus] = useState<AuthStatusResponse | null>(null);
 
   const handleSelectTab = useCallback((tab: TabId) => {
     setActiveTab(tab);
@@ -176,6 +180,14 @@ export default function App() {
   }, []);
 
   const bootApp = useCallback(async () => {
+    const auth = await api.getAuthStatus();
+    setAuthStatus(auth);
+    if (auth.hosted_mode && !auth.authenticated) {
+      setBootLoaded(true);
+      setBootError(null);
+      return;
+    }
+
     let connected = false;
     try {
       const sp = await api.getSpotifyStatus(false);
@@ -185,15 +197,38 @@ export default function App() {
       // ignore; datasets boot still proceeds
     }
     await loadDatasets(undefined, connected);
-  }, [loadDatasets]);
-
-  useEffect(() => {
-    void bootApp();
     refreshEnrichment();
     api
       .getTaxonomy()
       .then((res) => setBroadGenres(res.broad_genres))
       .catch(() => {});
+  }, [loadDatasets, refreshEnrichment]);
+
+  const handleHostedSignIn = useCallback(
+    (user: HostedUser) => {
+      setAuthStatus({ hosted_mode: true, authenticated: true, user });
+      setBootLoaded(false);
+      void bootApp();
+    },
+    [bootApp]
+  );
+
+  const handleHostedSignOut = useCallback(async () => {
+    try {
+      await api.logoutHosted();
+    } catch {
+      // ignore
+    }
+    setDatasets([]);
+    setFilters(null);
+    setSpotifyStatus(null);
+    setEnrichment(null);
+    setSelectedEntity(null);
+    setAuthStatus({ hosted_mode: true, authenticated: false, user: null });
+  }, []);
+
+  useEffect(() => {
+    void bootApp();
 
     const params = new URLSearchParams(window.location.search);
     const authResult = params.get("spotify_auth");
@@ -376,6 +411,19 @@ export default function App() {
     );
   }
 
+  if (authStatus?.hosted_mode && !authStatus.authenticated) {
+    return (
+      <>
+        <HostedLoginView onSignedIn={handleHostedSignIn} />
+        <Toaster position="bottom-right" theme="dark" />
+      </>
+    );
+  }
+
+  const hostedMode = Boolean(authStatus?.hosted_mode);
+  const hostedUser = authStatus?.user ?? null;
+  const isHostedAdmin = hostedMode ? Boolean(hostedUser?.is_admin) : true;
+
   const hasDataset = Boolean(filters && activeDataset);
   const isSpotifyConnected = Boolean(spotifyStatus?.connected);
   const canUseAnalyticsTabs = hasDataset || isSpotifyConnected;
@@ -396,6 +444,8 @@ export default function App() {
           onSelectDataset={handleSelectDataset}
           enrichment={enrichment}
           spotifyStatus={spotifyStatus}
+          hostedUser={hostedUser}
+          onSignOut={hostedMode ? handleHostedSignOut : undefined}
         />
 
         {/* Narrow-viewport / tablet top bar (< 1040px) */}
@@ -466,6 +516,8 @@ export default function App() {
                 onSelectDataset={handleSelectDataset}
                 enrichment={enrichment}
                 spotifyStatus={spotifyStatus}
+                hostedUser={hostedUser}
+                onSignOut={hostedMode ? handleHostedSignOut : undefined}
                 idPrefix="mobile-nav"
               />
             </Dialog.Popup>
@@ -473,6 +525,28 @@ export default function App() {
         </Dialog.Root>
 
         <div className="main-column">
+          {isDemoMode && (
+            <div className="demo-mode-banner" role="region" aria-label="Demo Mode notice">
+              <div className="demo-mode-banner-left">
+                <span className="pill pill-emerald">Demo Mode</span>
+                <span className="clamp-1">
+                  Exploring a curated synthetic listening history (2020–2026). Saved Crate changes persist in your browser.
+                </span>
+              </div>
+              <a
+                href={
+                  (import.meta as unknown as { env?: Record<string, string | undefined> }).env
+                    ?.VITE_GITHUB_REPO_URL || "https://github.com/Novacane01/SoundWeave"
+                }
+                target="_blank"
+                rel="noreferrer"
+                className="demo-mode-link"
+              >
+                Run locally with your Spotify history →
+              </a>
+            </div>
+          )}
+
           {hasDataset && filters && activeDataset && ANALYTICS_FILTER_TABS.includes(activeTab) && (
             <FilterBar
               filters={filters}
@@ -660,6 +734,8 @@ export default function App() {
                   onSelectDataset={handleSelectDataset}
                   onDatasetsChanged={loadDatasets}
                   onRefreshEnrichment={refreshEnrichment}
+                  hostedMode={hostedMode}
+                  isHostedAdmin={isHostedAdmin}
                 />
               </div>
             )}

@@ -9,8 +9,10 @@ from urllib.parse import urlencode, urlparse
 
 import httpx
 
+from .config import get_public_origin
 from .db import db_session
 from .enrichment import get_raw_settings
+from .token_crypto import decrypt_secret, encrypt_secret
 
 SPOTIFY_AUTH_URL = "https://accounts.spotify.com/authorize"
 SPOTIFY_TOKEN_URL = "https://accounts.spotify.com/api/token"
@@ -62,29 +64,47 @@ def _generate_pkce_pair() -> Tuple[str, str]:
 
 
 def _sanitize_frontend_origin(origin: Optional[str]) -> str:
-    """Restrict post-auth redirect target to local loopback origins only."""
+    """Restrict post-auth redirect target to loopback origins or the configured public origin."""
+    public_origin = get_public_origin()
+    fallback = public_origin or DEFAULT_FRONTEND_ORIGIN
     if not origin:
-        return DEFAULT_FRONTEND_ORIGIN
+        return fallback
     try:
         parsed = urlparse(origin.strip())
     except Exception:
-        return DEFAULT_FRONTEND_ORIGIN
-    if parsed.scheme in ("http", "https") and parsed.hostname in ("localhost", "127.0.0.1", "::1"):
-        port_part = f":{parsed.port}" if parsed.port else ""
-        host = f"[{parsed.hostname}]" if parsed.hostname == "::1" else parsed.hostname
-        return f"{parsed.scheme}://{host}{port_part}"
-    return DEFAULT_FRONTEND_ORIGIN
+        return fallback
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        return fallback
+    port_part = f":{parsed.port}" if parsed.port else ""
+    host = f"[{parsed.hostname}]" if parsed.hostname == "::1" else parsed.hostname
+    normalized = f"{parsed.scheme}://{host}{port_part}"
+    if parsed.hostname in ("localhost", "127.0.0.1", "::1"):
+        return normalized
+    if public_origin and normalized == public_origin:
+        return normalized
+    return fallback
 
 
 def get_client_id() -> str:
+    env_id = (os.environ.get("SPOTIFY_CLIENT_ID") or "").strip()
+    if env_id:
+        return env_id
     settings = get_raw_settings()
     return (settings.get("spotify_client_id") or "").strip()
 
 
 def get_redirect_uri() -> str:
+    env_uri = (os.environ.get("SPOTIFY_REDIRECT_URI") or "").strip()
+    if env_uri:
+        return env_uri
     settings = get_raw_settings()
     custom = (settings.get("spotify_redirect_uri") or "").strip()
-    return custom or DEFAULT_REDIRECT_URI
+    if custom:
+        return custom
+    public_origin = get_public_origin()
+    if public_origin:
+        return f"{public_origin}/api/spotify/callback"
+    return DEFAULT_REDIRECT_URI
 
 
 def _extract_spotify_error(resp: httpx.Response) -> str:
@@ -291,8 +311,8 @@ def handle_oauth_callback(
                     country,
                     product,
                     profile_url,
-                    access_token,
-                    refresh_token,
+                    encrypt_secret(access_token),
+                    encrypt_secret(refresh_token),
                     token_type,
                     scope,
                     expires_at,
@@ -317,7 +337,15 @@ def _get_active_account_row() -> Optional[Dict[str, Any]]:
             LIMIT 1
             """
         ).fetchone()
-        return dict(row) if row else None
+        if not row:
+            return None
+        data = dict(row)
+        try:
+            data["access_token"] = decrypt_secret(data.get("access_token"))
+            data["refresh_token"] = decrypt_secret(data.get("refresh_token"))
+        except ValueError as exc:
+            raise SpotifyAuthError(str(exc)) from exc
+        return data
 
 
 def refresh_access_token(verify_profile: bool = False) -> Dict[str, Any]:
@@ -394,8 +422,8 @@ def refresh_access_token(verify_profile: bool = False) -> Dict[str, Any]:
             WHERE spotify_user_id = ?
             """,
             (
-                new_access_token,
-                new_refresh_token,
+                encrypt_secret(new_access_token),
+                encrypt_secret(new_refresh_token),
                 new_scope,
                 expires_at,
                 display_name,
@@ -491,6 +519,7 @@ def get_connection_status(verify: bool = False) -> Dict[str, Any]:
 
     return {
         "client_id_configured": bool(client_id),
+        "managed_by_server": bool((os.environ.get("SPOTIFY_CLIENT_ID") or "").strip()),
         "redirect_uri": redirect_uri,
         "required_scopes": [
             {"scope": s, "description": SCOPE_DESCRIPTIONS.get(s, s)}

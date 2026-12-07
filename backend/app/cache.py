@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from typing import Any, Callable, Dict, Optional, Tuple
 
 from .db import db_session
+from .listener_context import get_current_listener_scope
 
 DATA_VERSION_KEY = "analytics_data_version"
 MAX_MEMORY_ENTRIES = 128
@@ -13,17 +14,19 @@ MAX_DISK_ENTRIES = 250
 
 
 class AnalyticsCache:
-    """Two-tier (in-memory LRU + persistent SQLite) analytics cache keyed by data_version."""
+    """Two-tier (in-memory LRU + persistent SQLite) analytics cache keyed by listener scope & data_version."""
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
-        self._mem: "OrderedDict[Tuple[int, str], Dict[str, Any]]" = OrderedDict()
-        self._version: Optional[int] = None
+        self._mem: "OrderedDict[Tuple[str, int, str], Dict[str, Any]]" = OrderedDict()
+        self._versions: Dict[str, int] = {}
 
     def get_data_version(self) -> int:
+        scope = get_current_listener_scope()
         with self._lock:
-            if self._version is not None:
-                return self._version
+            cached = self._versions.get(scope)
+            if cached is not None:
+                return cached
         with db_session() as conn:
             row = conn.execute(
                 "SELECT value FROM app_settings WHERE key = ?",
@@ -41,10 +44,11 @@ class AnalyticsCache:
                     (DATA_VERSION_KEY, str(ver)),
                 )
         with self._lock:
-            self._version = ver
+            self._versions[scope] = ver
             return ver
 
     def bump_data_version(self, clear_disk: bool = True) -> int:
+        scope = get_current_listener_scope()
         current = self.get_data_version()
         next_ver = current + 1
         with db_session() as conn:
@@ -53,32 +57,37 @@ class AnalyticsCache:
                 (DATA_VERSION_KEY, str(next_ver)),
             )
             if clear_disk:
-                conn.execute("DELETE FROM analytics_cache WHERE data_version < ?", (next_ver,))
+                conn.execute(
+                    "DELETE FROM analytics_cache WHERE cache_key LIKE ? AND data_version < ?",
+                    (f"{scope}:%", next_ver),
+                )
         with self._lock:
-            self._version = next_ver
-            self._mem.clear()
+            self._versions[scope] = next_ver
+            for k in [key for key in self._mem.keys() if key[0] == scope]:
+                self._mem.pop(k, None)
         return next_ver
 
     @staticmethod
-    def make_key(endpoint: str, params: Dict[str, Any]) -> str:
+    def make_key(endpoint: str, params: Dict[str, Any], scope: Optional[str] = None) -> str:
+        active_scope = scope or get_current_listener_scope()
         canonical = json.dumps(params, sort_keys=True, separators=(",", ":"), default=str)
         digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:32]
-        return f"{endpoint}:{digest}"
+        return f"{active_scope}:{endpoint}:{digest}"
 
-    def _mem_get(self, version: int, key: str) -> Optional[Dict[str, Any]]:
+    def _mem_get(self, scope: str, version: int, key: str) -> Optional[Dict[str, Any]]:
         with self._lock:
-            val = self._mem.get((version, key))
+            val = self._mem.get((scope, version, key))
             if val is not None:
-                self._mem.move_to_end((version, key))
+                self._mem.move_to_end((scope, version, key))
             return val
 
-    def _mem_set(self, version: int, key: str, payload: Dict[str, Any]) -> None:
+    def _mem_set(self, scope: str, version: int, key: str, payload: Dict[str, Any]) -> None:
         with self._lock:
-            # Avoid caching stale data if version advanced concurrently
-            if self._version is not None and version != self._version:
+            cur_ver = self._versions.get(scope)
+            if cur_ver is not None and version != cur_ver:
                 return
-            self._mem[(version, key)] = payload
-            self._mem.move_to_end((version, key))
+            self._mem[(scope, version, key)] = payload
+            self._mem.move_to_end((scope, version, key))
             while len(self._mem) > MAX_MEMORY_ENTRIES:
                 self._mem.popitem(last=False)
 
@@ -90,11 +99,12 @@ class AnalyticsCache:
         compute_fn: Callable[[], Dict[str, Any]],
         refresh: bool = False,
     ) -> Tuple[Dict[str, Any], bool, int]:
+        scope = get_current_listener_scope()
         version = self.get_data_version()
-        cache_key = self.make_key(endpoint, params)
+        cache_key = self.make_key(endpoint, params, scope=scope)
 
         if not refresh:
-            mem_hit = self._mem_get(version, cache_key)
+            mem_hit = self._mem_get(scope, version, cache_key)
             if mem_hit is not None:
                 return mem_hit, True, version
 
@@ -114,7 +124,7 @@ class AnalyticsCache:
                         "UPDATE analytics_cache SET updated_at = ? WHERE cache_key = ?",
                         (now_iso, cache_key),
                     )
-                    self._mem_set(version, cache_key, payload)
+                    self._mem_set(scope, version, cache_key, payload)
                     return payload, True, version
 
         payload = compute_fn()
@@ -146,22 +156,23 @@ class AnalyticsCache:
                     """,
                     (MAX_DISK_ENTRIES,),
                 )
-            self._mem_set(version, cache_key, payload)
+            self._mem_set(scope, version, cache_key, payload)
 
         return payload, False, latest_ver
 
     def stats(self) -> Dict[str, Any]:
+        scope = get_current_listener_scope()
         version = self.get_data_version()
         with self._lock:
-            mem_entries = len(self._mem)
+            mem_entries = sum(1 for k in self._mem.keys() if k[0] == scope)
         with db_session() as conn:
             row = conn.execute(
                 """
                 SELECT COUNT(*) AS cnt, COALESCE(SUM(LENGTH(payload_json)), 0) AS bytes
                 FROM analytics_cache
-                WHERE data_version = ?
+                WHERE cache_key LIKE ? AND data_version = ?
                 """,
-                (version,),
+                (f"{scope}:%", version),
             ).fetchone()
         return {
             "data_version": version,

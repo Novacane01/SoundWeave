@@ -1,4 +1,5 @@
 import json
+import os
 import threading
 import time
 from datetime import datetime, timezone
@@ -6,8 +7,14 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import httpx
 
+from .auth import is_hosted_mode
 from .cache import analytics_cache
 from .db import am_expr, artist_meta_joins, db_session
+from .listener_context import (
+    get_current_listener_id,
+    is_current_listener_admin,
+    listener_scope_context,
+)
 from .popularity import (
     lookup_listenbrainz_artist_popularity,
     lookup_listenbrainz_recording_popularity,
@@ -15,6 +22,10 @@ from .popularity import (
 from .taxonomy import classify_artist_genres, load_overrides
 
 SETTING_KEYS = ("spotify_client_id", "spotify_client_secret", "lastfm_api_key")
+ENV_SETTING_MAP = {
+    "spotify_client_id": "SPOTIFY_CLIENT_ID",
+    "lastfm_api_key": "LASTFM_API_KEY",
+}
 USER_AGENT = "SoundWeave/1.0 (open music analytics; https://github.com/soundweave)"
 OPEN_PROVIDERS = ("musicbrainz", "listenbrainz")
 
@@ -22,17 +33,30 @@ OPEN_PROVIDERS = ("musicbrainz", "listenbrainz")
 def get_raw_settings() -> Dict[str, str]:
     with db_session() as conn:
         rows = conn.execute("SELECT key, value FROM app_settings").fetchall()
-        return {r["key"]: r["value"] for r in rows}
+        out = {r["key"]: r["value"] for r in rows}
+    for key, env_name in ENV_SETTING_MAP.items():
+        env_val = (os.environ.get(env_name) or "").strip()
+        if env_val and not out.get(key):
+            out[key] = env_val
+    return out
 
 
 def get_public_settings() -> Dict[str, Any]:
     raw = get_raw_settings()
+    hide_server_previews = is_hosted_mode() and not is_current_listener_admin()
     out: Dict[str, Any] = {}
     for k in SETTING_KEYS:
-        val = raw.get(k, "")
+        env_name = ENV_SETTING_MAP.get(k)
+        env_val = (os.environ.get(env_name) or "").strip() if env_name else ""
+        managed_by_server = bool(env_val)
+        val = env_val if managed_by_server else raw.get(k, "")
+        preview = ""
+        if val and not (managed_by_server and hide_server_previews):
+            preview = (val[:4] + "••••" + val[-2:]) if len(val) >= 8 else "••••"
         out[k] = {
             "configured": bool(val),
-            "preview": (val[:4] + "••••" + val[-2:]) if len(val) >= 8 else ("••••" if val else ""),
+            "preview": preview,
+            "managed_by_server": managed_by_server,
         }
     return out
 
@@ -173,13 +197,27 @@ class EnrichmentManager:
                 "dataset_id": dataset_id,
             })
 
+        listener_id = get_current_listener_id()
+        is_admin = is_current_listener_admin()
         self._thread = threading.Thread(
-            target=self._run_worker,
-            args=(dataset_id, selected, max_artists, max_tracks),
+            target=self._run_worker_in_scope,
+            args=(listener_id, is_admin, dataset_id, selected, max_artists, max_tracks),
             daemon=True,
         )
         self._thread.start()
         return self.status()
+
+    def _run_worker_in_scope(
+        self,
+        listener_id: Optional[str],
+        is_admin: bool,
+        dataset_id: int,
+        providers: List[str],
+        max_artists: int,
+        max_tracks: int,
+    ) -> None:
+        with listener_scope_context(listener_id, is_admin=is_admin):
+            self._run_worker(dataset_id, providers, max_artists, max_tracks)
 
     def _run_worker(
         self,

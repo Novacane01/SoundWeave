@@ -36,6 +36,8 @@ interface DatasetsViewProps {
   onSelectDataset: (id: number) => void;
   onDatasetsChanged: (selectId?: number) => void;
   onRefreshEnrichment: () => void;
+  hostedMode?: boolean;
+  isHostedAdmin?: boolean;
 }
 
 export const DatasetsView: React.FC<DatasetsViewProps> = ({
@@ -50,6 +52,8 @@ export const DatasetsView: React.FC<DatasetsViewProps> = ({
   onSelectDataset,
   onDatasetsChanged,
   onRefreshEnrichment,
+  hostedMode = false,
+  isHostedAdmin = true,
 }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const ejectBtnRefs = useRef<Map<number, HTMLButtonElement | null>>(new Map());
@@ -264,6 +268,8 @@ export const DatasetsView: React.FC<DatasetsViewProps> = ({
         onClientIdSaved={() => {
           api.getSettings().then((r) => setSettings(r.settings)).catch(() => {});
         }}
+        hostedMode={hostedMode}
+        isHostedAdmin={isHostedAdmin}
       />
 
       {/* Row 1: Drag-and-Drop Importer + Loaded Datasets */}
@@ -660,14 +666,32 @@ export const DatasetsView: React.FC<DatasetsViewProps> = ({
           <div className="card-header">
             <div>
               <h3 className="card-title">
-                <KeyRound size={15} color="#facc15" /> API Credentials (Optional)
+                <KeyRound size={15} color="var(--accent-amber)" /> API Credentials (Optional)
               </h3>
               <p className="card-sub">
-                Stored strictly in your private local Personal Store. Spotify credentials are only needed for optional Live Spotify OAuth mode; Last.fm is optional for Recommendations &amp; Entity Drawer bios.
+                {hostedMode && !isHostedAdmin
+                  ? "Host-level API credentials are managed by the host admin in Hosted Mode. Your Personal Store, exports, and Spotify tokens remain isolated to your account."
+                  : "Stored strictly in your private Personal Store. Spotify credentials are only needed for optional Live Spotify OAuth mode; Last.fm is optional for Recommendations & Entity Drawer bios."}
               </p>
             </div>
           </div>
 
+          {hostedMode && !isHostedAdmin ? (
+            <div style={{ display: "flex", flexDirection: "column", gap: 8, fontSize: "var(--text-sm)", color: "var(--ink-secondary)" }}>
+              <div style={{ display: "flex", justifyContent: "space-between", padding: "8px 10px", borderRadius: "var(--radius-sm)", background: "var(--bg-elevated)" }}>
+                <span>Spotify App Client ID</span>
+                <span style={{ color: settings?.spotify_client_id.configured ? "var(--accent)" : "var(--ink-muted)" }}>
+                  {settings?.spotify_client_id.configured ? "Configured by host" : "Not configured"}
+                </span>
+              </div>
+              <div style={{ display: "flex", justifyContent: "space-between", padding: "8px 10px", borderRadius: "var(--radius-sm)", background: "var(--bg-elevated)" }}>
+                <span>Last.fm API Key</span>
+                <span style={{ color: settings?.lastfm_api_key.configured ? "var(--accent)" : "var(--ink-muted)" }}>
+                  {settings?.lastfm_api_key.configured ? "Configured by host" : "Optional (not set)"}
+                </span>
+              </div>
+            </div>
+          ) : (
           <form onSubmit={handleSaveKeys} style={{ display: "flex", flexDirection: "column", gap: 10 }}>
             <div>
               <label
@@ -743,6 +767,7 @@ export const DatasetsView: React.FC<DatasetsViewProps> = ({
               {settingsSavedMsg && <span role="status" style={{ fontSize: "var(--text-xs)", color: "var(--accent)" }}>{settingsSavedMsg}</span>}
             </div>
           </form>
+          )}
         </div>
       </div>
 

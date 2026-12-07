@@ -410,10 +410,22 @@ export interface EnrichmentStatus {
   };
 }
 
+export interface HostedUser {
+  username: string;
+  display_name: string;
+  is_admin: boolean;
+}
+
+export interface AuthStatusResponse {
+  hosted_mode: boolean;
+  authenticated: boolean;
+  user: HostedUser | null;
+}
+
 export interface PublicSettings {
-  spotify_client_id: { configured: boolean; preview: string };
-  spotify_client_secret: { configured: boolean; preview: string };
-  lastfm_api_key: { configured: boolean; preview: string };
+  spotify_client_id: { configured: boolean; preview: string; managed_by_server?: boolean };
+  spotify_client_secret: { configured: boolean; preview: string; managed_by_server?: boolean };
+  lastfm_api_key: { configured: boolean; preview: string; managed_by_server?: boolean };
 }
 
 export interface SpotifyAccountProfile {
@@ -434,6 +446,7 @@ export interface SpotifyAccountProfile {
 
 export interface SpotifyConnectionStatus {
   client_id_configured: boolean;
+  managed_by_server?: boolean;
   redirect_uri: string;
   required_scopes: { scope: string; description: string }[];
   connected: boolean;

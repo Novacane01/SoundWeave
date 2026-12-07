@@ -129,12 +129,29 @@ cd ..
 
 ### 3. Run the App
 
-**Quick Start (Windows PowerShell):**
+**Option A — One-Command Docker (Windows / macOS / Linux):**
+```bash
+docker compose up --build
+```
+Open **http://127.0.0.1:8000** in your browser. FastAPI serves both the API and the pre-built React studio in a single container, storing your **Personal Store** in `./data/`.
+
+**Option B — Local Quick Start Scripts:**
 ```powershell
+# Windows PowerShell (dev mode: http://localhost:5173)
 .\start.ps1
+
+# Windows PowerShell (single-process production build: http://127.0.0.1:8000)
+.\start.ps1 -Production
+```
+```bash
+# macOS / Linux (dev mode: http://localhost:5173)
+./start.sh
+
+# macOS / Linux (single-process production build: http://127.0.0.1:8000)
+./start.sh --production
 ```
 
-**Or start each service manually:**
+**Option C — Start each service manually:**
 ```powershell
 # Terminal 1 — Backend (http://127.0.0.1:8000)
 python -m uvicorn app.main:app --app-dir backend --host 127.0.0.1 --port 8000
@@ -146,7 +163,48 @@ npm run dev
 
 Open **http://localhost:5173** in your browser.
 
-> **Git worktrees:** When launching from a fresh git worktree, `start.ps1` automatically copies `data/spotify_stats.db` and `data/genre_overrides.json` from the main checkout so your local database is ready immediately without being tracked in git.
+> **Git worktrees:** When launching from a fresh git worktree, `start.ps1` and `start.sh` automatically copy `data/personal.db` (or legacy `data/spotify_stats.db`) and `data/genre_overrides.json` from the main checkout so your local **Personal Store** is ready immediately without being tracked in git.
+
+---
+
+## Hosted Mode (Invite-Only Sharing for Friends via Tailscale Funnel)
+
+Because Spotify's Web API Development Mode hard-caps any single Client ID at **5 manually allowlisted users**, SoundWeave includes an optional **Hosted Mode** (see [ADR-0007](docs/adr/0007-hosted-mode-tailscale-funnel-and-spotify-boundary.md)) for privately sharing one instance with up to 4 friends—with **zero router port forwarding**, **zero custom domain cost**, and **strict per-listener Personal Store isolation** (`data/users/<username>/personal.db`):
+
+1. Copy `.env.example` to `.env` and configure:
+   ```dotenv
+   SOUNDWEAVE_HOSTED_MODE=true
+   SOUNDWEAVE_SECRET_KEY=<generate with: python -c "import secrets; print(secrets.token_urlsafe(48))">
+   SOUNDWEAVE_PUBLIC_ORIGIN=https://<your-machine>.<your-tailnet>.ts.net
+   SPOTIFY_CLIENT_ID=<your Spotify Developer Dashboard Client ID>
+   ```
+2. Provision invite-only accounts (stored as salted `scrypt` hashes in gitignored `data/users.json`—zero public self-signup):
+   ```bash
+   PYTHONPATH=backend python -m app.manage_users add you --display-name "Your Name" --admin
+   PYTHONPATH=backend python -m app.manage_users add alice --display-name "Alice"
+   ```
+3. Add `https://<your-machine>.<your-tailnet>.ts.net/api/spotify/callback` to your Spotify Developer Dashboard **Redirect URIs**, and add your friends' Spotify emails under **User Management** (up to 5 total users).
+4. Start SoundWeave (`docker compose up -d --build` or `.\start.ps1 -Production`) and expose port `8000` over HTTPS with Tailscale Funnel:
+   ```bash
+   tailscale funnel --bg --https=443 8000
+   ```
+Friends simply open your `https://<your-machine>.<your-tailnet>.ts.net` link in any browser (no Tailscale app or local install needed), sign in with their invite passphrase, and optionally click **Connect Spotify Account**. Stored Spotify OAuth tokens are encrypted at rest with `SOUNDWEAVE_SECRET_KEY`.
+
+---
+
+## Deploying Static Demo Mode (Cloudflare Pages, \$0)
+
+SoundWeave ships a read-only static **Demo Mode** powered by a curated synthetic listening snapshot (`frontend/public/demo/snapshot.json`) plus \$0 Cloudflare Pages Functions (`frontend/functions/api/`) for ephemeral Deezer 30-second **Audio Previews**, artwork, and Wikipedia bios (preserving full [ADR-0003](docs/adr/0003-three-tier-open-catalog-split.md) compliance—see [ADR-0006](docs/adr/0006-static-demo-mode-with-ephemeral-preview-proxy.md)):
+
+- **Regenerate the demo snapshot** (runs 100% offline against `catalog/open_catalog.db.gz`):
+  ```bash
+  python scripts/generate_demo_snapshot.py
+  ```
+- **Build Demo Mode locally:**
+  ```bash
+  npm --prefix frontend run build:demo
+  ```
+- **Deploy to Cloudflare Pages (\$0):** Connect your GitHub repo in Cloudflare Pages with root directory `frontend`, build command `npm run build:demo`, and output directory `dist` (Cloudflare automatically deploys `frontend/functions/` alongside `dist/`).
 
 ---
 
@@ -196,6 +254,11 @@ npm run build
 - **Architecture Decision Records (`docs/adr/`)**:
   - [0001-hybrid-entity-info-cache.md](docs/adr/0001-hybrid-entity-info-cache.md) — Hybrid local-plus-external entity info with SQLite 30-day TTL cache.
   - [0002-multi-scale-visual-testing.md](docs/adr/0002-multi-scale-visual-testing.md) — Multi-scale visual & layout integration testing with offline Playwright fixtures.
+  - [0003-three-tier-open-catalog-split.md](docs/adr/0003-three-tier-open-catalog-split.md) — Three-tier SQLite split (**Personal Store**, CC0 **Open Catalog**, disposable **Runtime Cache**).
+  - [0004-base-ui-sonner-css-tokens.md](docs/adr/0004-base-ui-sonner-css-tokens.md) — Accessible overlays via `@base-ui/react`, `sonner` toasts, and semantic CSS tokens.
+  - [0005-directed-intentional-transitions.md](docs/adr/0005-directed-intentional-transitions.md) — Directed **Intentional Transitions** in the Relationship Graph.
+  - [0006-static-demo-mode-with-ephemeral-preview-proxy.md](docs/adr/0006-static-demo-mode-with-ephemeral-preview-proxy.md) — Static Cloudflare Pages **Demo Mode** with ephemeral preview proxy.
+  - [0007-hosted-mode-tailscale-funnel-and-spotify-boundary.md](docs/adr/0007-hosted-mode-tailscale-funnel-and-spotify-boundary.md) — Invite-only **Hosted Mode** over Tailscale Funnel with per-listener **Personal Store** isolation.
 
 ---
 

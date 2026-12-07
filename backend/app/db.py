@@ -9,6 +9,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Dict, Iterable, Iterator, List, Optional, Tuple
 
+from . import config
 from .config import (
     DB_PATH,
     LEGACY_DB_PATH,
@@ -17,6 +18,7 @@ from .config import (
     PERSONAL_DB_PATH,
     RUNTIME_CACHE_DB_PATH,
 )
+from .listener_context import get_current_listener_id
 
 # ── 1. Personal Store Schema (main -> data/personal.db) ──────────────────────
 
@@ -309,9 +311,21 @@ def fold_artist_key(text: Optional[str]) -> Optional[str]:
 def _resolve_paths() -> Tuple[Path, Path, Path, Path, Path]:
     """Resolve active (personal, rtcache, catalog, seed, legacy) DB paths.
 
+    In Hosted Mode, routes Personal Store to `data/users/<listener>/personal.db`
+    while sharing read-only Open Catalog and open-licensed Runtime Cache.
     Supports legacy tests that only monkeypatch `db.DB_PATH` by placing sibling
     runtime_cache and open_catalog files beside `DB_PATH`.
     """
+    listener_id = get_current_listener_id()
+    if listener_id:
+        user_dir = Path(config.USERS_DIR) / listener_id
+        return (
+            user_dir / "personal.db",
+            Path(RUNTIME_CACHE_DB_PATH),
+            Path(OPEN_CATALOG_DB_PATH),
+            Path(OPEN_CATALOG_SEED_PATH),
+            user_dir / "_no_legacy.db",
+        )
     if DB_PATH != PERSONAL_DB_PATH:
         base_dir = Path(DB_PATH).parent
         return (
@@ -476,9 +490,25 @@ def _migrate_legacy_db_if_needed(personal_path: Path, legacy_path: Path) -> bool
             pass
 
 
+def _ensure_personal_schema(personal_path: Path) -> None:
+    personal_path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(personal_path), timeout=30.0)
+    try:
+        conn.executescript(PERSONAL_SCHEMA_SQL)
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def _is_low_ram_mode() -> bool:
+    return (os.environ.get("SOUNDWEAVE_LOW_RAM") or "").strip().lower() in ("1", "true", "yes", "on")
+
+
 def get_connection() -> sqlite3.Connection:
     personal_path, rtcache_path, catalog_path, _seed, _legacy = _resolve_paths()
     personal_path.parent.mkdir(parents=True, exist_ok=True)
+    if not personal_path.exists():
+        _ensure_personal_schema(personal_path)
     if not rtcache_path.exists():
         _ensure_runtime_cache(rtcache_path)
     if not catalog_path.exists():
@@ -493,8 +523,12 @@ def get_connection() -> sqlite3.Connection:
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON;")
     conn.execute("PRAGMA temp_store = MEMORY;")
-    conn.execute("PRAGMA cache_size = -32000;")
-    conn.execute("PRAGMA mmap_size = 134217728;")
+    if _is_low_ram_mode():
+        conn.execute("PRAGMA cache_size = -8000;")
+        conn.execute("PRAGMA mmap_size = 16777216;")
+    else:
+        conn.execute("PRAGMA cache_size = -32000;")
+        conn.execute("PRAGMA mmap_size = 134217728;")
 
     conn.execute("ATTACH DATABASE ? AS rtcache", (str(rtcache_path.resolve()),))
     catalog_uri = f"{catalog_path.resolve().as_uri()}?mode=ro"

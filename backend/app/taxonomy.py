@@ -1,9 +1,12 @@
 import json
 import re
+from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
+from . import config
 from .config import GENRE_OVERRIDES_PATH
 from .db import db_session
+from .listener_context import get_current_listener_id
 
 BROAD_GENRES: List[str] = [
     "Indie & Alternative",
@@ -180,17 +183,26 @@ BROAD_GENRE_RULES: List[Tuple[str, List[str]]] = [
 ]
 
 
+def _overrides_path() -> Path:
+    listener_id = get_current_listener_id()
+    if listener_id:
+        return Path(config.USERS_DIR) / listener_id / "genre_overrides.json"
+    return Path(GENRE_OVERRIDES_PATH)
+
+
 def load_overrides() -> Dict[str, object]:
-    if not GENRE_OVERRIDES_PATH.exists():
+    path = _overrides_path()
+    if not path.exists():
         default = {
             "tag_to_broad": {},
             "artist_overrides": {},
             "ignored_tags": [],
         }
-        GENRE_OVERRIDES_PATH.write_text(json.dumps(default, indent=2), encoding="utf-8")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(default, indent=2), encoding="utf-8")
         return default
     try:
-        data = json.loads(GENRE_OVERRIDES_PATH.read_text(encoding="utf-8"))
+        data = json.loads(path.read_text(encoding="utf-8"))
         return {
             "tag_to_broad": {str(k).lower().strip(): str(v) for k, v in data.get("tag_to_broad", {}).items()},
             "artist_overrides": {str(k).lower().strip(): list(v) for k, v in data.get("artist_overrides", {}).items()},
@@ -210,7 +222,9 @@ def save_overrides(overrides: Dict[str, object]) -> Dict[str, object]:
         },
         "ignored_tags": sorted({str(t).lower().strip() for t in overrides.get("ignored_tags", []) if str(t).strip()}),
     }
-    GENRE_OVERRIDES_PATH.write_text(json.dumps(clean, indent=2), encoding="utf-8")
+    path = _overrides_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(clean, indent=2), encoding="utf-8")
     reapply_taxonomy_to_db(clean)
     return clean
 

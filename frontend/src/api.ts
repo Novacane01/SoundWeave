@@ -1,4 +1,6 @@
+import { DEMO_MODE_ENABLED, getDemoTransport } from "./demoAdapter";
 import type {
+  AuthStatusResponse,
   CacheStatus,
   Dataset,
   EnrichmentStatus,
@@ -286,7 +288,37 @@ async function ttlFetchJson<T>(url: string, ttlMs: number, bypassCache = false):
   }
 }
 
-export const api = {
+const liveApi = {
+  getAuthStatus: async (): Promise<AuthStatusResponse> => {
+    try {
+      const res = await fetch("/api/auth/status");
+      if (res.status === 404) {
+        return { hosted_mode: false, authenticated: true, user: null };
+      }
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status}`);
+      }
+      return (await res.json()) as AuthStatusResponse;
+    } catch {
+      return { hosted_mode: false, authenticated: true, user: null };
+    }
+  },
+
+  loginHosted: (username: string, password: string) =>
+    fetchJson<AuthStatusResponse>("/api/auth/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username, password }),
+    }),
+
+  logoutHosted: async () => {
+    const res = await fetchJson<{ ok: boolean }>("/api/auth/logout", {
+      method: "POST",
+    });
+    clearClientAnalyticsCache();
+    return res;
+  },
+
   getDatasets: async () => {
     const res = await fetchJson<{ datasets: Dataset[]; data_version?: number }>("/api/datasets");
     syncClientDataVersion(res.data_version);
@@ -729,3 +761,22 @@ export const api = {
       method: "DELETE",
     }),
 };
+
+type ApiClient = typeof liveApi;
+
+export const isDemoMode = DEMO_MODE_ENABLED;
+
+export const api: ApiClient = DEMO_MODE_ENABLED
+  ? (new Proxy(liveApi, {
+      get(_target, prop: string) {
+        return async (...args: unknown[]) => {
+          const demo = await getDemoTransport();
+          const fn = (demo as Record<string, (...a: unknown[]) => unknown>)[prop];
+          if (typeof fn !== "function") {
+            throw new Error(`Demo Mode does not implement api.${prop}`);
+          }
+          return fn(...args);
+        };
+      },
+    }) as ApiClient)
+  : liveApi;

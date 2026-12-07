@@ -13,6 +13,7 @@ import httpx
 
 from .artwork import build_artwork_url
 from .cache import analytics_cache
+from .listener_context import get_current_listener_scope
 from .db import am_expr, artist_meta_joins, db_session
 from .enrichment import get_raw_settings
 from .ingest import normalize_key
@@ -1450,9 +1451,11 @@ def get_recommendations(
     req_effective_source = "live" if (source in ("auto", "live") and is_connected) else "export"
     data_ver = analytics_cache.get_data_version()
 
+    listener_scope = get_current_listener_scope()
     request_cache_key = json.dumps(
         {
-            "v": 3,
+            "v": 4,
+            "scope": listener_scope,
             "src": req_effective_source,
             "user": spotify_user_id,
             "ds": resolved_ds_id,
@@ -1501,7 +1504,8 @@ def get_recommendations(
 
     cache_key = json.dumps(
         {
-            "v": 3,
+            "v": 4,
+            "scope": listener_scope,
             "src": effective_source,
             "user": spotify_user_id,
             "ds": ds_id,

@@ -11,12 +11,14 @@ import {
   HelpCircle,
   Home,
   Link2,
+  LogOut,
   Network,
   Search,
   Sparkles,
+  User,
   type LucideIcon,
 } from "lucide-react";
-import type { Dataset, EnrichmentStatus, SpotifyConnectionStatus } from "../types";
+import type { Dataset, EnrichmentStatus, HostedUser, SpotifyConnectionStatus } from "../types";
 
 export type TabId =
   | "home"
@@ -38,6 +40,8 @@ export interface SidebarProps {
   onSelectDataset: (id: number) => void;
   enrichment: EnrichmentStatus | null;
   spotifyStatus: SpotifyConnectionStatus | null;
+  hostedUser?: HostedUser | null;
+  onSignOut?: () => void;
   idPrefix?: string;
 }
 
@@ -80,6 +84,8 @@ export const SidebarContent: React.FC<SidebarProps> = ({
   onSelectDataset,
   enrichment,
   spotifyStatus,
+  hostedUser,
+  onSignOut,
   idPrefix = "sidebar",
 }) => {
   const activeDs = datasets.find((d) => d.id === activeDatasetId);
@@ -303,6 +309,24 @@ export const SidebarContent: React.FC<SidebarProps> = ({
                 </span>
               )}
             </button>
+          )}
+
+          {hostedUser && onSignOut && (
+            <div className="sidebar-user-row">
+              <span className="sidebar-user-ident clamp-1" title={`Signed in as ${hostedUser.display_name} (@${hostedUser.username})`}>
+                <User size={12} aria-hidden="true" />
+                <span className="clamp-1">{hostedUser.display_name}</span>
+              </span>
+              <button
+                type="button"
+                className="sidebar-signout-btn"
+                onClick={onSignOut}
+                title="Sign out of Hosted Mode"
+              >
+                <LogOut size={12} aria-hidden="true" />
+                Sign out
+              </button>
+            </div>
           )}
         </div>
       </div>
