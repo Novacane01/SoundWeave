@@ -26,7 +26,7 @@ from .spotify_auth import (
     get_valid_access_token,
     refresh_access_token,
 )
-from .taxonomy import classify_artist_genres, load_overrides
+from .taxonomy import classify_artist_genres, load_overrides, map_tag_to_broad
 
 VALID_TIME_RANGES = ("short_term", "medium_term", "long_term")
 TIME_RANGE_LABELS: Dict[str, str] = {
@@ -519,7 +519,11 @@ def get_live_overview(
         if dataset_id and static_plays == 0:
             new_discoveries += 1
 
-        img_url = _pick_image(a.get("images")) or (local_meta.get(ak or "") or {}).get("image_url")
+        img_url = (
+            _pick_image(a.get("images"))
+            or (local_meta.get(ak or "") or {}).get("image_url")
+            or build_artwork_url("artist", name)
+        )
         weighted_artists_for_uniq.append({
             "artist_key": ak,
             "name": name,
@@ -539,7 +543,7 @@ def get_live_overview(
             "id": a.get("id") or f"artist-{idx}",
             "name": name,
             "subtitle": ", ".join(raw_genres[:3]) if raw_genres else (primary_genre if primary_genre != "Unclassified" else ""),
-            "image_url": _pick_image(a.get("images")) or (local_meta.get(ak or "") or {}).get("image_url"),
+            "image_url": img_url,
             "primary_genre": primary_genre,
             "broad_genres": broad_genres,
             "raw_genres": raw_genres[:6],
@@ -897,22 +901,28 @@ def get_live_genre_timeline(
                         genre_artist_sets[primary].add(ak)
                     p_total += weight
             else:
-                if parent_genre and primary != parent_genre and parent_genre not in broads:
-                    continue
-                tags = raws[:2] if raws else ([primary] if is_classified else [])
-                if not tags:
-                    if include_unclassified and not parent_genre:
-                        p_scores["Unclassified"] += weight
-                        genre_total_score["Unclassified"] += weight
-                        p_total += weight
+                if parent_genre:
+                    if primary != parent_genre and parent_genre not in broads:
+                        continue
+                    matching_raws = [tag for tag in raws if map_tag_to_broad(tag, overrides) == parent_genre]
+                    if not matching_raws:
+                        continue
+                    tags = matching_raws[:2]
                 else:
-                    split_w = weight / len(tags)
-                    for tag in tags:
-                        p_scores[tag] += split_w
-                        genre_total_score[tag] += split_w
-                        if ak:
-                            genre_artist_sets[tag].add(ak)
-                    p_total += weight
+                    tags = raws[:2] if raws else ([primary] if is_classified else [])
+                    if not tags:
+                        if include_unclassified:
+                            p_scores["Unclassified"] += weight
+                            genre_total_score["Unclassified"] += weight
+                            p_total += weight
+                        continue
+                split_w = weight / len(tags)
+                for tag in tags:
+                    p_scores[tag] += split_w
+                    genre_total_score[tag] += split_w
+                    if ak:
+                        genre_artist_sets[tag].add(ak)
+                p_total += weight
 
         period_scores[period_label] = dict(p_scores)
         period_totals[period_label] = p_total
@@ -1067,7 +1077,9 @@ def get_live_graph(
                         "sublabel": primary if primary != "Unclassified" else "Live Spotify Artist",
                         "primary_genre": primary,
                         "genres": raws[:6],
-                        "image_url": _pick_image(a.get("images")) or (local_meta.get(ak) or {}).get("image_url"),
+                        "image_url": _pick_image(a.get("images"))
+                        or (local_meta.get(ak) or {}).get("image_url")
+                        or build_artwork_url("artist", name),
                         "peak_window": wk,
                         "best_rank_w": rank_w,
                     }
@@ -1139,7 +1151,11 @@ def get_live_graph(
                 if not ak:
                     continue
                 if ak not in artist_img_map or not artist_img_map[ak]:
-                    artist_img_map[ak] = _pick_image(a.get("images")) or (local_meta.get(ak) or {}).get("image_url")
+                    artist_img_map[ak] = (
+                        _pick_image(a.get("images"))
+                        or (local_meta.get(ak) or {}).get("image_url")
+                        or build_artwork_url("artist", a.get("name"))
+                    )
                 primary, broads, raws = _resolve_artist_genres(
                     ak, list(a.get("genres") or []), local_meta, overrides
                 )
@@ -1494,6 +1510,11 @@ def get_live_habits(
         lt_rank = lt_ids.get(aid)
         ak = normalize_key(a.get("name"))
         primary, _, _ = _resolve_artist_genres(ak, list(a.get("genres") or []), local_meta, overrides)
+        artist_img = (
+            _pick_image(a.get("images"))
+            or (local_meta.get(ak or "") or {}).get("image_url")
+            or build_artwork_url("artist", a.get("name"))
+        )
         if lt_rank is None:
             rising_obsessions.append({
                 "name": a.get("name") or "Unknown",
@@ -1502,7 +1523,7 @@ def get_live_habits(
                 "delta": None,
                 "status": "NEW",
                 "primary_genre": primary,
-                "image_url": _pick_image(a.get("images")),
+                "image_url": artist_img,
                 "entity_key": ak,
                 "in_static_dataset": bool(dataset_id and static_artist_counts.get(ak or "", 0) > 0),
                 "sort_score": 100 - idx,
@@ -1515,7 +1536,7 @@ def get_live_habits(
                 "delta": lt_rank - idx,
                 "status": f"+{lt_rank - idx}",
                 "primary_genre": primary,
-                "image_url": _pick_image(a.get("images")),
+                "image_url": artist_img,
                 "entity_key": ak,
                 "in_static_dataset": bool(dataset_id and static_artist_counts.get(ak or "", 0) > 0),
                 "sort_score": (lt_rank - idx) * 2 + (50 - idx) * 0.3,
@@ -1532,7 +1553,9 @@ def get_live_habits(
                 "name": a.get("name") or "Unknown",
                 "rank_12m": idx,
                 "primary_genre": primary,
-                "image_url": _pick_image(a.get("images")),
+                "image_url": _pick_image(a.get("images"))
+                or (local_meta.get(ak or "") or {}).get("image_url")
+                or build_artwork_url("artist", a.get("name")),
                 "entity_key": ak,
                 "in_static_dataset": bool(dataset_id and static_artist_counts.get(ak or "", 0) > 0),
                 "static_plays": static_artist_counts.get(ak or "", 0),

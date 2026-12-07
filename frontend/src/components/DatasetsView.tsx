@@ -71,9 +71,10 @@ export const DatasetsView: React.FC<DatasetsViewProps> = ({
   const [lfmKey, setLfmKey] = useState("");
   const [settingsSavedMsg, setSettingsSavedMsg] = useState<string | null>(null);
 
-  // Open Enrichment controls (MusicBrainz + ListenBrainz CC0 only)
+  // Open Enrichment controls (MusicBrainz + ListenBrainz CC0, plus automatic Last.fm fallback when configured)
   const [useMusicBrainz, setUseMusicBrainz] = useState(true);
   const [useListenBrainz, setUseListenBrainz] = useState(true);
+  const [retryUntagged, setRetryUntagged] = useState(false);
   const [maxArtists, setMaxArtists] = useState(100);
   const [maxTracks, setMaxTracks] = useState(100);
 
@@ -167,7 +168,7 @@ export const DatasetsView: React.FC<DatasetsViewProps> = ({
   };
 
   const handleStartEnrichment = async () => {
-    if (activeDatasetId === null) return;
+    if (activeDatasetId === null && !spotifyStatus?.connected) return;
     const providers: string[] = [];
     if (useMusicBrainz) providers.push("musicbrainz");
     if (useListenBrainz) providers.push("listenbrainz");
@@ -178,6 +179,7 @@ export const DatasetsView: React.FC<DatasetsViewProps> = ({
         providers,
         max_artists: maxArtists,
         max_tracks: maxTracks,
+        retry_untagged: retryUntagged,
       });
       onRefreshEnrichment();
     } catch (err: unknown) {
@@ -584,6 +586,31 @@ export const DatasetsView: React.FC<DatasetsViewProps> = ({
                   ListenBrainz <span style={{ color: "var(--accent-cyan)", fontSize: 11 }}>(CC0 artist &amp; track popularity)</span>
                 </label>
               </Tooltip>
+
+              <Tooltip content="Re-query artists that previously returned no genre tags (useful after adding a Last.fm key or taxonomy improvements).">
+                <label style={{ display: "flex", alignItems: "center", gap: 6, cursor: "pointer" }}>
+                  <input type="checkbox" checked={retryUntagged} onChange={(e) => setRetryUntagged(e.target.checked)} />
+                  Retry untagged artists
+                  {(enrichment?.cache.untagged_attempted ?? 0) > 0 && (
+                    <span className="mono" style={{ color: "var(--text-muted)", fontSize: 11 }}>
+                      ({enrichment?.cache.untagged_attempted})
+                    </span>
+                  )}
+                </label>
+              </Tooltip>
+            </div>
+
+            <div style={{ fontSize: 11.5, color: "var(--text-secondary)" }}>
+              {settings?.lastfm_api_key.configured || enrichment?.lastfm_fallback_available ? (
+                <>
+                  <span style={{ color: "var(--accent)", fontWeight: 600 }}>Last.fm fallback active:</span>{" "}
+                  artists without MusicBrainz genre tags automatically query Last.fm top tags. Live Spotify artists are prioritized first.
+                </>
+              ) : (
+                <>
+                  Live Spotify artists are prioritized first. Add an optional Last.fm API key below to auto-fill genres when MusicBrainz has no tags.
+                </>
+              )}
             </div>
 
             <div style={{ display: "flex", flexWrap: "wrap", gap: 18, alignItems: "center", color: "var(--text-secondary)" }}>
@@ -652,8 +679,12 @@ export const DatasetsView: React.FC<DatasetsViewProps> = ({
                 <button
                   className="btn btn-primary"
                   onClick={handleStartEnrichment}
-                  disabled={activeDatasetId === null}
-                  title={activeDatasetId === null ? "Load a dataset first to enrich its artists & tracks" : undefined}
+                  disabled={activeDatasetId === null && !spotifyStatus?.connected}
+                  title={
+                    activeDatasetId === null && !spotifyStatus?.connected
+                      ? "Load a dataset or connect Spotify first to enrich artists & tracks"
+                      : undefined
+                  }
                 >
                   <Play size={13} /> Run Open Enrichment
                 </button>

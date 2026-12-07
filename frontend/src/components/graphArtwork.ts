@@ -182,11 +182,14 @@ export function drawAudioWaveformBubble(
 }
 
 /** Preloads node portraits and genre mosaic images without failing on CDNs lacking CORS headers. */
+const ARTWORK_ERROR_RETRY_MS = 60_000;
+
 export function useGraphImageCache(
   nodes: GraphNode[] | undefined,
   onImageLoaded: () => void
 ): React.MutableRefObject<ImageCacheMap> {
   const cacheRef = useRef<ImageCacheMap>(new Map());
+  const failedAtRef = useRef<Map<string, number>>(new Map());
   const cbRef = useRef(onImageLoaded);
   cbRef.current = onImageLoaded;
   const rafRef = useRef<number | null>(null);
@@ -202,6 +205,7 @@ export function useGraphImageCache(
       });
     };
 
+    const now = Date.now();
     for (const n of nodes) {
       const urls = new Set<string>();
       if (n.image_url) urls.add(n.image_url);
@@ -211,14 +215,22 @@ export function useGraphImageCache(
         }
       }
       for (const url of urls) {
-        if (cacheRef.current.has(url)) continue;
+        const existing = cacheRef.current.get(url);
+        if (existing && existing !== "error") continue;
+        if (existing === "error") {
+          const failedAt = failedAtRef.current.get(url) ?? 0;
+          if (now - failedAt < ARTWORK_ERROR_RETRY_MS) continue;
+          cacheRef.current.delete(url);
+        }
         const img = new Image();
         img.decoding = "async";
         img.onload = () => {
+          failedAtRef.current.delete(url);
           cacheRef.current.set(url, img);
           scheduleRedraw();
         };
         img.onerror = () => {
+          failedAtRef.current.set(url, Date.now());
           cacheRef.current.set(url, "error");
         };
         img.src = url;

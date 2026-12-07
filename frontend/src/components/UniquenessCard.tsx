@@ -19,6 +19,7 @@ import {
   CHART_TOOLTIP_STYLE,
   colorForGenre,
 } from "../colors";
+import { ArtworkImg } from "./ArtworkImg";
 import type { UniquenessProfile } from "../types";
 import type { SelectedEntity } from "./EntityDrawer";
 import { InfoTip } from "./Tooltip";
@@ -209,10 +210,10 @@ export const UniquenessCard: React.FC<UniquenessCardProps> = ({
           </div>
           <div style={{ height: 185, width: "100%" }}>
             <ResponsiveContainer>
-              <BarChart data={profile.buckets} margin={{ left: -10, right: 8, top: 6 }}>
+              <BarChart data={profile.buckets} margin={{ left: 2, right: 8, top: 6 }}>
                 <CartesianGrid stroke={CHART_GRID_STROKE} vertical={false} />
                 <XAxis dataKey="bucket" tick={CHART_AXIS_TICK} />
-                <YAxis unit="%" tick={CHART_AXIS_TICK} width={40} />
+                <YAxis unit="%" tick={CHART_AXIS_TICK} width={44} />
                 <Tooltip
                   cursor={CHART_BAR_CURSOR}
                   contentStyle={CHART_TOOLTIP_STYLE}
@@ -275,13 +276,12 @@ export const UniquenessCard: React.FC<UniquenessCardProps> = ({
                 }}
               >
                 <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
-                  {a.image_url ? (
-                    <img src={a.image_url} alt="" aria-hidden="true" className="thumb" style={{ width: 28, height: 28, borderRadius: "50%" }} />
-                  ) : (
-                    <div className="thumb-placeholder" aria-hidden="true" style={{ width: 28, height: 28, borderRadius: "50%", fontSize: 11 }}>
-                      {a.name.slice(0, 1).toUpperCase()}
-                    </div>
-                  )}
+                  <ArtworkImg
+                    src={a.image_url}
+                    fallbackLabel={a.name}
+                    style={{ width: 28, height: 28, borderRadius: "50%" }}
+                    placeholderStyle={{ width: 28, height: 28, borderRadius: "50%", fontSize: 11 }}
+                  />
                   <div style={{ minWidth: 0 }}>
                     <div style={{ fontSize: 12.5, fontWeight: 500, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
                       {a.name}
@@ -340,13 +340,12 @@ export const UniquenessCard: React.FC<UniquenessCardProps> = ({
                 }}
               >
                 <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
-                  {a.image_url ? (
-                    <img src={a.image_url} alt="" aria-hidden="true" className="thumb" style={{ width: 28, height: 28, borderRadius: "50%" }} />
-                  ) : (
-                    <div className="thumb-placeholder" aria-hidden="true" style={{ width: 28, height: 28, borderRadius: "50%", fontSize: 11 }}>
-                      {a.name.slice(0, 1).toUpperCase()}
-                    </div>
-                  )}
+                  <ArtworkImg
+                    src={a.image_url}
+                    fallbackLabel={a.name}
+                    style={{ width: 28, height: 28, borderRadius: "50%" }}
+                    placeholderStyle={{ width: 28, height: 28, borderRadius: "50%", fontSize: 11 }}
+                  />
                   <div style={{ minWidth: 0 }}>
                     <div style={{ fontSize: 12.5, fontWeight: 500, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
                       {a.name}

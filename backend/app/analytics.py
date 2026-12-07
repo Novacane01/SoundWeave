@@ -9,6 +9,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from .artwork import build_artwork_url
 from .db import am_expr, artist_meta_joins, db_session, resolve_artists
 from .popularity import compute_uniqueness_profile, resolve_ephemeral_deezer_popularity
+from .taxonomy import load_overrides, map_tag_to_broad
 
 
 @dataclass
@@ -640,6 +641,7 @@ def get_genre_timeline(
     classified_streams = 0
     all_buckets = set()
     parsed_artist_meta: Dict[Optional[str], Tuple[Optional[str], List[str], List[str]]] = {}
+    overrides = load_overrides() if (level == "subgenre" and parent_genre) else None
 
     for ym, artist_key, plays, hours, primary, broads_json, raws_json in rows:
         bucket = _bucket_period(ym, granularity)
@@ -660,15 +662,21 @@ def get_genre_timeline(
             classified_streams += plays
 
         if level == "subgenre":
-            if parent_genre and parent_genre not in broads and primary != parent_genre:
-                continue
-            if not raws:
-                if include_unclassified:
-                    bucket_genre_val[bucket]["Unclassified"] += val
-                    genre_totals["Unclassified"] += val
-                continue
-            # Split artist weight across top 2 raw subgenres to avoid double-counting listening hours
-            top_raws = raws[:2]
+            if parent_genre:
+                if parent_genre not in broads and primary != parent_genre:
+                    continue
+                matching_raws = [tag for tag in raws if map_tag_to_broad(tag, overrides) == parent_genre]
+                if not matching_raws:
+                    continue
+                top_raws = matching_raws[:2]
+            else:
+                if not raws:
+                    if include_unclassified:
+                        bucket_genre_val[bucket]["Unclassified"] += val
+                        genre_totals["Unclassified"] += val
+                    continue
+                # Split artist weight across top 2 raw subgenres to avoid double-counting listening hours
+                top_raws = raws[:2]
             share = val / len(top_raws)
             for tag in top_raws:
                 bucket_genre_val[bucket][tag] += share
@@ -1828,7 +1836,7 @@ def get_time_machine(
         def _serialize_item(t: Dict[str, Any]) -> Dict[str, Any]:
             if entity == "artist":
                 subtitle = f"Top track: {t['_best_track_name']}"
-                secondary = t["primary_genre"] if t["primary_genre"] != "Unclassified" else ""
+                secondary = ""
             elif entity == "genre":
                 subtitle = f"Led by {t['_best_artist_name']}"
                 secondary = t["_best_track_name"]

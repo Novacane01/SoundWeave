@@ -10,6 +10,7 @@ import {
   VolumeX,
 } from "lucide-react";
 import { api } from "../api";
+import { RefetchBar } from "./RefetchBar";
 import { colorForGenre, ensureReadableOnDark } from "../colors";
 import type { SelectedEntity } from "./EntityDrawer";
 import { useTimeMachineAudio } from "./useTimeMachineAudio";
@@ -535,8 +536,14 @@ export const TimeMachineView: React.FC<TimeMachineViewProps> = ({
   );
 
   const activeCoverUrl = current ? resolveCover(current) : null;
+  const activeItemGenre =
+    current &&
+    (current.top_item || current.top_track).primary_genre &&
+    (current.top_item || current.top_track).primary_genre !== "Unclassified"
+      ? (current.top_item || current.top_track).primary_genre
+      : null;
   const fallbackGenreColor = current
-    ? colorForGenre(current.top_genre || current.top_track.primary_genre || "Unclassified")
+    ? colorForGenre(activeItemGenre || current.top_genre || "Unclassified")
     : "#f59e0b";
 
   // Extract dominant accent color client-side from the active album cover (fallback to genre color)
@@ -759,6 +766,7 @@ export const TimeMachineView: React.FC<TimeMachineViewProps> = ({
       }}
     >
         {/* Dynamic album-art ambient glow */}
+        <RefetchBar active={loading && Boolean(data)} label="Updating Time Machine" />
         <div
           aria-hidden="true"
           style={{
@@ -936,9 +944,14 @@ export const TimeMachineView: React.FC<TimeMachineViewProps> = ({
               return null;
             }
             const opacity = isCenter ? 1 : Math.max(0.22, 0.68 - Math.abs(offset) * 0.18);
+            const itemPrimaryGenre =
+              (p.top_item || p.top_track).primary_genre &&
+              (p.top_item || p.top_track).primary_genre !== "Unclassified"
+                ? (p.top_item || p.top_track).primary_genre
+                : null;
             const cardAccent = isCenter
               ? accent
-              : colorForGenre(p.top_genre || p.top_track.primary_genre || "Unclassified");
+              : colorForGenre(itemPrimaryGenre || p.top_genre || "Unclassified");
 
             return (
               <button
@@ -1026,7 +1039,10 @@ export const TimeMachineView: React.FC<TimeMachineViewProps> = ({
             borderTop: "1px solid rgba(250,246,239,0.1)",
           }}
         >
-          <div className="tm-dossier-inner">
+          <div
+            className={`tm-dossier-inner${loading && Boolean(data) ? " content-updating" : ""}`}
+            aria-busy={loading && Boolean(data)}
+          >
           {/* Left: Period Top Track Headline + Stats + Audio Preview */}
           <div style={{ display: "flex", flexDirection: "column", gap: 14, minWidth: 0 }}>
             <div>
@@ -1042,8 +1058,13 @@ export const TimeMachineView: React.FC<TimeMachineViewProps> = ({
                 >
                   {current.label}
                 </span>
-                {current.top_genre && entity !== "genre" && (
+                {activeItemGenre && entity !== "genre" && (
                   <span
+                    title={
+                      entity === "artist"
+                        ? `${topTrack.name}'s primary broad genre`
+                        : `${topTrack.artist_name}'s primary broad genre`
+                    }
                     style={{
                       fontSize: 11,
                       padding: "2px 8px",
@@ -1052,7 +1073,7 @@ export const TimeMachineView: React.FC<TimeMachineViewProps> = ({
                       color: "#faf6ef",
                     }}
                   >
-                    {current.top_genre}
+                    {activeItemGenre}
                   </span>
                 )}
                 {current.streak_count >= 2 && (
@@ -1108,7 +1129,7 @@ export const TimeMachineView: React.FC<TimeMachineViewProps> = ({
               </div>
             </div>
 
-            <div style={{ display: "flex", alignItems: "center", gap: 22 }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 22, flexWrap: "wrap" }}>
               <div>
                 <div style={{ fontSize: 10.5, textTransform: "uppercase", letterSpacing: "0.08em", color: "rgba(250,246,239,0.68)" }}>
                   Time
@@ -1133,6 +1154,43 @@ export const TimeMachineView: React.FC<TimeMachineViewProps> = ({
                   {topTrack.share_pct}%
                 </div>
               </div>
+              {entity !== "genre" && current.top_genre && current.top_genre !== "Unclassified" && (
+                <div>
+                  <div
+                    style={{
+                      fontSize: 10.5,
+                      textTransform: "uppercase",
+                      letterSpacing: "0.08em",
+                      color: "rgba(250,246,239,0.68)",
+                    }}
+                  >
+                    Top Genre
+                  </div>
+                  <button
+                    type="button"
+                    title={`Overall #1 broad genre across all listening in ${current.label}`}
+                    onClick={() => {
+                      setJourneyPlaying(false);
+                      onInspect({ type: "genre", key: current.top_genre! });
+                    }}
+                    style={{
+                      background: "transparent",
+                      border: "none",
+                      padding: 0,
+                      margin: 0,
+                      fontSize: 15,
+                      fontWeight: 600,
+                      color: "#faf6ef",
+                      cursor: "pointer",
+                      textDecoration: "underline",
+                      textDecorationColor: "rgba(250,246,239,0.32)",
+                      textUnderlineOffset: 3,
+                    }}
+                  >
+                    {current.top_genre}
+                  </button>
+                </div>
+              )}
             </div>
 
             {/* Inline Audio Preview Strip */}

@@ -7,6 +7,8 @@ export interface LiveEntityFallback {
   imageUrl: string | null;
   spotifyUrl: string | null;
   primaryGenre?: string;
+  broadGenres?: string[];
+  rawGenres?: string[];
 }
 
 export interface SearchEntityHit {

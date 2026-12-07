@@ -45,8 +45,18 @@ The shared, read-only, CC0-licensed reference collection of global artist metada
 _Avoid_: Seed DB, static cache, bundled database
 
 **Runtime Cache**:
-The disposable local cache holding on-the-fly lookups for entities absent from the **Open Catalog** alongside derived view caches.
+The disposable local cache holding on-the-fly metadata and artwork lookups alongside derived view caches.
 _Avoid_: Enrichment cache, temp DB, dynamic cache
+
+### Genres & Taxonomy
+
+**Broad Genre**:
+A top-level normalized musical category (such as *Rock*, *Punk & Post-Punk*, or *Indie & Alternative*) rolled up from an artist's **Subgenre** tags and personal overrides.
+_Avoid_: Parent genre, macro genre, category
+
+**Subgenre**:
+A granular genre tag (such as *post-hardcore*, *shoegaze*, or *math rock*) associated with an artist that rolls up into a **Broad Genre**.
+_Avoid_: Raw tag, micro genre, granular tag
 
 ### Time Machine
 
@@ -61,6 +71,10 @@ _Avoid_: Era card, time bucket, timeline slide
 **Period Top Track**:
 The #1 most listened-to track within a given **Period Card**, ranked by either total listening time or play count.
 _Avoid_: Era anthem, top song, period winner
+
+**Period Top Genre**:
+The #1 **Broad Genre** across all listening in a **Period Card**, distinct from the individual **Broad Genre** of that card's featured artist or **Period Top Track**.
+_Avoid_: Era genre, card genre, artist genre pill
 
 **Journey Mode**:
 An optional auto-advancing playback state in **Time Machine** that glides sequentially from one **Period Card** to the next while playing each card's **Audio Preview**.

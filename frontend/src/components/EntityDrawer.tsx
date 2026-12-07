@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Dialog } from "@base-ui/react/dialog";
 import { BookOpen, Calendar, ExternalLink, Link2, Music2, RefreshCw, RotateCcw, TrendingUp, X } from "lucide-react";
 import { api } from "../api";
+import { ArtworkImg } from "./ArtworkImg";
 import { colorForGenre } from "../colors";
 import type { EntityDetail, GlobalFilters } from "../types";
 import type { LiveEntityFallback } from "./commandPaletteModel";
@@ -89,8 +90,13 @@ export const EntityDrawer: React.FC<EntityDrawerProps> = ({
         release_year: null,
         popularity: null,
         primary_genre: fb?.primaryGenre ?? "Unclassified",
-        broad_genres: [],
-        raw_genres: [],
+        broad_genres:
+          fb?.broadGenres && fb.broadGenres.length > 0
+            ? fb.broadGenres
+            : fb?.primaryGenre && fb.primaryGenre !== "Unclassified"
+            ? [fb.primaryGenre]
+            : [],
+        raw_genres: fb?.rawGenres ?? [],
         plays: 0,
         hours: 0,
         first_played: null,
@@ -179,18 +185,14 @@ export const EntityDrawer: React.FC<EntityDrawerProps> = ({
             <>
               <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 12 }}>
                 <div style={{ display: "flex", alignItems: "center", gap: 12, minWidth: 0 }}>
-                  {detail?.image_url ? (
-                    <img
-                      src={detail.image_url}
-                      alt={detail.title}
-                      className="thumb"
-                      style={{ width: 54, height: 54, borderRadius: 10 }}
-                    />
-                  ) : (
-                    <div className="thumb-placeholder" style={{ width: 54, height: 54, borderRadius: 10 }}>
-                      <Music2 size={22} color={accent} aria-hidden="true" />
-                    </div>
-                  )}
+                  <ArtworkImg
+                    src={detail?.image_url}
+                    alt={detail?.title ?? ""}
+                    fallbackNode={<Music2 size={22} color={accent} aria-hidden="true" />}
+                    className="thumb"
+                    style={{ width: 54, height: 54, borderRadius: 10 }}
+                    ariaHidden={false}
+                  />
                   <div style={{ minWidth: 0 }}>
                     <Dialog.Title
                       className="editorial-title"

@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { api, invalidateListeningCache, LISTENING_CACHE_TTL_MS } from "../api";
+import { RefetchBar } from "./RefetchBar";
 import { colorForGenre, ensureReadableOnDark } from "../colors";
 import { ConfirmDialog } from "./ConfirmDialog";
 import type {
@@ -837,7 +838,7 @@ export const RecommendationsView: React.FC<RecommendationsViewProps> = ({
     <div style={{ display: "flex", flexDirection: "column", gap: 18 }}>
       {/* Header & Discovery Controls */}
       <div
-        className="card"
+        className="card refetch-surface"
         style={{
           padding: "16px 18px",
           display: "flex",
@@ -845,6 +846,7 @@ export const RecommendationsView: React.FC<RecommendationsViewProps> = ({
           gap: 14,
           background: "var(--bg-surface)",
           borderColor: "var(--border-subtle)",
+          overflow: "hidden",
         }}
       >
         <div
@@ -1027,22 +1029,15 @@ export const RecommendationsView: React.FC<RecommendationsViewProps> = ({
           </div>
         </div>
 
-        {isBusy && (
-          <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-            <div className="loading-bar-track">
-              <div className="loading-bar-fill" />
-            </div>
-            <div className="updating-banner">
-              <RefreshCw size={13} className="spin" />
-              <span>
-                {busyLabel ||
-                  (selectedSource === "live"
-                    ? "Fetching fresh recommendations & 30s previews from your Live Recent listening..."
-                    : `Building recommendations & 30s previews from Static Export (${activeDataset?.name || "Static Export"})…`)}
-              </span>
-            </div>
-          </div>
-        )}
+        <RefetchBar
+          active={isBusy}
+          label={
+            busyLabel ||
+            (selectedSource === "live"
+              ? "Fetching Live Recent recommendations"
+              : "Building Static Export recommendations")
+          }
+        />
       </div>
 
       {/* Expandable Saved Crate */}

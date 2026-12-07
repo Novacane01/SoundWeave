@@ -11,6 +11,8 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { api, LISTENING_CACHE_TTL_MS } from "../api";
+import { ArtworkImg } from "./ArtworkImg";
+import { RefetchBar } from "./RefetchBar";
 import { colorForGenre, ensureReadableOnDark } from "../colors";
 import type {
   Dataset,
@@ -283,32 +285,26 @@ export const HomeView: React.FC<HomeViewProps> = ({
         </div>
       </div>
 
-      {isBusy && (
-        <div style={{ display: "flex", flexDirection: "column", gap: 8 }} role="status" aria-live="polite">
-          <div className="loading-bar-track">
-            <div className="loading-bar-fill" />
-          </div>
-          <div className="updating-banner">
-            <RefreshCw size={13} className="spin" aria-hidden="true" />
-            <span>
-              {selectedSource === "live"
-                ? "Syncing Live Spotify recent plays, albums, and artwork…"
-                : `Loading recent listening from ${activeDataset?.name || "Static Export"}…`}
-            </span>
-          </div>
-        </div>
-      )}
-
       {data?.warnings && data.warnings.length > 0 && (
         <div className="notice-banner" style={{ marginBottom: 0 }}>
           <span>{data.warnings.join(" · ")}</span>
         </div>
       )}
 
-      <div
-        className={isBusy ? "content-updating" : undefined}
-        style={{ display: "flex", flexDirection: "column", gap: 18 }}
-      >
+      <div className="refetch-surface" style={{ display: "flex", flexDirection: "column", gap: 18 }}>
+        <RefetchBar
+          active={isBusy}
+          label={
+            selectedSource === "live"
+              ? "Syncing Live Spotify recent plays"
+              : `Loading recent listening from ${activeDataset?.name || "Static Export"}`
+          }
+        />
+        <div
+          className={isBusy ? "content-updating" : undefined}
+          aria-busy={isBusy}
+          style={{ display: "flex", flexDirection: "column", gap: 18 }}
+        >
         {/* Unified Listening Booth Deck: Now Playing / Last Track + Current Vibe Spectrum */}
         <section className="booth-deck" aria-label="Featured track and current vibe">
           <div
@@ -562,13 +558,14 @@ export const HomeView: React.FC<HomeViewProps> = ({
                       }}
                       title={`${alb.album_name} — ${alb.artist_name}`}
                     >
-                      {alb.image_url ? (
-                        <img src={alb.image_url} alt={alb.album_name} className="media-tile-art" />
-                      ) : (
-                        <div className="media-tile-art-placeholder" aria-hidden="true">
-                          {alb.album_name.slice(0, 1).toUpperCase()}
-                        </div>
-                      )}
+                      <ArtworkImg
+                        src={alb.image_url}
+                        alt={alb.album_name}
+                        fallbackLabel={alb.album_name}
+                        className="media-tile-art"
+                        placeholderClassName="media-tile-art-placeholder"
+                        ariaHidden={false}
+                      />
                       <div style={{ minWidth: 0, width: "100%" }}>
                         <div className="clamp-1" style={{ fontSize: "var(--text-sm)", fontWeight: 600 }}>
                           {alb.album_name}
@@ -659,13 +656,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                                 }}
                                 title={`${p.track_name} — ${p.artist_name}`}
                               >
-                                {p.image_url ? (
-                                  <img src={p.image_url} alt="" aria-hidden="true" className="thumb" />
-                                ) : (
-                                  <div className="thumb-placeholder" aria-hidden="true">
-                                    {p.track_name.slice(0, 1).toUpperCase()}
-                                  </div>
-                                )}
+                                <ArtworkImg src={p.image_url} fallbackLabel={p.track_name} />
                                 <div style={{ minWidth: 0 }}>
                                   <div className="clamp-1" style={{ fontWeight: 500 }}>
                                     {p.track_name}
@@ -677,13 +668,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                               </button>
                             ) : (
                               <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                                {p.image_url ? (
-                                  <img src={p.image_url} alt="" aria-hidden="true" className="thumb" />
-                                ) : (
-                                  <div className="thumb-placeholder" aria-hidden="true">
-                                    {p.track_name.slice(0, 1).toUpperCase()}
-                                  </div>
-                                )}
+                                <ArtworkImg src={p.image_url} fallbackLabel={p.track_name} />
                                 <div style={{ minWidth: 0 }}>
                                   <div className="clamp-1" style={{ fontWeight: 500 }}>
                                     {p.track_name}
@@ -745,22 +730,16 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   onClick={() => onInspect({ type: "artist", key: art.artist_key })}
                   title={`${art.artist_name} — ${art.primary_genre}`}
                 >
-                  {art.image_url ? (
-                    <img
-                      src={art.image_url}
-                      alt={art.artist_name}
-                      className="media-tile-art"
-                      style={{ borderRadius: "50%" }}
-                    />
-                  ) : (
-                    <div
-                      className="media-tile-art-placeholder"
-                      style={{ borderRadius: "50%" }}
-                      aria-hidden="true"
-                    >
-                      {art.artist_name.slice(0, 1).toUpperCase()}
-                    </div>
-                  )}
+                  <ArtworkImg
+                    src={art.image_url}
+                    alt={art.artist_name}
+                    fallbackLabel={art.artist_name}
+                    className="media-tile-art"
+                    placeholderClassName="media-tile-art-placeholder"
+                    style={{ borderRadius: "50%" }}
+                    placeholderStyle={{ borderRadius: "50%" }}
+                    ariaHidden={false}
+                  />
                   <div className="clamp-1" style={{ width: "100%", fontSize: "var(--text-sm)", fontWeight: 600 }}>
                     {art.artist_name}
                   </div>
@@ -772,6 +751,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
             </div>
           </section>
         )}
+        </div>
       </div>
     </div>
   );

@@ -1640,6 +1640,38 @@ input[type="checkbox"] {
   overflow: hidden;
 }
 
+.refetch-bar-overlay {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 3px;
+  z-index: 6;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 150ms var(--ease-out);
+}
+
+.refetch-bar-overlay[data-active="true"] {
+  opacity: 1;
+}
+
+.refetch-bar-inline {
+  width: 100%;
+  height: 3px;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 150ms var(--ease-out);
+}
+
+.refetch-bar-inline[data-active="true"] {
+  opacity: 1;
+}
+
+.refetch-surface {
+  position: relative;
+}
+
 .loading-bar-fill {
   width: 34%;
   height: 100%;
@@ -1663,7 +1695,6 @@ input[type="checkbox"] {
 
 .content-updating {
   opacity: 0.56;
-  pointer-events: none;
   transition: opacity 180ms var(--ease-out);
 }
 

@@ -298,6 +298,7 @@ def _get_live_home(dataset_id: Optional[int], refresh: bool) -> Dict[str, Any]:
                     "artist_name": r["artist_name"],
                     "image_url": sp_artist_img.get(ak)
                     or (local_meta.get(ak) or {}).get("image_url")
+                    or build_artwork_url("artist", r["artist_name"])
                     or r["album_image_url"],
                     "last_played_at": r["played_at"],
                     "last_track_name": r["track_name"],

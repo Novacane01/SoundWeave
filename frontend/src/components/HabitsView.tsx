@@ -11,6 +11,7 @@ import {
   YAxis,
 } from "recharts";
 import { api } from "../api";
+import { RefetchBar } from "./RefetchBar";
 import {
   CHART_AXIS_TICK,
   CHART_BAR_CURSOR,
@@ -199,6 +200,13 @@ export const HabitsView: React.FC<HabitsViewProps> = ({
       )}
 
       {/* Hour x Day Heatmap */}
+      <div className="refetch-surface" style={{ display: "flex", flexDirection: "column", gap: 18 }}>
+        <RefetchBar active={loading && Boolean(data)} label="Updating listening habits" />
+        <div
+          className={loading && Boolean(data) ? "content-updating" : undefined}
+          aria-busy={loading && Boolean(data)}
+          style={{ display: "flex", flexDirection: "column", gap: 18 }}
+        >
       <div className="card">
         <div className="card-header">
           <div>
@@ -617,6 +625,8 @@ export const HabitsView: React.FC<HabitsViewProps> = ({
             </tbody>
           </table>
           </div>
+        </div>
+      </div>
         </div>
       </div>
     </div>

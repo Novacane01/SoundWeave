@@ -252,6 +252,14 @@ CREATE TABLE IF NOT EXISTS entity_external_info (
 
 CREATE INDEX IF NOT EXISTS idx_entity_ext_info_type_key
     ON entity_external_info(entity_type, entity_key);
+
+-- Open-licensed (Wikimedia / Cover Art Archive) artwork URL cache (30-day TTL; never stores proprietary Deezer/Spotify URLs per ADR-0003)
+CREATE TABLE IF NOT EXISTS open_artwork_cache (
+    cache_key TEXT PRIMARY KEY,
+    url TEXT NOT NULL,
+    source TEXT NOT NULL,
+    fetched_at INTEGER NOT NULL
+);
 """
 
 # ── 3. Open Catalog Schema (catalog -> read-only data/open_catalog.db) ───────

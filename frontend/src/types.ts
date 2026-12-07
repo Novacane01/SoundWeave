@@ -399,6 +399,7 @@ export interface EnrichmentStatus {
   finished_at: string | null;
   dataset_id: number | null;
   data_version?: number;
+  lastfm_fallback_available?: boolean;
   cache: {
     total_artists: number;
     tagged_artists: number;
@@ -407,6 +408,7 @@ export interface EnrichmentStatus {
     enriched_tracks: number;
     open_catalog_artists?: number;
     runtime_cached_artists?: number;
+    untagged_attempted?: number;
   };
 }
 

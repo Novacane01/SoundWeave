@@ -281,4 +281,96 @@ def test_genre_mode_does_not_leak_losing_track_artwork(temp_db):
     assert top["artist_image_url"] == "/api/artwork/image?type=artist&name=Julien+Baker"
 
 
+def test_artist_mode_separates_featured_artist_genre_from_period_top_genre_and_drops_duplicate_subtitle(temp_db):
+    with db_mod.db_session() as conn:
+        conn.execute(
+            """
+            INSERT INTO rtcache.rt_artist_metadata (artist_key, artist_name, primary_broad_genre)
+            VALUES
+                ('dance gavin dance', 'Dance Gavin Dance', 'Punk & Post-Punk'),
+                ('indie act 1', 'Indie Act 1', 'Indie & Alternative'),
+                ('indie act 2', 'Indie Act 2', 'Indie & Alternative')
+            """
+        )
+        # Dance Gavin Dance is #1 individual artist (1.2h), while Indie & Alternative dominates overall (2.0h)
+        _insert_stream(conn, ts="2022-08-01T10:00:00Z", ms_played=4_320_000, track_name="Times New Roman", artist_name="Dance Gavin Dance")
+        _insert_stream(conn, ts="2022-08-02T10:00:00Z", ms_played=3_600_000, track_name="Indie Song 1", artist_name="Indie Act 1")
+        _insert_stream(conn, ts="2022-08-03T10:00:00Z", ms_played=3_600_000, track_name="Indie Song 2", artist_name="Indie Act 2")
+
+    f = analytics_mod.FilterParams(dataset_id=1)
+    res = analytics_mod.get_time_machine(f, granularity="month", metric="hours", entity="artist")
+    aug = res["periods"][0]
+    assert aug["top_genre"] == "Indie & Alternative"
+    assert aug["top_item"]["name"] == "Dance Gavin Dance"
+    assert aug["top_item"]["primary_genre"] == "Punk & Post-Punk"
+    assert aug["top_item"]["subtitle"] == "Top track: Times New Roman"
+    assert aug["top_item"]["secondary_label"] == ""
+
+
+def test_genre_timeline_parent_genre_strictly_filters_subgenres_and_omits_unmapped(temp_db):
+    import json
+
+    with db_mod.db_session() as conn:
+        conn.execute(
+            """
+            INSERT INTO rtcache.rt_artist_metadata
+                (artist_key, artist_name, raw_genres_json, broad_genres_json, primary_broad_genre)
+            VALUES
+                ('dance gavin dance', 'Dance Gavin Dance', ?, ?, 'Punk & Post-Punk'),
+                ('manual band', 'Manual Band', ?, ?, 'Punk & Post-Punk')
+            """,
+            (
+                json.dumps(["pop", "post-hardcore", "math rock"]),
+                json.dumps(["Punk & Post-Punk", "Experimental & Avant-Garde", "Pop"]),
+                json.dumps(["swancore"]),  # unmapped tag, no qualifying Punk & Post-Punk subgenre
+                json.dumps(["Punk & Post-Punk"]),
+            ),
+        )
+        _insert_stream(conn, ts="2023-01-10T10:00:00Z", ms_played=3_600_000, track_name="Song 1", artist_name="Dance Gavin Dance")
+        _insert_stream(conn, ts="2023-01-11T10:00:00Z", ms_played=1_800_000, track_name="Song 2", artist_name="Manual Band")
+
+    f = analytics_mod.FilterParams(dataset_id=1)
+    res = analytics_mod.get_genre_timeline(
+        f,
+        granularity="year",
+        level="subgenre",
+        parent_genre="Punk & Post-Punk",
+        value_mode="hours",
+        top_n=8,
+        include_unclassified=False,
+    )
+    assert res["series"] == ["post-hardcore"]
+    assert [s["genre"] for s in res["summary"]] == ["post-hardcore"]
+    assert res["summary"][0]["value"] == pytest.approx(1.0, abs=0.01)
+
+
+def test_live_genre_timeline_parent_genre_strictly_filters_subgenres(temp_db, monkeypatch):
+    from app import spotify_live as live_mod
+
+    fake_snapshot = {
+        "fetched_at": 1700000000,
+        "top_artists": {
+            "short_term": [
+                {"id": "a1", "name": "Dance Gavin Dance", "genres": ["pop", "post-hardcore", "math rock"]},
+                {"id": "a2", "name": "Unmapped Punk", "genres": ["swancore"]},
+            ],
+            "medium_term": [],
+            "long_term": [],
+        },
+        "top_tracks": {"short_term": [], "medium_term": [], "long_term": []},
+    }
+    monkeypatch.setattr(live_mod, "_get_active_account_row", lambda: {"spotify_user_id": "test-user"})
+    monkeypatch.setattr(live_mod, "_fetch_raw_snapshot", lambda uid, refresh=False: (fake_snapshot, 1700000000, True))
+
+    res = live_mod.get_live_genre_timeline(
+        level="subgenre",
+        parent_genre="Punk & Post-Punk",
+        value_mode="share",
+        top_n=8,
+        include_unclassified=False,
+    )
+    assert res["series"] == ["post-hardcore"]
+    assert [s["genre"] for s in res["summary"]] == ["post-hardcore"]
+
+
 

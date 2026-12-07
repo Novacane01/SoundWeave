@@ -23,6 +23,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { api } from "../api";
+import { ArtworkImg } from "./ArtworkImg";
 import type {
   Dataset,
   EntitySearchApiResponse,
@@ -443,20 +444,32 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       if (item.actionId.startsWith("dataset:")) return <Database size={15} aria-hidden="true" className="cmd-palette-icon" />;
       return <SlidersHorizontal size={15} aria-hidden="true" className="cmd-palette-icon" />;
     }
+    const fallbackIcon =
+      item.entity.type === "artist" ? (
+        <User size={15} aria-hidden="true" className="cmd-palette-icon" />
+      ) : item.entity.type === "album" ? (
+        <Disc3 size={15} aria-hidden="true" className="cmd-palette-icon" />
+      ) : item.entity.type === "genre" ? (
+        <Tag size={15} aria-hidden="true" className="cmd-palette-icon" />
+      ) : (
+        <Music2 size={15} aria-hidden="true" className="cmd-palette-icon" />
+      );
     if (item.entity.image_url) {
       return (
-        <img
+        <ArtworkImg
           src={item.entity.image_url}
-          alt=""
-          aria-hidden="true"
+          fallbackNode={fallbackIcon}
           className={`cmd-palette-thumb ${item.entity.type === "artist" ? "round" : ""}`}
+          placeholderClassName={`cmd-palette-thumb ${item.entity.type === "artist" ? "round" : ""}`}
+          placeholderStyle={{
+            display: "grid",
+            placeItems: "center",
+            background: "var(--bg-elevated)",
+          }}
         />
       );
     }
-    if (item.entity.type === "artist") return <User size={15} aria-hidden="true" className="cmd-palette-icon" />;
-    if (item.entity.type === "album") return <Disc3 size={15} aria-hidden="true" className="cmd-palette-icon" />;
-    if (item.entity.type === "genre") return <Tag size={15} aria-hidden="true" className="cmd-palette-icon" />;
-    return <Music2 size={15} aria-hidden="true" className="cmd-palette-icon" />;
+    return fallbackIcon;
   };
 
   let runningIndex = 0;

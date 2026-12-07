@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
   ArrowUpRight,
@@ -15,13 +15,14 @@ import {
   Bar,
   BarChart,
   CartesianGrid,
-  Legend,
   ResponsiveContainer,
   Tooltip,
   XAxis,
   YAxis,
 } from "recharts";
 import { api } from "../api";
+import { ArtworkImg } from "./ArtworkImg";
+import { RefetchBar } from "./RefetchBar";
 import {
   CHART_AXIS_TICK,
   CHART_BAR_CURSOR,
@@ -67,8 +68,11 @@ export const LiveSpotifyHabits: React.FC<LiveSpotifyHabitsProps> = ({
     hours: number;
   } | null>(null);
 
+  const reqIdRef = useRef(0);
+
   const fetchHabits = useCallback(
     async (forceRefresh = false) => {
+      const reqId = ++reqIdRef.current;
       if (forceRefresh) {
         setSyncing(true);
       } else {
@@ -77,12 +81,16 @@ export const LiveSpotifyHabits: React.FC<LiveSpotifyHabitsProps> = ({
       setError(null);
       try {
         const res = await api.getSpotifyLiveHabits(datasetId, forceRefresh);
+        if (reqId !== reqIdRef.current) return;
         setData(res);
       } catch (err: unknown) {
+        if (reqId !== reqIdRef.current) return;
         setError(err instanceof Error ? err.message : "Could not load live Spotify habits.");
       } finally {
-        setLoading(false);
-        setSyncing(false);
+        if (reqId === reqIdRef.current) {
+          setLoading(false);
+          setSyncing(false);
+        }
       }
     },
     [datasetId]
@@ -170,6 +178,13 @@ export const LiveSpotifyHabits: React.FC<LiveSpotifyHabitsProps> = ({
       </div>
 
       {/* Circadian Listening Heatmap (from archived live recent plays) */}
+      <div className="refetch-surface" style={{ display: "flex", flexDirection: "column", gap: 18 }}>
+        <RefetchBar active={loading || syncing} label="Updating live habits" />
+        <div
+          className={loading || syncing ? "content-updating" : undefined}
+          aria-busy={loading || syncing}
+          style={{ display: "flex", flexDirection: "column", gap: 18 }}
+        >
       <div className="card">
         <div className="card-header">
           <div>
@@ -252,19 +267,19 @@ export const LiveSpotifyHabits: React.FC<LiveSpotifyHabitsProps> = ({
 
       {/* Discovery / Turnover + Track Length Habits */}
       <div className="grid-2">
-        <div className="card">
-          <div className="card-header">
-            <div>
+        <div className="card" style={{ display: "flex", flexDirection: "column" }}>
+          <div className="card-header" style={{ alignItems: "flex-start", flexWrap: "nowrap" }}>
+            <div style={{ flex: "1 1 auto", minWidth: 0 }}>
               <h3 className="card-title">
                 <Compass size={16} color="var(--accent-cyan)" /> Artist Discovery &amp; Taste Turnover
               </h3>
-              <p className="card-sub">
+              <p className="card-sub" style={{ minHeight: "2.8em" }}>
                 {turnoverView === "export"
                   ? "Top 50 artists in each window: brand new since your static export vs. returning"
                   : "Top 50 artists in 6m & 4w: new entries vs. core Last-12-Months staples"}
               </p>
             </div>
-            <div className="seg-control">
+            <div className="seg-control" style={{ flexShrink: 0 }}>
               <button
                 className={`seg-btn ${turnoverView === "export" ? "active" : ""}`}
                 onClick={() => setTurnoverView("export")}
@@ -279,7 +294,44 @@ export const LiveSpotifyHabits: React.FC<LiveSpotifyHabitsProps> = ({
               </button>
             </div>
           </div>
-          <div style={{ height: 240, width: "100%" }}>
+
+          <div
+            style={{
+              display: "flex",
+              flexWrap: "wrap",
+              gap: 14,
+              alignItems: "center",
+              fontSize: 11.5,
+              color: "var(--text-secondary)",
+              marginBottom: 8,
+            }}
+          >
+            {turnoverView === "export" ? (
+              <>
+                <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                  <span style={{ width: 9, height: 9, borderRadius: 2, background: "#34c77b" }} />
+                  New Since Export
+                </span>
+                <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                  <span style={{ width: 9, height: 9, borderRadius: 2, background: "#5da9e9" }} />
+                  In Static Export
+                </span>
+              </>
+            ) : (
+              <>
+                <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                  <span style={{ width: 9, height: 9, borderRadius: 2, background: "#b48cf2" }} />
+                  New vs 12m
+                </span>
+                <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                  <span style={{ width: 9, height: 9, borderRadius: 2, background: "#5da9e9" }} />
+                  12m Core Staples
+                </span>
+              </>
+            )}
+          </div>
+
+          <div style={{ height: 240, width: "100%", marginTop: "auto" }}>
             <ResponsiveContainer>
               <BarChart data={turnover}>
                 <CartesianGrid stroke={CHART_GRID_STROKE} vertical={false} />
@@ -291,7 +343,6 @@ export const LiveSpotifyHabits: React.FC<LiveSpotifyHabitsProps> = ({
                   itemStyle={CHART_TOOLTIP_ITEM_STYLE}
                   labelStyle={CHART_TOOLTIP_LABEL_STYLE}
                 />
-                <Legend wrapperStyle={{ fontSize: 11.5 }} />
                 {turnoverView === "export" ? (
                   <>
                     <Bar dataKey="new_since_export" name="New Since Export" stackId="a" fill="#34c77b" />
@@ -320,7 +371,7 @@ export const LiveSpotifyHabits: React.FC<LiveSpotifyHabitsProps> = ({
           </div>
         </div>
 
-        <div className="card">
+        <div className="card" style={{ display: "flex", flexDirection: "column" }}>
           <div className="card-header">
             <div>
               <h3 className="card-title">
@@ -333,7 +384,7 @@ export const LiveSpotifyHabits: React.FC<LiveSpotifyHabitsProps> = ({
               </p>
             </div>
           </div>
-          <div style={{ height: 240, width: "100%" }}>
+          <div style={{ height: 240, width: "100%", marginTop: "auto" }}>
             <ResponsiveContainer>
               <BarChart data={trackLength?.distribution || []}>
                 <CartesianGrid stroke={CHART_GRID_STROKE} vertical={false} />
@@ -396,24 +447,20 @@ export const LiveSpotifyHabits: React.FC<LiveSpotifyHabitsProps> = ({
                             onInspect({ type: "artist", key: a.entity_key! });
                           }}
                         >
-                          {a.image_url ? (
-                            <img src={a.image_url} alt={a.name} className="thumb" style={{ borderRadius: "50%" }} />
-                          ) : (
-                            <div className="thumb-placeholder" style={{ borderRadius: "50%" }}>
-                              {a.name.slice(0, 1).toUpperCase()}
-                            </div>
-                          )}
+                          <ArtworkImg
+                            src={a.image_url}
+                            fallbackLabel={a.name}
+                            style={{ borderRadius: "50%" }}
+                          />
                           <span style={{ fontWeight: 500 }}>{a.name}</span>
                         </button>
                       ) : (
                         <div style={{ display: "flex", alignItems: "center", gap: 9 }}>
-                          {a.image_url ? (
-                            <img src={a.image_url} alt={a.name} className="thumb" style={{ borderRadius: "50%" }} />
-                          ) : (
-                            <div className="thumb-placeholder" style={{ borderRadius: "50%" }}>
-                              {a.name.slice(0, 1).toUpperCase()}
-                            </div>
-                          )}
+                          <ArtworkImg
+                            src={a.image_url}
+                            fallbackLabel={a.name}
+                            style={{ borderRadius: "50%" }}
+                          />
                           <span style={{ fontWeight: 500 }}>{a.name}</span>
                         </div>
                       )}
@@ -496,24 +543,20 @@ export const LiveSpotifyHabits: React.FC<LiveSpotifyHabitsProps> = ({
                             onInspect({ type: "artist", key: a.entity_key! });
                           }}
                         >
-                          {a.image_url ? (
-                            <img src={a.image_url} alt={a.name} className="thumb" style={{ borderRadius: "50%" }} />
-                          ) : (
-                            <div className="thumb-placeholder" style={{ borderRadius: "50%" }}>
-                              {a.name.slice(0, 1).toUpperCase()}
-                            </div>
-                          )}
+                          <ArtworkImg
+                            src={a.image_url}
+                            fallbackLabel={a.name}
+                            style={{ borderRadius: "50%" }}
+                          />
                           <span style={{ fontWeight: 500 }}>{a.name}</span>
                         </button>
                       ) : (
                         <div style={{ display: "flex", alignItems: "center", gap: 9 }}>
-                          {a.image_url ? (
-                            <img src={a.image_url} alt={a.name} className="thumb" style={{ borderRadius: "50%" }} />
-                          ) : (
-                            <div className="thumb-placeholder" style={{ borderRadius: "50%" }}>
-                              {a.name.slice(0, 1).toUpperCase()}
-                            </div>
-                          )}
+                          <ArtworkImg
+                            src={a.image_url}
+                            fallbackLabel={a.name}
+                            style={{ borderRadius: "50%" }}
+                          />
                           <span style={{ fontWeight: 500 }}>{a.name}</span>
                         </div>
                       )}
@@ -637,6 +680,8 @@ export const LiveSpotifyHabits: React.FC<LiveSpotifyHabitsProps> = ({
               No saved tracks returned (reconnect Spotify if you want to grant library read access).
             </div>
           )}
+        </div>
+      </div>
         </div>
       </div>
     </div>

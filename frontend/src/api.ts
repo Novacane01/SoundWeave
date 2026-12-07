@@ -571,10 +571,11 @@ const liveApi = {
   },
 
   startEnrichment: (body: {
-    dataset_id: number;
+    dataset_id: number | null;
     providers: string[];
     max_artists: number;
     max_tracks: number;
+    retry_untagged?: boolean;
   }) =>
     fetchJson<EnrichmentStatus>("/api/enrichment/start", {
       method: "POST",

@@ -23,6 +23,8 @@ import {
   YAxis,
 } from "recharts";
 import { api } from "../api";
+import { ArtworkImg } from "./ArtworkImg";
+import { RefetchBar } from "./RefetchBar";
 import {
   CHART_AXIS_TICK,
   CHART_BAR_CURSOR,
@@ -145,14 +147,26 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
     }
   }, [entity, metric]);
 
+  const [loadedEntity, setLoadedEntity] = useState<"artists" | "tracks" | "albums">(entity);
+  const [debouncedMinPlays, setDebouncedMinPlays] = useState(minPlays);
+  const [debouncedSpanPenalty, setDebouncedSpanPenalty] = useState(spanPenalty);
+
+  useEffect(() => {
+    const t = window.setTimeout(() => {
+      setDebouncedMinPlays(minPlays);
+      setDebouncedSpanPenalty(spanPenalty);
+    }, 180);
+    return () => window.clearTimeout(t);
+  }, [minPlays, spanPenalty]);
+
   useEffect(() => {
     if (!isActive || showLiveSpotify || showEmptyLast12mFallback || !effectiveStaticFilters) return;
     const reqKey = JSON.stringify({
       effectiveStaticFilters,
       entity,
       metric,
-      spanPenalty,
-      minPlays,
+      spanPenalty: debouncedSpanPenalty,
+      minPlays: debouncedMinPlays,
       cacheEpoch,
       retryNonce,
     });
@@ -165,13 +179,14 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
       .getRankings(effectiveStaticFilters, {
         entity,
         metric,
-        spanPenalty,
-        minPlays,
+        spanPenalty: debouncedSpanPenalty,
+        minPlays: debouncedMinPlays,
         limit: 40,
       })
       .then((res) => {
         if (active) {
           setRankings(res);
+          setLoadedEntity(entity);
           lastRankingsKeyRef.current = reqKey;
         }
       })
@@ -188,8 +203,8 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
     effectiveStaticFilters,
     entity,
     metric,
-    spanPenalty,
-    minPlays,
+    debouncedSpanPenalty,
+    debouncedMinPlays,
     isActive,
     showLiveSpotify,
     showEmptyLast12mFallback,
@@ -291,6 +306,13 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
         </div>
       )}
 
+      <div className="refetch-surface" style={{ display: "flex", flexDirection: "column", gap: 18 }}>
+        <RefetchBar active={loadingOverview && Boolean(overview)} label="Updating overview stats" />
+        <div
+          className={loadingOverview && Boolean(overview) ? "content-updating" : undefined}
+          aria-busy={loadingOverview && Boolean(overview)}
+          style={{ display: "flex", flexDirection: "column", gap: 18 }}
+        >
       {k && (
         <div className="kpi-grid">
           <div className="kpi-card">
@@ -577,6 +599,8 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
         onInspect={onInspect}
         onGoToEnrichment={onGoToEnrichment}
       />
+        </div>
+      </div>
 
       {/* Smart Rankings Table */}
       <div className="card">
@@ -698,7 +722,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
 
           {rankings && (
             <span className="mono" style={{ marginLeft: "auto", color: "var(--text-muted)" }}>
-              {rankings.total_candidates.toLocaleString()} qualifying {entity}
+              {rankings.total_candidates.toLocaleString()} qualifying {loadedEntity}
             </span>
           )}
         </div>
@@ -713,17 +737,21 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
         ) : loadingRankings && !rankings ? (
           <div className="loading-state">Computing rankings…</div>
         ) : (
-          <div className="table-scroll">
-            <table className="data-table">
+          <div className="table-scroll refetch-surface">
+            <RefetchBar active={loadingRankings && Boolean(rankings)} label="Updating rankings" />
+            <table
+              className={`data-table${loadingRankings && Boolean(rankings) ? " content-updating" : ""}`}
+              aria-busy={loadingRankings && Boolean(rankings)}
+            >
               <thead>
                 <tr>
                   <th style={{ width: 38 }}>#</th>
-                  <th>{entity === "artists" ? "Artist" : entity === "albums" ? "Album" : "Track"}</th>
+                  <th>{loadedEntity === "artists" ? "Artist" : loadedEntity === "albums" ? "Album" : "Track"}</th>
                   <th>Genre</th>
                   <th style={{ textAlign: "end" }}>Score</th>
                   <th style={{ textAlign: "end" }}>Plays</th>
                   <th style={{ textAlign: "end" }}>Hours</th>
-                  {entity !== "tracks" && <th style={{ textAlign: "end" }}>Tracks</th>}
+                  {loadedEntity !== "tracks" && <th style={{ textAlign: "end" }}>Tracks</th>}
                   <th style={{ textAlign: "end" }}>Span</th>
                   <th style={{ textAlign: "end" }}>Skip %</th>
                 </tr>
@@ -731,14 +759,14 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
               <tbody>
                 {(rankings?.items || []).length === 0 ? (
                   <tr>
-                    <td colSpan={entity === "tracks" ? 8 : 9} style={{ textAlign: "center", padding: "24px 12px", color: "var(--ink-muted)" }}>
-                      No qualifying {entity} match the current filters. Lower Min plays or adjust the global date/genre filter.
+                    <td colSpan={loadedEntity === "tracks" ? 8 : 9} style={{ textAlign: "center", padding: "24px 12px", color: "var(--ink-muted)" }}>
+                      No qualifying {loadedEntity} match the current filters. Lower Min plays or adjust the global date/genre filter.
                     </td>
                   </tr>
                 ) : (rankings?.items || []).map((item, idx) => {
                   const inspectEntity = () =>
                     onInspect({
-                      type: entity === "artists" ? "artist" : entity === "albums" ? "album" : "track",
+                      type: loadedEntity === "artists" ? "artist" : loadedEntity === "albums" ? "album" : "track",
                       key: item.key,
                     });
                   return (
@@ -759,11 +787,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                           inspectEntity();
                         }}
                       >
-                        {item.image_url ? (
-                          <img src={item.image_url} alt="" aria-hidden="true" className="thumb" />
-                        ) : (
-                          <div className="thumb-placeholder" aria-hidden="true">{item.name.slice(0, 1).toUpperCase()}</div>
-                        )}
+                        <ArtworkImg src={item.image_url} fallbackLabel={item.name} />
                         <div style={{ minWidth: 0 }}>
                           <div style={{ fontWeight: 500, color: "var(--ink-primary)" }}>{item.name}</div>
                           {item.subtitle && (
@@ -798,7 +822,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                     <td className="mono" style={{ textAlign: "right", color: "var(--text-secondary)" }}>
                       {item.hours}h
                     </td>
-                    {entity !== "tracks" && (
+                    {loadedEntity !== "tracks" && (
                       <td className="mono" style={{ textAlign: "right", color: "var(--text-secondary)" }}>
                         {item.unique_tracks}
                       </td>

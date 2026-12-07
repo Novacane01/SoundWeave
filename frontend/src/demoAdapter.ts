@@ -227,12 +227,82 @@ export function createDemoTransport(
         includeUnclassified: boolean;
       }
     ): Promise<GenreTimelineResponse> => {
-      return (
+      const base =
         snapshot.genre_timelines[`${opts.granularity}:${opts.level}:${opts.valueMode}`] ||
         snapshot.genre_timelines[`${opts.granularity}:broad:${opts.valueMode}`] ||
         snapshot.genre_timelines["quarter:broad:hours"] ||
-        Object.values(snapshot.genre_timelines)[0]
-      );
+        Object.values(snapshot.genre_timelines)[0];
+
+      if (opts.level === "subgenre" && opts.parentGenre && base) {
+        const parent = opts.parentGenre;
+        const allowedTags = new Set<string>();
+        for (const [tag, broad] of Object.entries(snapshot.taxonomy?.overrides?.tag_to_broad || {})) {
+          if (broad === parent) allowedTags.add(tag.toLowerCase());
+        }
+        // Build tag -> primary broad genre association from snapshot taxonomy artists
+        const tagCounts = new Map<string, Map<string, number>>();
+        for (const a of snapshot.taxonomy?.artists || []) {
+          const primary = a.primary_broad_genre;
+          if (!primary) continue;
+          for (const raw of a.raw_genres || []) {
+            const key = raw.toLowerCase();
+            const counts = tagCounts.get(key) || new Map<string, number>();
+            counts.set(primary, (counts.get(primary) || 0) + Math.max(1, a.plays || 1));
+            tagCounts.set(key, counts);
+          }
+        }
+        for (const [tagKey, counts] of tagCounts.entries()) {
+          let bestBroad = "";
+          let bestWeight = -1;
+          for (const [bg, w] of counts.entries()) {
+            if (w > bestWeight) {
+              bestWeight = w;
+              bestBroad = bg;
+            }
+          }
+          if (bestBroad === parent) allowedTags.add(tagKey);
+        }
+
+        const matchingSeries = base.series.filter(
+          (s) => s !== "Other" && s !== "Unclassified" && allowedTags.has(s.toLowerCase())
+        );
+        const matchingSet = new Set(matchingSeries);
+        const filteredSummaryRaw = base.summary.filter((item) => matchingSet.has(item.genre));
+        const sumTotal = filteredSummaryRaw.reduce((acc, item) => acc + (Number(item.value) || 0), 0);
+        const filteredSummary = filteredSummaryRaw.map((item) => ({
+          ...item,
+          share: sumTotal > 0 ? Math.round((item.value / sumTotal) * 10000) / 100 : 0,
+        }));
+
+        const filteredTimeline = base.timeline.map((row) => {
+          const next: { period: string; [key: string]: string | number } = { period: String(row.period) };
+          let rowSum = 0;
+          for (const g of matchingSeries) {
+            rowSum += Number(row[g] || 0);
+          }
+          for (const g of matchingSeries) {
+            const rawVal = Number(row[g] || 0);
+            next[g] =
+              opts.valueMode === "share"
+                ? rowSum > 0
+                  ? Math.round((rawVal / rowSum) * 10000) / 100
+                  : 0
+                : Math.round(rawVal * 100) / 100;
+          }
+          next._total = Math.round(rowSum * 100) / 100;
+          return next;
+        });
+
+        return {
+          ...base,
+          parent_genre: parent,
+          series: matchingSeries,
+          summary: filteredSummary,
+          timeline: filteredTimeline,
+        };
+      }
+
+      return base;
     },
 
     getHabits: async (_filters: GlobalFilters): Promise<HabitsResponse> => snapshot.habits,

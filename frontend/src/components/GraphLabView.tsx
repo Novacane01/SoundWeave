@@ -42,6 +42,7 @@ import {
   ZoomOut,
 } from "lucide-react";
 import { api } from "../api";
+import { RefetchBar } from "./RefetchBar";
 import { colorForCommunity, ensureReadableOnDark } from "../colors";
 import type {
   Dataset,
@@ -2110,6 +2111,7 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
           background: "radial-gradient(circle at 48% 42%, #1b1917 0%, #0e0d0c 100%)",
         }}
       >
+        <RefetchBar active={loading && Boolean(graphData)} label="Updating relationship graph" />
         <canvas
           ref={canvasRef}
           onPointerDown={handlePointerDown}
@@ -2308,6 +2310,11 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
                   </React.Fragment>
                 );
               })}
+              {loading && (
+                <span className="pill pill-emerald" style={{ marginLeft: 4 }}>
+                  Updating…
+                </span>
+              )}
             </div>
           ) : (
             <div style={{ display: "flex", alignItems: "center", gap: 6, pointerEvents: "none" }}>

@@ -294,3 +294,300 @@ def test_ephemeral_deezer_popularity_caches_in_memory_and_never_writes_sqlite(tm
     with db_mod.db_session() as conn:
         assert conn.execute("SELECT COUNT(*) FROM rtcache.rt_artist_metadata").fetchone()[0] == 0
 
+
+def test_enrichment_enriches_untagged_open_catalog_artist_by_mbid_and_uses_official_genres(tmp_path, monkeypatch):
+    seed_dir = tmp_path / "catalog"
+    seed_dir.mkdir()
+    seed_path = seed_dir / "open_catalog.db.gz"
+    _make_gzipped_catalog(
+        seed_path,
+        artists=[
+            {
+                "artist_key": "untagged catalog band",
+                "mbid": "mbid-untagged-1",
+                "artist_name": "Untagged Catalog Band",
+                "raw_genres": [],
+                "broad_genres": [],
+                "primary_broad_genre": None,
+                "popularity": 45,
+                "lb_listeners": 500,
+            }
+        ],
+    )
+    _configure_three_tier_paths(tmp_path, monkeypatch, seed_path=seed_path)
+    db_mod.init_db()
+
+    ds = ingest_mod.ingest_json_streams(
+        "Export",
+        [
+            (
+                "Streaming_History_Audio_2025.json",
+                json.dumps(
+                    [
+                        {
+                            "ts": "2025-01-01T10:00:00Z",
+                            "ms_played": 200_000,
+                            "master_metadata_track_name": "Track One",
+                            "master_metadata_album_artist_name": "Untagged Catalog Band",
+                            "master_metadata_album_album_name": "LP",
+                            "spotify_track_uri": "spotify:track:ucb1",
+                        }
+                    ]
+                ).encode("utf-8"),
+            )
+        ],
+    )
+
+    requested_urls: list[str] = []
+
+    def fake_handler(request: httpx.Request) -> httpx.Response:
+        url_str = str(request.url)
+        requested_urls.append(url_str)
+        if "musicbrainz.org/ws/2/artist/mbid-untagged-1" in url_str:
+            assert "genres" in url_str
+            return httpx.Response(
+                200,
+                json={
+                    "id": "mbid-untagged-1",
+                    "name": "Untagged Catalog Band",
+                    "genres": [{"name": "post-hardcore", "count": 9}],
+                    "tags": [],
+                },
+            )
+        return httpx.Response(404)
+
+    transport = httpx.MockTransport(fake_handler)
+    real_client_cls = httpx.Client
+    monkeypatch.setattr(
+        enrichment_mod.httpx,
+        "Client",
+        lambda *a, **kw: real_client_cls(*a, **{**kw, "transport": transport}),
+    )
+    monkeypatch.setattr(enrichment_mod.time, "sleep", lambda _s: None)
+
+    mgr = enrichment_mod.EnrichmentManager()
+    mgr._run_worker(dataset_id=ds["id"], providers=["musicbrainz"], max_artists=10, max_tracks=0)
+
+    assert any("musicbrainz.org/ws/2/artist/mbid-untagged-1" in u for u in requested_urls)
+    with db_mod.db_session() as conn:
+        row = conn.execute(
+            "SELECT primary_broad_genre, raw_genres_json FROM rtcache.rt_artist_metadata WHERE artist_key = 'untagged catalog band'"
+        ).fetchone()
+        assert row is not None
+        assert row["primary_broad_genre"] == "Punk & Post-Punk"
+        assert "post-hardcore" in json.loads(row["raw_genres_json"])
+
+
+def test_enrichment_prioritizes_live_artists_uses_lastfm_fallback_and_retries_untagged(tmp_path, monkeypatch):
+    _configure_three_tier_paths(tmp_path, monkeypatch)
+    db_mod.init_db()
+
+    # Export has an artist with 5 plays
+    ds = ingest_mod.ingest_json_streams(
+        "Export",
+        [
+            (
+                "Streaming_History_Audio_2025.json",
+                json.dumps(
+                    [
+                        {
+                            "ts": f"2025-01-0{i}T10:00:00Z",
+                            "ms_played": 200_000,
+                            "master_metadata_track_name": f"Track {i}",
+                            "master_metadata_album_artist_name": "Export Band",
+                            "master_metadata_album_album_name": "LP",
+                            "spotify_track_uri": f"spotify:track:exp{i}",
+                        }
+                        for i in range(1, 6)
+                    ]
+                ).encode("utf-8"),
+            )
+        ],
+    )
+
+    # Live Spotify cache has a brand-new artist not in the static export
+    with db_mod.db_session() as conn:
+        conn.execute(
+            """
+            INSERT INTO spotify_live_cache (cache_key, spotify_user_id, payload_json, fetched_at)
+            VALUES ('snapshot', 'user-1', ?, 1700000000)
+            """,
+            (
+                json.dumps(
+                    {
+                        "top_artists": {
+                            "short_term": [
+                                {"id": "sp1", "name": "Live Only Artist", "genres": []},
+                            ],
+                            "medium_term": [],
+                            "long_term": [],
+                        }
+                    }
+                ),
+            ),
+        )
+
+    order_queried: list[str] = []
+    lastfm_enabled = False
+
+    def fake_handler(request: httpx.Request) -> httpx.Response:
+        url_str = str(request.url)
+        if "musicbrainz.org/ws/2/artist/" in url_str:
+            q = request.url.params.get("query", "")
+            if "Live Only Artist" in q:
+                order_queried.append("Live Only Artist")
+                return httpx.Response(200, json={"artists": [{"id": "mb-live-1", "name": "Live Only Artist", "score": 100, "tags": []}]})
+            if "mb-live-1" in url_str:
+                return httpx.Response(200, json={"id": "mb-live-1", "name": "Live Only Artist", "genres": [], "tags": []})
+            if "Export Band" in q:
+                order_queried.append("Export Band")
+                return httpx.Response(200, json={"artists": [{"id": "mb-exp-1", "name": "Export Band", "score": 100, "tags": [{"name": "shoegaze", "count": 5}]}]})
+        if "ws.audioscrobbler.com" in url_str:
+            assert lastfm_enabled
+            return httpx.Response(
+                200,
+                json={
+                    "toptags": {
+                        "tag": [
+                            {"name": "Live Only Artist", "count": 100},  # self-tag noise
+                            {"name": "seen live", "count": 90},          # noise tag
+                            {"name": "math rock", "count": 75},
+                            {"name": "midwest emo", "count": 40},
+                        ]
+                    }
+                },
+            )
+        return httpx.Response(404)
+
+    transport = httpx.MockTransport(fake_handler)
+    real_client_cls = httpx.Client
+    monkeypatch.setattr(
+        enrichment_mod.httpx,
+        "Client",
+        lambda *a, **kw: real_client_cls(*a, **{**kw, "transport": transport}),
+    )
+    monkeypatch.setattr(enrichment_mod.time, "sleep", lambda _s: None)
+
+    mgr = enrichment_mod.EnrichmentManager()
+    # Run 1 (max_artists=1, no Last.fm key yet): Live Only Artist MUST be queried BEFORE Export Band
+    mgr._run_worker(dataset_id=ds["id"], providers=["musicbrainz"], max_artists=1, max_tracks=0)
+    assert order_queried == ["Live Only Artist"]
+
+    # Run 2 (retry_untagged=False): Live Only Artist was already attempted, so Run 2 advances to Export Band
+    mgr._run_worker(dataset_id=ds["id"], providers=["musicbrainz"], max_artists=1, max_tracks=0, retry_untagged=False)
+    assert order_queried == ["Live Only Artist", "Export Band"]
+
+    # Now user adds a Last.fm API key and checks "Retry untagged artists"
+    enrichment_mod.save_settings({"lastfm_api_key": "test-lfm-key"})
+    lastfm_enabled = True
+    mgr._run_worker(dataset_id=ds["id"], providers=["musicbrainz"], max_artists=5, max_tracks=0, retry_untagged=True)
+
+    with db_mod.db_session() as conn:
+        row = conn.execute(
+            "SELECT primary_broad_genre, raw_genres_json, source FROM rtcache.rt_artist_metadata WHERE artist_key = 'live only artist'"
+        ).fetchone()
+        assert row is not None
+        assert row["primary_broad_genre"] in ("Experimental & Avant-Garde", "Punk & Post-Punk")
+        raws = json.loads(row["raw_genres_json"])
+        assert "math rock" in raws
+        assert "seen live" not in raws
+        assert "lastfm" in (row["source"] or "")
+
+
+def test_enrichment_prefers_tagged_homonym_retries_503_and_allows_zero_max_tracks(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    from app.main import app
+
+    _configure_three_tier_paths(tmp_path, monkeypatch)
+    db_mod.init_db()
+
+    ds = ingest_mod.ingest_json_streams(
+        "Export",
+        [
+            (
+                "Streaming_History_Audio_2025.json",
+                json.dumps(
+                    [
+                        {
+                            "ts": "2025-01-01T10:00:00Z",
+                            "ms_played": 200_000,
+                            "master_metadata_track_name": "Song A",
+                            "master_metadata_album_artist_name": 'Band: "Echo"',
+                            "master_metadata_album_album_name": "LP",
+                            "spotify_track_uri": "spotify:track:be1",
+                        }
+                    ]
+                ).encode("utf-8"),
+            )
+        ],
+    )
+
+    mb_attempts = 0
+
+    def fake_handler(request: httpx.Request) -> httpx.Response:
+        nonlocal mb_attempts
+        url_str = str(request.url)
+        if "musicbrainz.org/ws/2/artist/" in url_str:
+            mb_attempts += 1
+            if mb_attempts == 1:
+                return httpx.Response(503)
+            return httpx.Response(
+                200,
+                json={
+                    "artists": [
+                        # Obscure homonym first with 0 tags
+                        {"id": "mb-wrong", "name": 'Band: "Echo"', "score": 100, "tags": []},
+                        # Actual band second with tags
+                        {
+                            "id": "mb-right",
+                            "name": 'Band: "Echo"',
+                            "score": 100,
+                            "tags": [{"name": "dream pop", "count": 8}],
+                        },
+                    ]
+                },
+            )
+        if "musicbrainz.org/ws/2/recording" in url_str:
+            raise AssertionError("Stage 3 should NOT run when max_tracks=0")
+        return httpx.Response(404)
+
+    transport = httpx.MockTransport(fake_handler)
+    real_client_cls = httpx.Client
+    monkeypatch.setattr(
+        enrichment_mod.httpx,
+        "Client",
+        lambda *a, **kw: real_client_cls(*a, **{**kw, "transport": transport}),
+    )
+    monkeypatch.setattr(enrichment_mod.time, "sleep", lambda _s: None)
+
+    # Verify API route preserves max_tracks=0 instead of clamping to 50
+    captured_args = {}
+    orig_start = enrichment_mod.enrichment_manager.start
+
+    def spy_start(**kw):
+        captured_args.update(kw)
+        return enrichment_mod.enrichment_manager.status()
+
+    monkeypatch.setattr(enrichment_mod.enrichment_manager, "start", spy_start)
+    client = TestClient(app)
+    resp = client.post(
+        "/api/enrichment/start",
+        json={"dataset_id": ds["id"], "providers": ["musicbrainz"], "max_artists": 50, "max_tracks": 0, "retry_untagged": True},
+    )
+    assert resp.status_code == 200
+    assert captured_args["max_tracks"] == 0
+    assert captured_args["retry_untagged"] is True
+    monkeypatch.setattr(enrichment_mod.enrichment_manager, "start", orig_start)
+
+    mgr = enrichment_mod.EnrichmentManager()
+    mgr._run_worker(dataset_id=ds["id"], providers=["musicbrainz"], max_artists=10, max_tracks=0)
+    assert mb_attempts == 2
+    with db_mod.db_session() as conn:
+        row = conn.execute(
+            "SELECT mbid, primary_broad_genre FROM rtcache.rt_artist_metadata WHERE artist_key = ?",
+            ('band: "echo"',),
+        ).fetchone()
+        assert row is not None
+        assert row["mbid"] == "mb-right"
+        assert row["primary_broad_genre"] == "Indie & Alternative"
+

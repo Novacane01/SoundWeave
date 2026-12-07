@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { Activity, ArrowDownRight, ArrowLeft, ArrowUpRight, RefreshCw, Sparkles } from "lucide-react";
+import { Activity, ArrowDownRight, ArrowUpRight, RefreshCw, Sparkles, X } from "lucide-react";
 import {
   Area,
   AreaChart,
@@ -10,6 +10,7 @@ import {
   YAxis,
 } from "recharts";
 import { api } from "../api";
+import { RefetchBar } from "./RefetchBar";
 import { CHART_AXIS_TICK, CHART_GRID_STROKE, CHART_TOOLTIP_STYLE, colorForGenre } from "../colors";
 import type {
   Dataset,
@@ -67,9 +68,16 @@ export const GenreTimelineView: React.FC<GenreTimelineViewProps> = ({
   const [parentGenre, setParentGenre] = useState<string>("");
   const [chartStyle, setChartStyle] = useState<"stream" | "stacked" | "share">("stream");
   const [topN, setTopN] = useState<number>(10);
+  const [debouncedTopN, setDebouncedTopN] = useState<number>(10);
   const [includeUnclassified, setIncludeUnclassified] = useState<boolean>(false);
 
   const lastKeyRef = useRef<string>("");
+  const liveReqIdRef = useRef(0);
+
+  useEffect(() => {
+    const t = window.setTimeout(() => setDebouncedTopN(topN), 180);
+    return () => window.clearTimeout(t);
+  }, [topN]);
 
   const resolved = useResolvedScope(
     filters,
@@ -82,6 +90,7 @@ export const GenreTimelineView: React.FC<GenreTimelineViewProps> = ({
 
   const fetchLiveGenres = useCallback(
     async (forceRefresh = false) => {
+      const reqId = ++liveReqIdRef.current;
       if (forceRefresh) {
         setSyncingLive(true);
       } else {
@@ -92,20 +101,24 @@ export const GenreTimelineView: React.FC<GenreTimelineViewProps> = ({
         const res = await api.getSpotifyLiveGenres({
           level,
           parentGenre: level === "subgenre" && parentGenre ? parentGenre : undefined,
-          topN,
+          topN: debouncedTopN,
           valueMode: chartStyle === "share" ? "share" : "score",
           includeUnclassified,
           refresh: forceRefresh,
         });
+        if (reqId !== liveReqIdRef.current) return;
         setLiveData(res);
       } catch (err: unknown) {
+        if (reqId !== liveReqIdRef.current) return;
         setError(err instanceof Error ? err.message : "Unable to load live genre evolution.");
       } finally {
-        setLoading(false);
-        setSyncingLive(false);
+        if (reqId === liveReqIdRef.current) {
+          setLoading(false);
+          setSyncingLive(false);
+        }
       }
     },
-    [level, parentGenre, topN, chartStyle, includeUnclassified]
+    [level, parentGenre, debouncedTopN, chartStyle, includeUnclassified]
   );
 
   // Fetch static genre timeline
@@ -118,7 +131,7 @@ export const GenreTimelineView: React.FC<GenreTimelineViewProps> = ({
       granularity,
       level,
       parentGenre: resolvedParent,
-      topN,
+      topN: debouncedTopN,
       valueMode,
       includeUnclassified,
       cacheEpoch,
@@ -134,7 +147,7 @@ export const GenreTimelineView: React.FC<GenreTimelineViewProps> = ({
         granularity,
         level,
         parentGenre: resolvedParent,
-        topN,
+        topN: debouncedTopN,
         valueMode,
         includeUnclassified,
       })
@@ -159,7 +172,7 @@ export const GenreTimelineView: React.FC<GenreTimelineViewProps> = ({
     level,
     parentGenre,
     chartStyle,
-    topN,
+    debouncedTopN,
     includeUnclassified,
     isActive,
     showLiveSpotify,
@@ -321,24 +334,40 @@ export const GenreTimelineView: React.FC<GenreTimelineViewProps> = ({
             </h3>
             <p className="card-sub">
               {showLiveSpotify
-                ? "Rank-weighted genre share across Spotify's Last 12 Months, Last 6 Months, and Last 4 Weeks windows"
+                ? level === "subgenre" && parentGenre
+                  ? `Rank-weighted subgenre share inside ${parentGenre} across Spotify's Last 12 Months, 6 Months, and 4 Weeks windows`
+                  : "Rank-weighted genre share across Spotify's Last 12 Months, Last 6 Months, and Last 4 Weeks windows"
                 : level === "broad"
-                ? "Click any genre chip below to drill down into its subgenres over time"
-                : "Showing granular tags rolled up under your selected genre"}
+                ? "Click any broad genre chip below to drill down into its subgenres over time"
+                : parentGenre
+                ? `Showing granular subgenres belonging to ${parentGenre}`
+                : "Showing top granular subgenre tags across your listening history"}
             </p>
           </div>
 
           <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
             {level === "subgenre" && parentGenre && (
-              <button
-                className="btn"
-                onClick={() => {
-                  setParentGenre("");
-                  setLevel("broad");
-                }}
-              >
-                <ArrowLeft size={13} /> Back to Broad Genres
-              </button>
+              <HoverTooltip content="Clear broad genre filter and view all subgenres">
+                <button
+                  type="button"
+                  className="pill"
+                  onClick={() => setParentGenre("")}
+                  style={{
+                    cursor: "pointer",
+                    background: "var(--accent-soft)",
+                    borderColor: "var(--accent-border)",
+                    color: "var(--text-primary)",
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: 6,
+                    padding: "5px 10px",
+                    fontWeight: 500,
+                  }}
+                >
+                  <span>Inside: {parentGenre}</span>
+                  <X size={12} aria-hidden="true" />
+                </button>
+              </HoverTooltip>
             )}
 
             <div className="seg-control">
@@ -356,7 +385,10 @@ export const GenreTimelineView: React.FC<GenreTimelineViewProps> = ({
               <HoverTooltip content="Show granular subgenre tags (e.g., shoegaze, math rock). Each artist's weight is split evenly across their top 2 tags.">
                 <button
                   className={`seg-btn ${level === "subgenre" ? "active" : ""}`}
-                  onClick={() => setLevel("subgenre")}
+                  onClick={() => {
+                    setLevel("subgenre");
+                    setParentGenre("");
+                  }}
                 >
                   Subgenres
                 </button>
@@ -466,7 +498,13 @@ export const GenreTimelineView: React.FC<GenreTimelineViewProps> = ({
             </button>
           </div>
         ) : (
-          <div style={{ height: 420, width: "100%" }}>
+          <div className="refetch-surface" style={{ height: 420, width: "100%" }}>
+            <RefetchBar active={(loading || syncingLive) && hasData} label="Updating genre evolution" />
+            <div
+              className={(loading || syncingLive) && hasData ? "content-updating" : undefined}
+              aria-busy={(loading || syncingLive) && hasData}
+              style={{ height: "100%", width: "100%" }}
+            >
             <ResponsiveContainer>
               <AreaChart
                 data={activeTimeline}
@@ -504,17 +542,25 @@ export const GenreTimelineView: React.FC<GenreTimelineViewProps> = ({
                 })}
               </AreaChart>
             </ResponsiveContainer>
+            </div>
           </div>
         )}
       </div>
 
       {/* Interactive Genre Breakdown Chips */}
       {hasData && (
-        <div className="card">
+        <div
+          className={`card${(loading || syncingLive) && hasData ? " content-updating" : ""}`}
+          aria-busy={(loading || syncingLive) && hasData}
+        >
           <div className="card-header">
             <div>
               <h3 className="card-title">
-                {level === "broad" ? "Broad Genre Share (Click to Drill Down)" : "Top Subgenres"}
+                {level === "broad"
+                  ? "Broad Genre Share (Click to Drill Down)"
+                  : parentGenre
+                  ? `Top Subgenres inside ${parentGenre}`
+                  : "Top Subgenres"}
               </h3>
               <p className="card-sub">
                 {showLiveSpotify
@@ -535,13 +581,16 @@ export const GenreTimelineView: React.FC<GenreTimelineViewProps> = ({
                       key={item.genre}
                       type="button"
                       onClick={() => drillIntoBroad(item.genre)}
-                      disabled={!(level === "broad" && item.genre !== "Other")}
+                      disabled={!(level === "broad" && item.genre !== "Other" && item.genre !== "Unclassified")}
                       style={{
                         padding: "11px 13px",
                         borderRadius: 10,
                         background: "rgba(245, 241, 234, 0.025)",
                         border: `1px solid ${col}44`,
-                        cursor: level === "broad" && item.genre !== "Other" ? "pointer" : "default",
+                        cursor:
+                          level === "broad" && item.genre !== "Other" && item.genre !== "Unclassified"
+                            ? "pointer"
+                            : "default",
                         display: "flex",
                         flexDirection: "column",
                         gap: 6,

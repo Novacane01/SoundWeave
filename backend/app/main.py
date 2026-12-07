@@ -25,7 +25,7 @@ from .analytics import (
     hydrate_overview_deezer_popularity,
     search_entities,
 )
-from .artwork import resolve_artwork_url
+from .artwork import resolve_artwork_with_meta
 from .audio_preview import get_graph_audio_preview
 from .cache import analytics_cache
 from .db import am_expr, artist_meta_joins, db_session, init_db
@@ -663,9 +663,10 @@ def api_artwork_image(
     name: str = Query(..., min_length=1),
     artist: str = Query(""),
 ) -> Response:
-    url = resolve_artwork_url(entity_type=type, name=name, artist=artist)
+    url, definitive = resolve_artwork_with_meta(entity_type=type, name=name, artist=artist)
     if not url:
-        return Response(status_code=404, headers={"Cache-Control": "public, max-age=300"})
+        cache_header = "public, max-age=300" if definitive else "no-store"
+        return Response(status_code=404, headers={"Cache-Control": cache_header})
     return RedirectResponse(
         url=url,
         status_code=302,
@@ -682,10 +683,11 @@ class SettingsUpdate(BaseModel):
 
 
 class EnrichmentStartRequest(BaseModel):
-    dataset_id: int
+    dataset_id: Optional[int] = None
     providers: List[str] = ["musicbrainz", "listenbrainz"]
     max_artists: int = 120
     max_tracks: int = 300
+    retry_untagged: bool = False
 
 
 @app.get("/api/settings")
@@ -715,7 +717,8 @@ def api_enrichment_start(body: EnrichmentStartRequest) -> Dict[str, Any]:
         dataset_id=body.dataset_id,
         providers=body.providers,
         max_artists=max(10, min(2000, body.max_artists)),
-        max_tracks=max(50, min(5000, body.max_tracks)),
+        max_tracks=max(0, min(5000, body.max_tracks)),
+        retry_untagged=bool(body.retry_untagged),
     )
 
 

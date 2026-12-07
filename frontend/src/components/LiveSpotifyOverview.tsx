@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
   ArrowDownRight,
@@ -27,6 +27,8 @@ import {
   YAxis,
 } from "recharts";
 import { api } from "../api";
+import { ArtworkImg } from "./ArtworkImg";
+import { RefetchBar } from "./RefetchBar";
 import {
   CHART_AXIS_TICK,
   CHART_BAR_CURSOR,
@@ -186,9 +188,11 @@ export const LiveSpotifyOverview: React.FC<LiveSpotifyOverviewProps> = ({
   const [rightChart, setRightChart] = useState<"decades" | "popularity">("decades");
   const [genreFilter, setGenreFilter] = useState<string>("");
   const [searchQuery, setSearchQuery] = useState<string>("");
+  const reqIdRef = useRef(0);
 
   const fetchLive = useCallback(
     async (forceRefresh = false) => {
+      const reqId = ++reqIdRef.current;
       if (forceRefresh) {
         setSyncing(true);
       } else {
@@ -197,12 +201,16 @@ export const LiveSpotifyOverview: React.FC<LiveSpotifyOverviewProps> = ({
       setError(null);
       try {
         const res = await api.getSpotifyLiveOverview(timeRange, datasetId, forceRefresh);
+        if (reqId !== reqIdRef.current) return;
         setData(res);
       } catch (err: unknown) {
+        if (reqId !== reqIdRef.current) return;
         setError(err instanceof Error ? err.message : "Could not fetch live Spotify data.");
       } finally {
-        setLoading(false);
-        setSyncing(false);
+        if (reqId === reqIdRef.current) {
+          setLoading(false);
+          setSyncing(false);
+        }
       }
     },
     [timeRange, datasetId]
@@ -368,12 +376,19 @@ export const LiveSpotifyOverview: React.FC<LiveSpotifyOverviewProps> = ({
         </div>
       )}
 
-      {/* KPI Row */}
+      {/* KPI Row + Charts + Table */}
+      <div className="refetch-surface" style={{ display: "flex", flexDirection: "column", gap: 18 }}>
+        <RefetchBar active={loading || syncing} label="Updating live rankings" />
+        <div
+          className={loading || syncing ? "content-updating" : undefined}
+          aria-busy={loading || syncing}
+          style={{ display: "flex", flexDirection: "column", gap: 18 }}
+        >
       {k && (
         <div className="kpi-grid" style={{ marginBottom: 0 }}>
           <div className="kpi-card">
             <div className="kpi-label">
-              Top Genre ({TIME_WINDOWS.find((w) => w.id === timeRange)?.short}) <Sparkles size={13} color="var(--accent)" />
+              Top Genre ({TIME_WINDOWS.find((w) => w.id === (data?.time_range || timeRange))?.short}) <Sparkles size={13} color="var(--accent)" />
             </div>
             <div className="kpi-value" style={{ fontSize: k.top_genre && k.top_genre.length > 14 ? 17 : 20 }}>
               {k.top_genre || "Untagged"}
@@ -662,7 +677,7 @@ export const LiveSpotifyOverview: React.FC<LiveSpotifyOverviewProps> = ({
               <thead>
                 <tr>
                   <th style={{ width: 38 }}>#</th>
-                  <th style={{ width: 78 }}>{timeRange === "long_term" ? "4w Pulse" : "vs 12m"}</th>
+                  <th style={{ width: 78 }}>{(data?.time_range || timeRange) === "long_term" ? "4w Pulse" : "vs 12m"}</th>
                   <th>Artist</th>
                   <th>Genre</th>
                   <th style={{ textAlign: "right" }}>Popularity</th>
@@ -695,13 +710,11 @@ export const LiveSpotifyOverview: React.FC<LiveSpotifyOverviewProps> = ({
                             onInspect({ type: "artist", key: a.entity_key! });
                           }}
                         >
-                          {a.image_url ? (
-                            <img src={a.image_url} alt={a.name} className="thumb" style={{ borderRadius: "50%" }} />
-                          ) : (
-                            <div className="thumb-placeholder" style={{ borderRadius: "50%" }}>
-                              {a.name.slice(0, 1).toUpperCase()}
-                            </div>
-                          )}
+                          <ArtworkImg
+                            src={a.image_url}
+                            fallbackLabel={a.name}
+                            style={{ borderRadius: "50%" }}
+                          />
                           <div style={{ minWidth: 0 }}>
                             <div style={{ fontWeight: 500, color: "var(--ink-primary)" }}>{a.name}</div>
                             {a.subtitle && (
@@ -711,13 +724,11 @@ export const LiveSpotifyOverview: React.FC<LiveSpotifyOverviewProps> = ({
                         </button>
                       ) : (
                         <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                          {a.image_url ? (
-                            <img src={a.image_url} alt={a.name} className="thumb" style={{ borderRadius: "50%" }} />
-                          ) : (
-                            <div className="thumb-placeholder" style={{ borderRadius: "50%" }}>
-                              {a.name.slice(0, 1).toUpperCase()}
-                            </div>
-                          )}
+                          <ArtworkImg
+                            src={a.image_url}
+                            fallbackLabel={a.name}
+                            style={{ borderRadius: "50%" }}
+                          />
                           <div style={{ minWidth: 0 }}>
                             <div style={{ fontWeight: 500, color: "var(--ink-primary)" }}>{a.name}</div>
                             {a.subtitle && (
@@ -791,7 +802,7 @@ export const LiveSpotifyOverview: React.FC<LiveSpotifyOverviewProps> = ({
               <thead>
                 <tr>
                   <th style={{ width: 38 }}>#</th>
-                  <th style={{ width: 78 }}>{timeRange === "long_term" ? "4w Pulse" : "vs 12m"}</th>
+                  <th style={{ width: 78 }}>{(data?.time_range || timeRange) === "long_term" ? "4w Pulse" : "vs 12m"}</th>
                   <th>Track</th>
                   <th>Genre</th>
                   <th style={{ textAlign: "right" }}>Year</th>
@@ -825,11 +836,7 @@ export const LiveSpotifyOverview: React.FC<LiveSpotifyOverviewProps> = ({
                             onInspect({ type: "track", key: t.entity_key! });
                           }}
                         >
-                          {t.image_url ? (
-                            <img src={t.image_url} alt={t.name} className="thumb" />
-                          ) : (
-                            <div className="thumb-placeholder">{t.name.slice(0, 1).toUpperCase()}</div>
-                          )}
+                          <ArtworkImg src={t.image_url} fallbackLabel={t.name} />
                           <div style={{ minWidth: 0 }}>
                             <div style={{ fontWeight: 500, color: "var(--ink-primary)" }}>{t.name}</div>
                             <div style={{ fontSize: 11.5, color: "var(--ink-muted)" }}>
@@ -839,11 +846,7 @@ export const LiveSpotifyOverview: React.FC<LiveSpotifyOverviewProps> = ({
                         </button>
                       ) : (
                         <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                          {t.image_url ? (
-                            <img src={t.image_url} alt={t.name} className="thumb" />
-                          ) : (
-                            <div className="thumb-placeholder">{t.name.slice(0, 1).toUpperCase()}</div>
-                          )}
+                          <ArtworkImg src={t.image_url} fallbackLabel={t.name} />
                           <div style={{ minWidth: 0 }}>
                             <div style={{ fontWeight: 500, color: "var(--ink-primary)" }}>{t.name}</div>
                             <div style={{ fontSize: 11.5, color: "var(--ink-muted)" }}>
@@ -953,11 +956,7 @@ export const LiveSpotifyOverview: React.FC<LiveSpotifyOverviewProps> = ({
                             onInspect({ type: "album", key: alb.entity_key! });
                           }}
                         >
-                          {alb.image_url ? (
-                            <img src={alb.image_url} alt={alb.name} className="thumb" />
-                          ) : (
-                            <div className="thumb-placeholder">{alb.name.slice(0, 1).toUpperCase()}</div>
-                          )}
+                          <ArtworkImg src={alb.image_url} fallbackLabel={alb.name} />
                           <div style={{ minWidth: 0 }}>
                             <div style={{ fontWeight: 500, color: "var(--ink-primary)" }}>{alb.name}</div>
                             <div style={{ fontSize: 11.5, color: "var(--ink-muted)" }}>{alb.subtitle}</div>
@@ -965,11 +964,7 @@ export const LiveSpotifyOverview: React.FC<LiveSpotifyOverviewProps> = ({
                         </button>
                       ) : (
                         <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                          {alb.image_url ? (
-                            <img src={alb.image_url} alt={alb.name} className="thumb" />
-                          ) : (
-                            <div className="thumb-placeholder">{alb.name.slice(0, 1).toUpperCase()}</div>
-                          )}
+                          <ArtworkImg src={alb.image_url} fallbackLabel={alb.name} />
                           <div style={{ minWidth: 0 }}>
                             <div style={{ fontWeight: 500, color: "var(--ink-primary)" }}>{alb.name}</div>
                             <div style={{ fontSize: 11.5, color: "var(--ink-muted)" }}>{alb.subtitle}</div>
@@ -1041,6 +1036,8 @@ export const LiveSpotifyOverview: React.FC<LiveSpotifyOverviewProps> = ({
               </tbody>
             </table>
           )}
+        </div>
+      </div>
         </div>
       </div>
     </div>
