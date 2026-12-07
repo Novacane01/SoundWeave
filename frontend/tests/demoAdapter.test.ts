@@ -413,6 +413,14 @@ test("un-cached Entity Drawer items get deterministic, distinct seeded timelines
   assert.ok(g1.peak_month && g1.peak_label && g1.peak_month_plays > 0);
   assert.ok(g1.top_children.length > 0, "seeded genre should include top artists");
   assert.ok(g1.neighbors.length > 0, "seeded entity should include neighbors");
+  assert.ok(
+    g1.neighbors.every((nb) => Number.isInteger(nb.weight) && nb.weight >= 1),
+    "seeded neighbor weights should be positive integers matching 'N links' UI"
+  );
+  assert.ok(
+    g1.neighbors.every((nb) => snap.search_index.some((s) => s.type === "artist" && s.key === nb.key)),
+    "seeded non-track neighbors should resolve to artist entities"
+  );
   assert.deepEqual(g1.timeline, g1Again.timeline, "seeded timeline must be deterministic");
   assert.notDeepEqual(
     g1.timeline.map((b) => b.plays),
@@ -543,10 +551,12 @@ test("recommendations honors allowKnownDeepCuts, wildcardGenre, throwbackGenre, 
     { ...baseVibe, item_key: "track:thundercat:them changes", title: "Them Changes", subtitle: "Thundercat" },
     { ...baseVibe, item_key: "track:radiohead:nude", title: "Nude", subtitle: "Radiohead", novelty: "deep_cut", novelty_label: "Deep cut" },
   ];
+  snap.recommendations.export.shelves.wildcard.active_genre = "Latin & World";
   snap.recommendations.export.shelves.wildcard.items = [
     { ...baseVibe, item_key: "track:fela:zombie", title: "Zombie", genre: "Latin & World", shelf: "wildcard" },
     { ...baseVibe, item_key: "track:bbking:thrill", title: "The Thrill Is Gone", genre: "Blues & Reggae", shelf: "wildcard" },
   ];
+  snap.recommendations.export.shelves.throwback.active_genre = "Punk & Post-Punk";
   snap.recommendations.export.shelves.throwback.items = [
     { ...baseVibe, item_key: "track:tv:marquee", title: "Marquee Moon", genre: "Punk & Post-Punk", shelf: "throwback" },
     { ...baseVibe, item_key: "track:strokes:someday", title: "Someday", genre: "Rock", shelf: "throwback" },
@@ -558,6 +568,16 @@ test("recommendations honors allowKnownDeepCuts, wildcardGenre, throwbackGenre, 
     defaultRecs.shelves.vibe.items.some((i) => i.novelty === "deep_cut"),
     false,
     "deep cuts should be filtered out when allowKnownDeepCuts is false"
+  );
+  assert.deepEqual(
+    defaultRecs.shelves.wildcard.items.map((i) => i.genre),
+    ["Latin & World"],
+    "default mount should filter wildcard shelf to its active_genre"
+  );
+  assert.deepEqual(
+    defaultRecs.shelves.throwback.items.map((i) => i.genre),
+    ["Punk & Post-Punk"],
+    "default mount should filter throwback shelf to its active_genre"
   );
 
   const customRecs = await demo.getRecommendations({
@@ -647,26 +667,67 @@ test("committed snapshot.json satisfies all Demo Mode views and interactions end
   assert.notEqual(seenNodeSets.get("artist:genre"), seenNodeSets.get("track:genre"));
   assert.notEqual(seenNodeSets.get("artist:genre"), seenNodeSets.get("genre:genre"));
 
-  // 4. Live Genres switches broad -> subgenre drilldown
+  // 4. Live & Static Genres drill down cleanly for EVERY broad genre in the snapshot
   const liveBroad = await demo.getSpotifyLiveGenres({
     level: "broad",
-    topN: 10,
+    topN: 12,
     valueMode: "share",
     includeUnclassified: false,
   });
   assert.ok((liveBroad.series?.length ?? 0) > 0);
   assert.ok(liveBroad.genre_of_the_moment);
-  const firstBroad = liveBroad.series![0];
-  const liveDrilled = await demo.getSpotifyLiveGenres({
-    level: "subgenre",
-    parentGenre: firstBroad,
-    topN: 10,
-    valueMode: "score",
-    includeUnclassified: false,
+  for (const broadGenre of liveBroad.series!) {
+    const liveDrilled = await demo.getSpotifyLiveGenres({
+      level: "subgenre",
+      parentGenre: broadGenre,
+      topN: 10,
+      valueMode: "score",
+      includeUnclassified: false,
+    });
+    assert.equal(liveDrilled.level, "subgenre");
+    assert.equal(liveDrilled.parent_genre, broadGenre);
+    assert.ok(
+      (liveDrilled.series?.length ?? 0) > 0,
+      `Live subgenre drill-down for ${broadGenre} should not be empty`
+    );
+
+    const staticDrilled = await demo.getGenreTimeline(BASE_FILTERS, {
+      granularity: "quarter",
+      level: "subgenre",
+      parentGenre: broadGenre,
+      topN: 10,
+      valueMode: "hours",
+      includeUnclassified: false,
+    });
+    assert.equal(staticDrilled.parent_genre, broadGenre);
+    assert.ok(
+      staticDrilled.series.length > 0,
+      `Static subgenre drill-down for ${broadGenre} should not be empty`
+    );
+  }
+
+  // 4b. Albums plays_per_track and Recommendations initial active_genre work cleanly
+  const albumPpt = await demo.getRankings(BASE_FILTERS, {
+    entity: "albums",
+    metric: "plays_per_track",
+    spanPenalty: 0.5,
+    minPlays: 1,
+    limit: 10,
   });
-  assert.equal(liveDrilled.level, "subgenre");
-  assert.equal(liveDrilled.parent_genre, firstBroad);
-  assert.ok((liveDrilled.series?.length ?? 0) > 0);
+  assert.equal(albumPpt.metric, "plays_per_track");
+  assert.ok(albumPpt.items.length > 0);
+
+  const initRecs = await demo.getRecommendations({ source: "export" });
+  assert.ok(initRecs.shelves.wildcard.items.length > 0);
+  assert.ok(
+    initRecs.shelves.wildcard.items.every((i) => i.genre === initRecs.shelves.wildcard.active_genre),
+    "initial wildcard shelf items must match active_genre"
+  );
+  assert.ok(initRecs.shelves.throwback.items.length > 0);
+  assert.ok(
+    initRecs.shelves.throwback.items.every((i) => i.genre === initRecs.shelves.throwback.active_genre),
+    "initial throwback shelf items must match active_genre"
+  );
 
   // 5. Time Machine resolves all 18 combos
   for (const entity of ["track", "artist", "genre"] as const) {

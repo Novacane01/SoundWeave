@@ -65,12 +65,14 @@ def test_generated_demo_snapshot_matches_live_and_static_contracts(tmp_path):
 
     cooling = live_habits["cooling_staples"]
     assert len(cooling) >= 4
+    short_term_keys = {a["entity_key"] for a in snap["spotify_live"]["overview"]["short_term"]["top_artists"]}
     for item in cooling:
         assert item["name"]
         assert item["rank_12m"] >= 1
         assert isinstance(item["in_static_dataset"], bool)
         assert isinstance(item["static_plays"], int)
         assert item["entity_key"]
+        assert item["entity_key"] not in short_term_keys, f"cooling staple {item['entity_key']} overlaps 4w top artists"
 
     track_length = live_habits["track_length"]
     assert track_length["avg_seconds"] > 100
@@ -153,7 +155,7 @@ def test_generated_demo_snapshot_matches_live_and_static_contracts(tmp_path):
                 assert key in snap["time_machine"], f"Missing Time Machine combo {key}"
                 assert len(snap["time_machine"][key]["periods"]) > 0
 
-    # 9. Recommendations cover every available wildcard & throwback genre + deep_cut items
+    # 9. Recommendations cover every available wildcard & throwback genre + deep_cut items + valid entity_keys
     recs = snap["recommendations"]["export"]
     wc_genres = {it["genre"] for it in recs["shelves"]["wildcard"]["items"]}
     for g in recs["available_wildcard_genres"]:
@@ -161,5 +163,14 @@ def test_generated_demo_snapshot_matches_live_and_static_contracts(tmp_path):
     tb_genres = {it["genre"] for it in recs["shelves"]["throwback"]["items"]}
     for g in recs["available_throwback_genres"]:
         assert g in tb_genres, f"No throwback demo items for genre {g}"
+    assert "Electronic" in recs["available_throwback_genres"]
     vibe_novelties = {it["novelty"] for it in recs["shelves"]["vibe"]["items"]}
     assert "deep_cut" in vibe_novelties
+    for shelf in recs["shelves"].values():
+        for it in shelf["items"]:
+            if it["entity_type"] in ("track", "album"):
+                assert ":::" in it["entity_key"], f"Expected artist:::title entity_key, got {it['entity_key']}"
+
+    # 10. Albums plays_per_track ranking exists
+    assert "albums:plays_per_track" in snap["rankings"]
+    assert len(snap["rankings"]["albums:plays_per_track"]["items"]) > 0

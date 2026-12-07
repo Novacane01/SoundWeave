@@ -309,8 +309,9 @@ function buildSeededEntityDetail(
     }
   }
 
+  const neighborType = entityType === "track" ? "track" : "artist";
   const neighborPool = snapshot.search_index.filter(
-    (it) => it.type === (entityType === "album" ? "artist" : entityType) && it.key.toLowerCase() !== keyLower
+    (it) => it.type === neighborType && it.key.toLowerCase() !== keyLower
   );
   const fallbackNeighborPool =
     neighborPool.length > 0 ? neighborPool : snapshot.search_index.filter((it) => it.key.toLowerCase() !== keyLower);
@@ -324,7 +325,7 @@ function buildSeededEntityDetail(
         key: it.key,
         name: it.name,
         subtitle: it.subtitle,
-        weight: Math.round((0.82 - i * 0.11 - rng() * 0.05) * 100) / 100,
+        weight: Math.max(2, Math.round(14 - i * 2 + rng() * 4)),
       });
     }
   }
@@ -366,8 +367,74 @@ function buildSeededEntityDetail(
   };
 }
 
-function getSubgenresForBroad(snapshot: DemoSnapshot, parent: string): Set<string> {
+const LIVE_WINDOW_LABELS = {
+  longTerm: "Last 12 Months",
+  mediumTerm: "Last 6 Months",
+  shortTerm: "Last 4 Weeks",
+} as const;
+
+function resolveEntityDetail(
+  snapshot: DemoSnapshot,
+  entityType: "artist" | "track" | "album" | "genre",
+  key: string
+): EntityDetail {
+  return (
+    snapshot.entities[`${entityType}:${key}`] ||
+    snapshot.entities[`${entityType}:${key.toLowerCase()}`] ||
+    buildSeededEntityDetail(snapshot, entityType, key)
+  );
+}
+
+function sliceTimelineBuckets(
+  timeline: EntityDetail["timeline"],
+  startDate: string,
+  endDate: string
+): EntityDetail["timeline"] {
+  return (timeline || []).filter((b) => b.end_date >= startDate && b.start_date <= endDate);
+}
+
+function normalizeTimelineRows(
+  rows: Record<string, string | number>[],
+  series: string[],
+  asShare: boolean,
+  decimals: 1 | 2,
+  includeTotal: boolean
+): { rows: Record<string, string | number>[]; shareByPeriod: Map<string, Record<string, number>> } {
+  const factor = decimals === 1 ? 10 : 100;
+  const pctFactor = factor * 100;
+  const shareByPeriod = new Map<string, Record<string, number>>();
+
+  const nextRows = rows.map((row) => {
+    const period = String(row.period);
+    const next: Record<string, string | number> = { period };
+    let rowSum = 0;
+    for (const g of series) {
+      rowSum += Number(row[g] || 0);
+    }
+    const periodShares: Record<string, number> = {};
+    for (const g of series) {
+      const rawVal = Number(row[g] || 0);
+      const sharePct = rowSum > 0 ? Math.round((rawVal / rowSum) * pctFactor) / factor : 0;
+      periodShares[g] = sharePct;
+      next[g] = asShare ? sharePct : Math.round(rawVal * factor) / factor;
+    }
+    shareByPeriod.set(period, periodShares);
+    if (includeTotal) {
+      next._total = Math.round(rowSum * factor) / factor;
+    }
+    return next;
+  });
+
+  return { rows: nextRows, shareByPeriod };
+}
+
+function getSubgenresForBroad(
+  snapshot: DemoSnapshot,
+  parent: string,
+  candidateSeries?: string[]
+): Set<string> {
   const allowedTags = new Set<string>();
+  const directParentTags = new Set<string>();
   for (const [tag, broad] of Object.entries(snapshot.taxonomy?.overrides?.tag_to_broad || {})) {
     if (broad === parent) allowedTags.add(tag.toLowerCase());
   }
@@ -377,6 +444,7 @@ function getSubgenresForBroad(snapshot: DemoSnapshot, parent: string): Set<strin
     if (!primary) continue;
     for (const raw of a.raw_genres || []) {
       const key = raw.toLowerCase();
+      if (primary === parent) directParentTags.add(key);
       const counts = tagCounts.get(key) || new Map<string, number>();
       counts.set(primary, (counts.get(primary) || 0) + Math.max(1, a.plays || 1));
       tagCounts.set(key, counts);
@@ -392,6 +460,14 @@ function getSubgenresForBroad(snapshot: DemoSnapshot, parent: string): Set<strin
       }
     }
     if (bestBroad === parent) allowedTags.add(tagKey);
+  }
+  if (candidateSeries && candidateSeries.length > 0) {
+    const hasMatch = candidateSeries.some((s) => allowedTags.has(s.toLowerCase()));
+    if (!hasMatch && directParentTags.size > 0) {
+      return directParentTags;
+    }
+  } else if (allowedTags.size === 0 && directParentTags.size > 0) {
+    return directParentTags;
   }
   return allowedTags;
 }
@@ -535,11 +611,22 @@ export function createDemoTransport(
         Object.values(snapshot.rankings)[0];
       if (!base) return base;
       const minPlays = opts.minPlays ?? 0;
-      const eligible = (base.items || []).filter((it) => it.plays >= minPlays);
+      let eligible = (base.items || []).filter((it) => it.plays >= minPlays);
+      const clampedPenalty = Math.max(0, Math.min(1.2, opts.spanPenalty ?? base.span_penalty));
+      if (opts.metric === "intensity" && Math.abs(clampedPenalty - base.span_penalty) > 1e-6) {
+        eligible = eligible
+          .map((it) => {
+            const spanMonths = Math.max(1, (it.span_days || 30) / 30);
+            const score = Math.round((it.plays / Math.pow(spanMonths, clampedPenalty)) * 100) / 100;
+            return { ...it, score };
+          })
+          .sort((a, b) => b.score - a.score || b.plays - a.plays);
+      }
       const limit = opts.limit && opts.limit > 0 ? opts.limit : eligible.length;
       const items = eligible.slice(0, limit).map((it, idx) => ({ ...it, rank: idx + 1 }));
       return {
         ...base,
+        span_penalty: clampedPenalty,
         total_candidates: eligible.length,
         items,
       };
@@ -561,51 +648,41 @@ export function createDemoTransport(
         snapshot.genre_timelines[`${opts.granularity}:broad:${opts.valueMode}`] ||
         snapshot.genre_timelines["quarter:broad:hours"] ||
         Object.values(snapshot.genre_timelines)[0];
+      if (!base) return base;
 
-      if (opts.level === "subgenre" && opts.parentGenre && base) {
-        const parent = opts.parentGenre;
-        const allowedTags = getSubgenresForBroad(snapshot, parent);
-
-        const matchingSeries = base.series
-          .filter((s) => s !== "Other" && s !== "Unclassified" && allowedTags.has(s.toLowerCase()))
-          .slice(0, opts.topN || 10);
-        const matchingSet = new Set(matchingSeries);
-        const filteredSummaryRaw = base.summary.filter((item) => matchingSet.has(item.genre));
-        const sumTotal = filteredSummaryRaw.reduce((acc, item) => acc + (Number(item.value) || 0), 0);
-        const filteredSummary = filteredSummaryRaw.map((item) => ({
-          ...item,
-          share: sumTotal > 0 ? Math.round((item.value / sumTotal) * 10000) / 100 : 0,
-        }));
-
-        const filteredTimeline = base.timeline.map((row) => {
-          const next: { period: string; [key: string]: string | number } = { period: String(row.period) };
-          let rowSum = 0;
-          for (const g of matchingSeries) {
-            rowSum += Number(row[g] || 0);
-          }
-          for (const g of matchingSeries) {
-            const rawVal = Number(row[g] || 0);
-            next[g] =
-              opts.valueMode === "share"
-                ? rowSum > 0
-                  ? Math.round((rawVal / rowSum) * 10000) / 100
-                  : 0
-                : Math.round(rawVal * 100) / 100;
-          }
-          next._total = Math.round(rowSum * 100) / 100;
-          return next;
-        });
-
-        return {
-          ...base,
-          parent_genre: parent,
-          series: matchingSeries,
-          summary: filteredSummary,
-          timeline: filteredTimeline,
-        };
+      const topN = opts.topN && opts.topN > 0 ? opts.topN : 10;
+      const isDrilldown = opts.level === "subgenre" && Boolean(opts.parentGenre);
+      let candidateSeries = base.series.filter(
+        (s) => s !== "Other" && (opts.includeUnclassified || s !== "Unclassified")
+      );
+      if (isDrilldown && opts.parentGenre) {
+        const allowedTags = getSubgenresForBroad(snapshot, opts.parentGenre, candidateSeries);
+        candidateSeries = candidateSeries.filter((s) => allowedTags.has(s.toLowerCase()));
       }
 
-      return base;
+      const matchingSeries = candidateSeries.slice(0, topN);
+      const matchingSet = new Set(matchingSeries);
+      const filteredSummaryRaw = base.summary.filter((item) => matchingSet.has(item.genre));
+      const sumTotal = filteredSummaryRaw.reduce((acc, item) => acc + (Number(item.value) || 0), 0);
+      const filteredSummary = filteredSummaryRaw.map((item) => ({
+        ...item,
+        share: sumTotal > 0 ? Math.round((item.value / sumTotal) * 10000) / 100 : 0,
+      }));
+      const { rows: filteredTimeline } = normalizeTimelineRows(
+        base.timeline,
+        matchingSeries,
+        opts.valueMode === "share",
+        2,
+        true
+      );
+
+      return {
+        ...base,
+        parent_genre: isDrilldown ? opts.parentGenre ?? null : null,
+        series: matchingSeries,
+        summary: filteredSummary,
+        timeline: filteredTimeline,
+      };
     },
 
     getHabits: async (_filters: GlobalFilters): Promise<HabitsResponse> => snapshot.habits,
@@ -666,9 +743,7 @@ export function createDemoTransport(
             snapshot.entities[`${base.node_type}:${n.id}`] ||
             snapshot.entities[`${base.node_type}:${n.id.toLowerCase()}`];
           if (detail && detail.timeline && detail.timeline.length > 0) {
-            const sliced = detail.timeline.filter(
-              (b) => b.end_date >= startDate && b.start_date <= endDate
-            );
+            const sliced = sliceTimelineBuckets(detail.timeline, startDate, endDate);
             const slicePlays = sliced.reduce((acc, b) => acc + b.plays, 0);
             const sliceHours = Math.round(sliced.reduce((acc, b) => acc + b.hours, 0) * 100) / 100;
             if (slicePlays <= 0) continue;
@@ -738,13 +813,7 @@ export function createDemoTransport(
       _filters: GlobalFilters,
       entityType: "artist" | "track" | "album" | "genre",
       key: string
-    ): Promise<EntityDetail> => {
-      return (
-        snapshot.entities[`${entityType}:${key}`] ||
-        snapshot.entities[`${entityType}:${key.toLowerCase()}`] ||
-        buildSeededEntityDetail(snapshot, entityType, key)
-      );
-    },
+    ): Promise<EntityDetail> => resolveEntityDetail(snapshot, entityType, key),
 
     getEntityTimelineSlice: async (
       _filters: GlobalFilters,
@@ -756,14 +825,8 @@ export function createDemoTransport(
         includeTimeline?: boolean;
       }
     ): Promise<EntityTimelineSlice> => {
-      const detail =
-        snapshot.entities[`${opts.entityType}:${opts.key}`] ||
-        snapshot.entities[`${opts.entityType}:${opts.key.toLowerCase()}`] ||
-        buildSeededEntityDetail(snapshot, opts.entityType, opts.key);
-
-      const sliced = (detail.timeline || []).filter(
-        (b) => b.end_date >= opts.sliceStart && b.start_date <= opts.sliceEnd
-      );
+      const detail = resolveEntityDetail(snapshot, opts.entityType, opts.key);
+      const sliced = sliceTimelineBuckets(detail.timeline, opts.sliceStart, opts.sliceEnd);
       const plays = sliced.reduce((acc, b) => acc + b.plays, 0);
       const hours = Math.round(sliced.reduce((acc, b) => acc + b.hours, 0) * 100) / 100;
       let peak = sliced[0] || null;
@@ -932,58 +995,26 @@ export function createDemoTransport(
 
       let candidateSeries = base.series.filter((s) => s !== "Other" && (opts?.includeUnclassified || s !== "Unclassified"));
       if (level === "subgenre" && opts?.parentGenre) {
-        const allowedTags = getSubgenresForBroad(snapshot, opts.parentGenre);
-        const drilled = candidateSeries.filter((s) => allowedTags.has(s.toLowerCase()));
-        if (drilled.length > 0) {
-          candidateSeries = drilled;
-        }
+        const allowedTags = getSubgenresForBroad(snapshot, opts.parentGenre, candidateSeries);
+        candidateSeries = candidateSeries.filter((s) => allowedTags.has(s.toLowerCase()));
       }
       const keptSeries = candidateSeries.slice(0, topN);
       const keptSet = new Set(keptSeries);
 
-      const summaryMap = new Map((base.summary || []).map((item) => [item.genre, item]));
-      const rawTimeline = base.timeline || [];
-      const nextTimeline = rawTimeline.map((row) => {
-        const nextRow: Record<string, string | number> = { period: String(row.period) };
-        let rowSum = 0;
-        for (const g of keptSeries) {
-          rowSum += Number(row[g] || 0);
-        }
-        for (const g of keptSeries) {
-          const val = Number(row[g] || 0);
-          nextRow[g] =
-            valueMode === "share"
-              ? rowSum > 0
-                ? Math.round((val / rowSum) * 1000) / 10
-                : 0
-              : Math.round(val * 10) / 10;
-        }
-        return nextRow;
-      });
-
-      const periodShares = new Map<string, { s12: number; s6: number; s4: number }>();
-      for (const g of keptSeries) {
-        const at = (label: string) => {
-          const row = rawTimeline.find((r) => String(r.period) === label);
-          if (!row) return summaryMap.get(g)?.share ?? 0;
-          const rowSum = keptSeries.reduce((acc, k) => acc + Number(row[k] || 0), 0);
-          if (rowSum <= 0) return 0;
-          return Math.round((Number(row[g] || 0) / rowSum) * 1000) / 10;
-        };
-        periodShares.set(g, {
-          s12: at("Last 12 Months"),
-          s6: at("Last 6 Months"),
-          s4: at("Last 4 Weeks"),
-        });
-      }
+      const { rows: nextTimeline, shareByPeriod } = normalizeTimelineRows(
+        base.timeline || [],
+        keptSeries,
+        valueMode === "share",
+        1,
+        false
+      );
 
       const keptSummaryRaw = (base.summary || []).filter((it) => keptSet.has(it.genre));
       const sumVal = keptSummaryRaw.reduce((acc, it) => acc + (Number(it.value) || 0), 0) || 1;
       const nextSummary = keptSummaryRaw.map((it) => {
-        const ps = periodShares.get(it.genre);
-        const s12 = ps ? ps.s12 : it.share_12m;
-        const s6 = ps ? ps.s6 : it.share_6m;
-        const s4 = ps ? ps.s4 : it.share_4w;
+        const s12 = shareByPeriod.get(LIVE_WINDOW_LABELS.longTerm)?.[it.genre] ?? it.share_12m;
+        const s6 = shareByPeriod.get(LIVE_WINDOW_LABELS.mediumTerm)?.[it.genre] ?? it.share_6m;
+        const s4 = shareByPeriod.get(LIVE_WINDOW_LABELS.shortTerm)?.[it.genre] ?? it.share_4w;
         return {
           ...it,
           share: Math.round(((Number(it.value) || 0) / sumVal) * 1000) / 10,
@@ -1105,7 +1136,7 @@ export function createDemoTransport(
             ...base.shelves.wildcard,
             active_genre: activeWildcardGenre,
             items: filterShelfItems(base.shelves.wildcard.items, {
-              genreFilter: opts.wildcardGenre,
+              genreFilter: activeWildcardGenre,
               step: 1,
             }),
           },
@@ -1113,7 +1144,7 @@ export function createDemoTransport(
             ...base.shelves.throwback,
             active_genre: activeThrowbackGenre,
             items: filterShelfItems(base.shelves.throwback.items, {
-              genreFilter: opts.throwbackGenre,
+              genreFilter: activeThrowbackGenre,
               step: 1,
             }),
           },

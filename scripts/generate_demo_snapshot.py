@@ -439,7 +439,7 @@ def _build_demo_recommendations(
             "duration_ms": 238000 if entity_type == "track" else None,
             "is_saved": False,
             "in_static_dataset": novelty == "vault",
-            "entity_key": subtitle.lower() if entity_type == "track" else title.lower(),
+            "entity_key": title.lower() if entity_type == "artist" else f"{subtitle.lower()}:::{title.lower()}",
         }
 
     vibe_items = [
@@ -521,7 +521,7 @@ def _build_demo_recommendations(
             "dismissed_count": 0,
             "current_top_genres": current_top_genres,
             "available_wildcard_genres": ["Latin & World", "Classical & Instrumental", "Blues & Reggae", "Folk & Country"],
-            "available_throwback_genres": ["Punk & Post-Punk", "Folk & Country", "Rock"],
+            "available_throwback_genres": ["Punk & Post-Punk", "Folk & Country", "Rock", "Electronic"],
             "shelves": {
                 "vibe": {
                     "id": "vibe",
@@ -556,77 +556,75 @@ def _build_demo_recommendations(
     }
 
 
-def _build_demo_live_views(
+LIVE_WINDOW_LABELS: List[Tuple[str, str]] = [
+    ("long_term", "Last 12 Months"),
+    ("medium_term", "Last 6 Months"),
+    ("short_term", "Last 4 Weeks"),
+]
+
+
+def _rank_popularity(idx: int) -> int:
+    """Deterministic popularity spread across Underground / Niche / Indie / Popular / Mainstream."""
+    spread = [84, 78, 72, 66, 58, 52, 46, 39, 33, 62, 74, 82, 49, 37, 68, 55, 29, 76, 61, 43, 86, 54, 35, 64, 48, 71]
+    return spread[(idx - 1) % len(spread)]
+
+
+def _window_order(items: List[Dict[str, Any]], window: str) -> List[Dict[str, Any]]:
+    if not items:
+        return []
+    if window == "long_term":
+        return list(items)
+    if window == "medium_term":
+        return list(items[3:]) + list(items[:3])
+    n = len(items)
+    picks: List[Dict[str, Any]] = []
+    used = set()
+    promo_indices = [7, 11, 2, 14, 0, 9, 17, 4, 12, 1, 15, 6, 19, 3, 8, 5]
+    for idx in promo_indices:
+        if 0 <= idx < n and idx not in used:
+            picks.append(items[idx])
+            used.add(idx)
+    for idx in range(n):
+        if idx not in used and len(picks) < min(20, n):
+            picks.append(items[idx])
+            used.add(idx)
+    return picks
+
+
+def _build_demo_live_overviews(
     overview_12m: Dict[str, Any],
     rankings_artists_12m: Dict[str, Any],
     rankings_tracks_12m: Dict[str, Any],
     rankings_albums_12m: Dict[str, Any],
-    live_graphs_raw: Dict[str, Dict[str, Any]],
-    habits_12m: Dict[str, Any],
-    home_export: Dict[str, Any],
+    recently_played: List[Dict[str, Any]],
+    archived_plays_total: int,
     track_durations_sec: Dict[str, int],
+    account: Dict[str, Any],
+    now_iso: str,
 ) -> Dict[str, Any]:
-    now_iso = "2026-07-01T12:00:00Z"
-    account = {
-        "spotify_user_id": "demo_listener",
-        "display_name": "Demo Listener",
-        "avatar_url": None,
-    }
-
-    # Pre-built roster duration lookup keyed by "artist:::track" (lowercased)
     roster_dur_ms = {k: v * 1000 for k, v in track_durations_sec.items()}
-
-    def _window_order(items: List[Dict[str, Any]], window: str) -> List[Dict[str, Any]]:
-        if not items:
-            return []
-        if window == "long_term":
-            return list(items)
-        if window == "medium_term":
-            # Mild shift emphasizing mid-list climbers
-            return list(items[3:]) + list(items[:3])
-        # short_term: distinct recent surge order so rising obsessions & cooling staples are vivid
-        n = len(items)
-        picks: List[Dict[str, Any]] = []
-        used = set()
-        # Promote late-list / mid-list artists into top 4w slots
-        promo_indices = [7, 11, 2, 14, 0, 9, 17, 4, 12, 1, 15, 6, 19, 3, 8, 5]
-        for idx in promo_indices:
-            if 0 <= idx < n and idx not in used:
-                picks.append(items[idx])
-                used.add(idx)
-        for idx in range(n):
-            if idx not in used and len(picks) < min(20, n):
-                picks.append(items[idx])
-                used.add(idx)
-        return picks
-
     all_artists_12m = rankings_artists_12m.get("items", [])
     all_tracks_12m = rankings_tracks_12m.get("items", [])
     all_albums_12m = rankings_albums_12m.get("items", [])
 
-    lt_artist_rank = {it["key"]: idx for idx, it in enumerate(all_artists_12m, start=1)}
-    st_artist_items = _window_order(all_artists_12m, "short_term")
-    st_artist_rank = {it["key"]: idx for idx, it in enumerate(st_artist_items, start=1)}
-
-    def _artist_pop(idx: int) -> int:
-        # Spread across Underground / Niche / Indie / Popular / Mainstream
-        spread = [84, 78, 72, 66, 58, 52, 46, 39, 33, 62, 74, 82, 49, 37, 68, 55, 29, 76, 61, 43, 86, 54, 35, 64, 48, 71]
-        return spread[(idx - 1) % len(spread)]
+    long_term_artist_rank = {it["key"]: idx for idx, it in enumerate(all_artists_12m, start=1)}
+    short_term_artist_items = _window_order(all_artists_12m, "short_term")
+    short_term_artist_rank = {it["key"]: idx for idx, it in enumerate(short_term_artist_items, start=1)}
 
     def make_live_artists(items: List[Dict[str, Any]], window: str) -> List[Dict[str, Any]]:
         ordered = _window_order(items, window)
         out = []
         for idx, it in enumerate(ordered[:30], start=1):
-            lt_r = lt_artist_rank.get(it["key"])
-            st_r = st_artist_rank.get(it["key"])
+            lt_rank = long_term_artist_rank.get(it["key"])
+            st_rank = short_term_artist_rank.get(it["key"])
             if window == "long_term":
-                cmp_rank = st_r
-                delta = (idx - st_r) if st_r is not None else None
+                cmp_rank = st_rank
+                delta = (idx - st_rank) if st_rank is not None else None
                 trend = "up" if (delta is not None and delta >= 3) else ("down" if (delta is not None and delta <= -3) else "steady")
-                cmp_label = f"4w #{st_r}" if st_r is not None else "Not in 4w top"
+                cmp_label = f"4w #{st_rank}" if st_rank is not None else "Not in 4w top"
             else:
-                cmp_rank = lt_r
-                delta = (lt_r - idx) if lt_r is not None else None
+                cmp_rank = lt_rank
+                delta = (lt_rank - idx) if lt_rank is not None else None
                 if delta is None:
                     trend = "new"
                 elif delta >= 3:
@@ -635,7 +633,7 @@ def _build_demo_live_views(
                     trend = "down"
                 else:
                     trend = "steady"
-                cmp_label = f"12m #{lt_r}" if lt_r is not None else "New in window"
+                cmp_label = f"12m #{lt_rank}" if lt_rank is not None else "New in window"
 
             out.append(
                 {
@@ -647,7 +645,7 @@ def _build_demo_live_views(
                     "primary_genre": it.get("primary_genre") or "Indie & Alternative",
                     "broad_genres": [it.get("primary_genre") or "Indie & Alternative"],
                     "raw_genres": it.get("raw_genres") or [],
-                    "popularity": _artist_pop(idx),
+                    "popularity": _rank_popularity(idx),
                     "followers": 1_800_000 - idx * 45_000,
                     "spotify_url": None,
                     "entity_key": it["key"],
@@ -677,7 +675,7 @@ def _build_demo_live_views(
                     "image_url": _artwork_url("track", it["name"], it["subtitle"]),
                     "primary_genre": it.get("primary_genre") or "Indie & Alternative",
                     "raw_genres": it.get("raw_genres") or [],
-                    "popularity": _artist_pop(idx + 2),
+                    "popularity": _rank_popularity(idx + 2),
                     "duration_ms": dur_ms,
                     "release_year": it.get("release_year") or 2015,
                     "spotify_url": None,
@@ -708,7 +706,7 @@ def _build_demo_live_views(
                     "track_count": it.get("unique_tracks") or 3,
                     "best_track_rank": idx,
                     "score": round(float(it.get("hours") or 5.0) * 10, 1),
-                    "popularity": _artist_pop(idx + 1),
+                    "popularity": _rank_popularity(idx + 1),
                     "spotify_url": None,
                     "entity_key": it["key"],
                     "in_static_dataset": True,
@@ -717,24 +715,7 @@ def _build_demo_live_views(
             )
         return out
 
-    recently_played = [
-        {
-            "played_at": p["played_at"],
-            "played_at_epoch": 1782800000 - idx * 900,
-            "track_id": f"demo_rp_{idx}",
-            "track_name": p["track_name"],
-            "artist_name": p["artist_name"],
-            "album_name": p.get("album_name"),
-            "album_image_url": _artwork_url("track", p["track_name"], p["artist_name"]),
-            "duration_ms": p.get("ms_played") or 230000,
-            "popularity": 72,
-            "track_url": None,
-            "artist_key": p.get("artist_key"),
-        }
-        for idx, p in enumerate(home_export.get("recent_plays", [])[:30])
-    ]
-
-    def _compute_window_broad_genres(artists: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    def compute_window_broad_genres(artists: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         weights: Dict[str, float] = {}
         counts: Dict[str, int] = {}
         n = max(len(artists), 1)
@@ -756,7 +737,7 @@ def _build_demo_live_views(
             for g, w in sorted(weights.items(), key=lambda kv: -kv[1])[:12]
         ]
 
-    def _compute_decades(tracks: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    def compute_decades(tracks: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         dec_counts: Dict[str, int] = {}
         for t in tracks:
             yr = t.get("release_year")
@@ -765,7 +746,7 @@ def _build_demo_live_views(
                 dec_counts[dec] = dec_counts.get(dec, 0) + 1
         return [{"decade": dec, "tracks": cnt} for dec, cnt in sorted(dec_counts.items())]
 
-    def _compute_popularity_buckets(
+    def compute_popularity_buckets(
         tracks: List[Dict[str, Any]], artists: List[Dict[str, Any]]
     ) -> List[Dict[str, Any]]:
         buckets = [
@@ -788,16 +769,14 @@ def _build_demo_live_views(
         ("medium_term", "Last 6 Months"),
         ("long_term", "Last ~12 Months"),
     ]
-    archived_plays_total = sum(int(c.get("plays", 0)) for c in habits_12m.get("heatmap", [])) or len(recently_played)
-
     for r_key, r_label in range_meta:
-        la = make_live_artists(all_artists_12m, r_key)
-        lt = make_live_tracks(all_tracks_12m, r_key)
-        lal = make_live_albums(all_albums_12m, r_key)
-        win_broad = _compute_window_broad_genres(la)
-        win_decades = _compute_decades(lt)
-        win_pop_buckets = _compute_popularity_buckets(lt, la)
-        rel_years = sorted(int(t["release_year"]) for t in lt if isinstance(t.get("release_year"), int))
+        live_artists = make_live_artists(all_artists_12m, r_key)
+        live_tracks = make_live_tracks(all_tracks_12m, r_key)
+        live_albums = make_live_albums(all_albums_12m, r_key)
+        win_broad = compute_window_broad_genres(live_artists)
+        win_decades = compute_decades(live_tracks)
+        win_pop_buckets = compute_popularity_buckets(live_tracks, live_artists)
+        rel_years = sorted(int(t["release_year"]) for t in live_tracks if isinstance(t.get("release_year"), int))
         med_yr = rel_years[len(rel_years) // 2] if rel_years else 2012
         avg_yr = round(sum(rel_years) / len(rel_years)) if rel_years else 2008
         overviews_by_range[r_key] = {
@@ -809,13 +788,13 @@ def _build_demo_live_views(
             "warnings": [],
             "account": account,
             "kpis": {
-                "top_artists_count": len(la),
-                "top_tracks_count": len(lt),
-                "top_albums_count": len(lal),
+                "top_artists_count": len(live_artists),
+                "top_tracks_count": len(live_tracks),
+                "top_albums_count": len(live_albums),
                 "top_genre": win_broad[0]["genre"] if win_broad else "Indie & Alternative",
                 "top_genre_share": win_broad[0]["share"] if win_broad else 25.0,
-                "tagged_artists_count": len(la),
-                "avg_popularity": round(sum(a["popularity"] for a in la) / max(len(la), 1), 1),
+                "tagged_artists_count": len(live_artists),
+                "avg_popularity": round(sum(a["popularity"] for a in live_artists) / max(len(live_artists), 1), 1),
                 "uniqueness_score": overview_12m.get("kpis", {}).get("uniqueness_score") or 64,
                 "uniqueness_label": overview_12m.get("kpis", {}).get("uniqueness_label") or "Crate Digger",
                 "obscurity_score": overview_12m.get("kpis", {}).get("obscurity_score") or 58,
@@ -831,19 +810,20 @@ def _build_demo_live_views(
             "broad_genres": win_broad,
             "decades": win_decades,
             "popularity_buckets": win_pop_buckets,
-            "top_artists": la,
-            "top_tracks": lt,
-            "top_albums": lal,
+            "top_artists": live_artists,
+            "top_tracks": live_tracks,
+            "top_albums": live_albums,
             "recently_played": recently_played,
         }
+    return overviews_by_range
 
-    # Live genre comparison across 3 Spotify windows (matching backend/app/spotify_live.py:get_live_genre_timeline)
-    def _build_live_genre_variant(level: str, value_mode: str, top_n: int = 12) -> Dict[str, Any]:
-        periods = [
-            ("long_term", "Last 12 Months"),
-            ("medium_term", "Last 6 Months"),
-            ("short_term", "Last 4 Weeks"),
-        ]
+
+def _build_demo_live_genres(
+    overviews_by_range: Dict[str, Any],
+    account: Dict[str, Any],
+    now_iso: str,
+) -> Dict[str, Dict[str, Any]]:
+    def build_variant(level: str, value_mode: str, top_n: int) -> Dict[str, Any]:
         period_scores: Dict[str, Dict[str, float]] = {}
         period_totals: Dict[str, float] = {}
         total_slots = 0
@@ -851,7 +831,7 @@ def _build_demo_live_views(
         genre_total: Dict[str, float] = {}
         genre_artists: Dict[str, set] = {}
 
-        for tr, period_label in periods:
+        for tr, period_label in LIVE_WINDOW_LABELS:
             artists = overviews_by_range[tr]["top_artists"]
             n_items = max(len(artists), 1)
             p_scores: Dict[str, float] = {}
@@ -872,7 +852,7 @@ def _build_demo_live_views(
                     genre_artists.setdefault(primary, set()).add(a["entity_key"])
                     p_tot += w
                 else:
-                    tags = raws[:3] if raws else ([primary] if is_cls else [])
+                    tags = raws[:4] if raws else ([primary] if is_cls else [])
                     if not tags:
                         continue
                     split_w = w / len(tags)
@@ -891,7 +871,7 @@ def _build_demo_live_views(
 
         timeline_rows: List[Dict[str, Any]] = []
         period_shares: Dict[str, Dict[str, float]] = {}
-        for _, period_label in periods:
+        for _, period_label in LIVE_WINDOW_LABELS:
             p_map = period_scores.get(period_label, {})
             p_tot = period_totals.get(period_label, 0.0)
             row: Dict[str, Any] = {"period": period_label}
@@ -960,34 +940,29 @@ def _build_demo_live_views(
             "warnings": [],
         }
 
-    live_genres_by_key = {
-        "broad:share": _build_live_genre_variant("broad", "share", top_n=12),
-        "broad:score": _build_live_genre_variant("broad", "score", top_n=12),
-        "subgenre:share": _build_live_genre_variant("subgenre", "share", top_n=24),
-        "subgenre:score": _build_live_genre_variant("subgenre", "score", top_n=24),
+    return {
+        "broad:share": build_variant("broad", "share", top_n=12),
+        "broad:score": build_variant("broad", "score", top_n=12),
+        "subgenre:share": build_variant("subgenre", "share", top_n=80),
+        "subgenre:score": build_variant("subgenre", "score", top_n=80),
     }
 
-    live_graphs = {
-        key: {
-            **g,
-            "connected": True,
-            "fetched_at": now_iso,
-            "from_cache": True,
-            "recent_plays_count": len(recently_played),
-            "warnings": [],
-        }
-        for key, g in live_graphs_raw.items()
-    }
 
-    # Build schema-accurate Live Spotify Habits matching SpotifyLiveHabitsResponse
-    st_artists = overviews_by_range["short_term"]["top_artists"]
-    lt_artists = overviews_by_range["long_term"]["top_artists"]
-    lt_by_key = {a["entity_key"]: a for a in lt_artists}
-    st_keys = {a["entity_key"] for a in st_artists[:16]}
+def _build_demo_live_habits(
+    overviews_by_range: Dict[str, Any],
+    habits_12m: Dict[str, Any],
+    archived_plays_total: int,
+    account: Dict[str, Any],
+    now_iso: str,
+) -> Dict[str, Any]:
+    short_term_artists = overviews_by_range["short_term"]["top_artists"]
+    long_term_artists = overviews_by_range["long_term"]["top_artists"]
+    long_term_by_key = {a["entity_key"]: a for a in long_term_artists}
+    short_term_keys = {a["entity_key"] for a in short_term_artists}
 
     rising_obsessions: List[Dict[str, Any]] = []
-    for idx, a in enumerate(st_artists, start=1):
-        lt_entry = lt_by_key.get(a["entity_key"])
+    for idx, a in enumerate(short_term_artists, start=1):
+        lt_entry = long_term_by_key.get(a["entity_key"])
         lt_rank = lt_entry["rank"] if lt_entry else None
         if lt_rank is None:
             rising_obsessions.append(
@@ -1020,27 +995,24 @@ def _build_demo_live_views(
             )
     rising_obsessions = rising_obsessions[:10]
 
-    cooling_staples: List[Dict[str, Any]] = []
-    for a in lt_artists:
-        if a["entity_key"] not in st_keys:
-            cooling_staples.append(
-                {
-                    "name": a["name"],
-                    "rank_12m": a["rank"],
-                    "primary_genre": a["primary_genre"],
-                    "image_url": a["image_url"],
-                    "entity_key": a["entity_key"],
-                    "in_static_dataset": True,
-                    "static_plays": int(a.get("static_plays") or 0),
-                }
-            )
-    cooling_staples = cooling_staples[:10]
+    cooling_staples: List[Dict[str, Any]] = [
+        {
+            "name": a["name"],
+            "rank_12m": a["rank"],
+            "primary_genre": a["primary_genre"],
+            "image_url": a["image_url"],
+            "entity_key": a["entity_key"],
+            "in_static_dataset": True,
+            "static_plays": int(a.get("static_plays") or 0),
+        }
+        for a in long_term_artists
+        if a["entity_key"] not in short_term_keys
+    ][:10]
 
-    # Track length distribution across 12m top tracks
-    lt_tracks = overviews_by_range["long_term"]["top_tracks"]
+    long_term_tracks = overviews_by_range["long_term"]["top_tracks"]
     durations_sec = [
         float(t["duration_ms"]) / 1000.0
-        for t in lt_tracks
+        for t in long_term_tracks
         if isinstance(t.get("duration_ms"), (int, float)) and t["duration_ms"] > 0
     ]
     sorted_dur = sorted(durations_sec)
@@ -1058,7 +1030,6 @@ def _build_demo_live_views(
     avg_track_sec = round(sum(durations_sec) / len(durations_sec)) if durations_sec else 245
     median_track_sec = round(sorted_dur[len(sorted_dur) // 2]) if sorted_dur else 238
 
-    # Saved library tracks & monthly cadence
     saved_dates = [
         "2026-06-28T21:14:00Z",
         "2026-06-24T19:42:00Z",
@@ -1112,7 +1083,7 @@ def _build_demo_live_views(
         },
     ]
 
-    live_habits = {
+    return {
         "connected": True,
         "fetched_at": now_iso,
         "from_cache": True,
@@ -1155,6 +1126,68 @@ def _build_demo_live_views(
         },
         "warnings": [],
     }
+
+
+def _build_demo_live_views(
+    overview_12m: Dict[str, Any],
+    rankings_artists_12m: Dict[str, Any],
+    rankings_tracks_12m: Dict[str, Any],
+    rankings_albums_12m: Dict[str, Any],
+    live_graphs_raw: Dict[str, Dict[str, Any]],
+    habits_12m: Dict[str, Any],
+    home_export: Dict[str, Any],
+    track_durations_sec: Dict[str, int],
+) -> Dict[str, Any]:
+    now_iso = "2026-07-01T12:00:00Z"
+    account = {
+        "spotify_user_id": "demo_listener",
+        "display_name": "Demo Listener",
+        "avatar_url": None,
+    }
+    recently_played = [
+        {
+            "played_at": p["played_at"],
+            "played_at_epoch": 1782800000 - idx * 900,
+            "track_id": f"demo_rp_{idx}",
+            "track_name": p["track_name"],
+            "artist_name": p["artist_name"],
+            "album_name": p.get("album_name"),
+            "album_image_url": _artwork_url("track", p["track_name"], p["artist_name"]),
+            "duration_ms": p.get("ms_played") or 230000,
+            "popularity": 72,
+            "track_url": None,
+            "artist_key": p.get("artist_key"),
+        }
+        for idx, p in enumerate(home_export.get("recent_plays", [])[:30])
+    ]
+    archived_plays_total = sum(int(c.get("plays", 0)) for c in habits_12m.get("heatmap", [])) or len(recently_played)
+
+    overviews_by_range = _build_demo_live_overviews(
+        overview_12m,
+        rankings_artists_12m,
+        rankings_tracks_12m,
+        rankings_albums_12m,
+        recently_played,
+        archived_plays_total,
+        track_durations_sec,
+        account,
+        now_iso,
+    )
+    live_genres_by_key = _build_demo_live_genres(overviews_by_range, account, now_iso)
+    live_graphs = {
+        key: {
+            **g,
+            "connected": True,
+            "fetched_at": now_iso,
+            "from_cache": True,
+            "recent_plays_count": len(recently_played),
+            "warnings": [],
+        }
+        for key, g in live_graphs_raw.items()
+    }
+    live_habits = _build_demo_live_habits(
+        overviews_by_range, habits_12m, archived_plays_total, account, now_iso
+    )
 
     return {
         "overview": overviews_by_range,
@@ -1239,7 +1272,7 @@ def generate_snapshot(output_path: Path = OUTPUT_PATH) -> Path:
         for entity, metrics in [
             ("tracks", ["plays", "hours", "intensity"]),
             ("artists", ["plays", "hours", "intensity"]),
-            ("albums", ["plays", "hours", "album_depth"]),
+            ("albums", ["plays", "hours", "album_depth", "plays_per_track"]),
         ]:
             for metric in metrics:
                 rankings[f"{entity}:{metric}"] = analytics_mod.get_rankings(
@@ -1259,7 +1292,7 @@ def generate_snapshot(output_path: Path = OUTPUT_PATH) -> Path:
                         base_filters,
                         granularity=gran,
                         level=level,
-                        top_n=10,
+                        top_n=80 if level == "subgenre" else 10,
                         value_mode=mode,
                         include_unclassified=False,
                     )
