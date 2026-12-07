@@ -153,9 +153,21 @@ def authenticate_user(username: str, password: str) -> Optional[Dict[str, Any]]:
     return public_user_dict(rec)
 
 
+def _password_version(record: Dict[str, Any]) -> str:
+    pw_hash = str(record.get("password_hash") or "")
+    return hashlib.sha256(pw_hash.encode("utf-8")).hexdigest()[:16]
+
+
 def create_session_token(username: str) -> str:
     norm = sanitize_username(username)
-    payload = {"u": norm, "exp": int(time.time()) + SESSION_TTL_SECONDS}
+    rec = get_user(norm)
+    if not rec:
+        raise ValueError(f"Unknown user: {norm}")
+    payload = {
+        "u": norm,
+        "pv": _password_version(rec),
+        "exp": int(time.time()) + SESSION_TTL_SECONDS,
+    }
     payload_bytes = json.dumps(payload, separators=(",", ":")).encode("utf-8")
     payload_b64 = base64.urlsafe_b64encode(payload_bytes).rstrip(b"=").decode("ascii")
     sig = hmac.new(_get_session_secret(), payload_b64.encode("ascii"), hashlib.sha256).digest()
@@ -180,6 +192,8 @@ def verify_session_token(token: Optional[str]) -> Optional[Dict[str, Any]]:
             return None
         rec = get_user(str(payload.get("u") or ""))
         if not rec:
+            return None
+        if not hmac.compare_digest(str(payload.get("pv") or ""), _password_version(rec)):
             return None
         return public_user_dict(rec)
     except Exception:

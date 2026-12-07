@@ -32,19 +32,28 @@ USERS_DIR = DATA_DIR / "users"
 USERS_CONFIG_PATH = DATA_DIR / "users.json"
 
 
-def get_public_origin() -> Optional[str]:
-    """Return normalized SOUNDWEAVE_PUBLIC_ORIGIN if configured with a valid scheme & host."""
-    raw = (os.environ.get("SOUNDWEAVE_PUBLIC_ORIGIN") or "").strip().rstrip("/")
-    if not raw:
+def normalize_origin(raw: Optional[str], *, allow_non_loopback_http: bool = False) -> Optional[str]:
+    """Normalize an HTTP(S) origin string (`scheme://host[:port]`) or return None if invalid."""
+    text = (raw or "").strip().rstrip("/")
+    if not text:
         return None
     try:
-        parsed = urlparse(raw)
+        parsed = urlparse(text)
     except Exception:
         return None
     if parsed.scheme not in ("http", "https") or not parsed.hostname:
         return None
-    if parsed.scheme == "http" and parsed.hostname not in ("localhost", "127.0.0.1", "::1"):
+    if (
+        not allow_non_loopback_http
+        and parsed.scheme == "http"
+        and parsed.hostname not in ("localhost", "127.0.0.1", "::1")
+    ):
         return None
     port_part = f":{parsed.port}" if parsed.port else ""
     host = f"[{parsed.hostname}]" if parsed.hostname == "::1" else parsed.hostname
     return f"{parsed.scheme}://{host}{port_part}"
+
+
+def get_public_origin() -> Optional[str]:
+    """Return normalized SOUNDWEAVE_PUBLIC_ORIGIN if configured with a valid scheme & host."""
+    return normalize_origin(os.environ.get("SOUNDWEAVE_PUBLIC_ORIGIN"))

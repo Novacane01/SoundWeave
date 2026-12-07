@@ -48,8 +48,9 @@ export const HostedLoginView: React.FC<HostedLoginViewProps> = ({ onSignedIn }) 
             height={414}
             decoding="async"
           />
+          <h1 className="hosted-login-title">Sign in to SoundWeave</h1>
           <p className="hosted-login-sub">
-            Private invite-only studio. Sign in to open your isolated Personal Store and optional Live Spotify connection.
+            Private invite-only studio. Sign in to open your private listening history and optional Spotify connection.
           </p>
         </div>
 

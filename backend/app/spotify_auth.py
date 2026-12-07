@@ -9,7 +9,7 @@ from urllib.parse import urlencode, urlparse
 
 import httpx
 
-from .config import get_public_origin
+from .config import get_public_origin, normalize_origin
 from .db import db_session
 from .enrichment import get_raw_settings
 from .token_crypto import decrypt_secret, encrypt_secret
@@ -67,17 +67,10 @@ def _sanitize_frontend_origin(origin: Optional[str]) -> str:
     """Restrict post-auth redirect target to loopback origins or the configured public origin."""
     public_origin = get_public_origin()
     fallback = public_origin or DEFAULT_FRONTEND_ORIGIN
-    if not origin:
+    normalized = normalize_origin(origin)
+    if not normalized:
         return fallback
-    try:
-        parsed = urlparse(origin.strip())
-    except Exception:
-        return fallback
-    if parsed.scheme not in ("http", "https") or not parsed.hostname:
-        return fallback
-    port_part = f":{parsed.port}" if parsed.port else ""
-    host = f"[{parsed.hostname}]" if parsed.hostname == "::1" else parsed.hostname
-    normalized = f"{parsed.scheme}://{host}{port_part}"
+    parsed = urlparse(normalized)
     if parsed.hostname in ("localhost", "127.0.0.1", "::1"):
         return normalized
     if public_origin and normalized == public_origin:
@@ -193,7 +186,7 @@ def handle_oauth_callback(
 
     Returns (frontend_origin, ok, error_message).
     """
-    frontend_origin = DEFAULT_FRONTEND_ORIGIN
+    frontend_origin = get_public_origin() or DEFAULT_FRONTEND_ORIGIN
     now_ts = _now_epoch()
 
     if not state:

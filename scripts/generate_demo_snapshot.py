@@ -995,10 +995,13 @@ def generate_snapshot(output_path: Path = OUTPUT_PATH) -> Path:
         home_export = home_mod.get_home_recent(dataset_id=ds_id, source="export", refresh=True)
         home_live = {
             **home_export,
-            "source_mode": "live",
             "effective_source": "live",
-            "spotify_connected": True,
-            "currently_playing": False,
+            "connected": True,
+            "account": {
+                "spotify_user_id": "demo_listener",
+                "display_name": "Demo Listener",
+                "avatar_url": None,
+            },
         }
 
         # Precompute Entity Details for top artists, tracks, albums & broad genres

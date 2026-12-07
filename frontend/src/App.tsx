@@ -42,6 +42,15 @@ const KEEP_ALIVE_TABS: TabId[] = [
   "habits",
 ];
 const ANALYTICS_FILTER_TABS: TabId[] = ["overview", "genres", "graph", "habits"];
+const TOASTER_OPTIONS = {
+  style: {
+    background: "var(--bg-elevated)",
+    color: "var(--ink-primary)",
+    border: "1px solid var(--border-strong)",
+    fontFamily: "var(--font-sans)",
+    fontSize: "var(--text-sm)",
+  },
+} as const;
 
 function labelForTab(tab: TabId): string {
   for (const g of NAV_GROUPS) {
@@ -206,6 +215,9 @@ export default function App() {
 
   const handleHostedSignIn = useCallback(
     (user: HostedUser) => {
+      clearClientAnalyticsCache();
+      setActiveTab("home");
+      setMountedTabs(new Set<TabId>(["home"]));
       setAuthStatus({ hosted_mode: true, authenticated: true, user });
       setBootLoaded(false);
       void bootApp();
@@ -219,12 +231,25 @@ export default function App() {
     } catch {
       // ignore
     }
+    clearClientAnalyticsCache();
     setDatasets([]);
     setFilters(null);
     setSpotifyStatus(null);
     setEnrichment(null);
     setSelectedEntity(null);
+    setActiveTab("home");
+    setMountedTabs(new Set<TabId>(["home"]));
     setAuthStatus({ hosted_mode: true, authenticated: false, user: null });
+  }, []);
+
+  const handleFilterChange = useCallback((next: GlobalFilters) => {
+    setFilters(next);
+    if (isDemoMode) {
+      toast.info("Demo Mode uses pre-computed snapshots", {
+        id: "demo-filter-notice",
+        description: "Run SoundWeave locally to apply custom cross-filter combinations across your full history.",
+      });
+    }
   }, []);
 
   useEffect(() => {
@@ -415,7 +440,7 @@ export default function App() {
     return (
       <>
         <HostedLoginView onSignedIn={handleHostedSignIn} />
-        <Toaster position="bottom-right" theme="dark" />
+        <Toaster position="bottom-right" theme="dark" toastOptions={TOASTER_OPTIONS} />
       </>
     );
   }
@@ -555,7 +580,7 @@ export default function App() {
               availableBroadGenres={broadGenres}
               isLiveSpotifyScope={scopeMode === "last12m" && Boolean(spotifyStatus?.connected)}
               isDateLockedToLast12m={scopeMode === "last12m"}
-              onChange={setFilters}
+              onChange={handleFilterChange}
               onReset={handleResetFilters}
               onRefresh={handleRefreshData}
               refreshing={refreshing}

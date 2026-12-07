@@ -677,16 +677,16 @@ export const DatasetsView: React.FC<DatasetsViewProps> = ({
           </div>
 
           {hostedMode && !isHostedAdmin ? (
-            <div style={{ display: "flex", flexDirection: "column", gap: 8, fontSize: "var(--text-sm)", color: "var(--ink-secondary)" }}>
-              <div style={{ display: "flex", justifyContent: "space-between", padding: "8px 10px", borderRadius: "var(--radius-sm)", background: "var(--bg-elevated)" }}>
+            <div className="hosted-creds-list">
+              <div className="hosted-creds-row">
                 <span>Spotify App Client ID</span>
-                <span style={{ color: settings?.spotify_client_id.configured ? "var(--accent)" : "var(--ink-muted)" }}>
+                <span className={settings?.spotify_client_id.configured ? "hosted-creds-ok" : "hosted-creds-muted"}>
                   {settings?.spotify_client_id.configured ? "Configured by host" : "Not configured"}
                 </span>
               </div>
-              <div style={{ display: "flex", justifyContent: "space-between", padding: "8px 10px", borderRadius: "var(--radius-sm)", background: "var(--bg-elevated)" }}>
+              <div className="hosted-creds-row">
                 <span>Last.fm API Key</span>
-                <span style={{ color: settings?.lastfm_api_key.configured ? "var(--accent)" : "var(--ink-muted)" }}>
+                <span className={settings?.lastfm_api_key.configured ? "hosted-creds-ok" : "hosted-creds-muted"}>
                   {settings?.lastfm_api_key.configured ? "Configured by host" : "Optional (not set)"}
                 </span>
               </div>

@@ -219,6 +219,7 @@ def test_spotify_tokens_encrypted_at_rest_and_cross_user_callback_rejected(tmp_p
         follow_redirects=False,
     )
     assert cb_bob.status_code == 302
+    assert cb_bob.headers["location"].startswith("https://soundweave.tailnet.ts.net/?")
     assert "spotify_auth=error" in cb_bob.headers["location"]
 
     # Verify stored tokens in Alice's SQLite DB are encrypted at rest
@@ -253,3 +254,32 @@ def test_spotify_tokens_encrypted_at_rest_and_cross_user_callback_rejected(tmp_p
         assert "secret-refresh-xyz" not in row[1]
     finally:
         raw_conn.close()
+
+
+def test_passphrase_change_revokes_existing_session_and_enrichment_is_scoped(tmp_path: Path, monkeypatch):
+    _setup_hosted_env(tmp_path, monkeypatch, hosted=True)
+    auth_mod.upsert_user("alice", "alice-pass-123", display_name="Alice", is_admin=True)
+    auth_mod.upsert_user("bob", "bob-pass-456", display_name="Bob", is_admin=False)
+
+    alice = TestClient(main_mod.app)
+    bob = TestClient(main_mod.app)
+    assert alice.post("/api/auth/login", json={"username": "alice", "password": "alice-pass-123"}).status_code == 200
+    assert bob.post("/api/auth/login", json={"username": "bob", "password": "bob-pass-456"}).status_code == 200
+
+    # Enrichment state in Alice's scope must never leak to Bob
+    from app.enrichment import enrichment_manager
+    from app.listener_context import listener_scope_context
+
+    with listener_scope_context("alice"):
+        enrichment_manager._update(message="Enriching Alice Private Artist", dataset_id=99)
+
+    assert "Alice Private Artist" in alice.get("/api/enrichment/status").json()["message"]
+    bob_enrich = bob.get("/api/enrichment/status").json()
+    assert "Alice Private Artist" not in bob_enrich["message"]
+    assert bob_enrich["dataset_id"] is None
+
+    # Rotating Alice's passphrase immediately invalidates Alice's existing session cookie
+    auth_mod.upsert_user("alice", "alice-new-pass-789", display_name="Alice", is_admin=True)
+    assert alice.get("/api/datasets").status_code == 401
+    assert alice.post("/api/auth/login", json={"username": "alice", "password": "alice-new-pass-789"}).status_code == 200
+    assert alice.get("/api/datasets").status_code == 200

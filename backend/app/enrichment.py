@@ -12,6 +12,7 @@ from .cache import analytics_cache
 from .db import am_expr, artist_meta_joins, db_session
 from .listener_context import (
     get_current_listener_id,
+    get_current_listener_scope,
     is_current_listener_admin,
     listener_scope_context,
 )
@@ -101,30 +102,56 @@ def _extract_mb_bio(chosen: Dict[str, Any]) -> Tuple[Optional[str], Optional[str
     return artist_type, origin, active_years, disambiguation
 
 
+def _default_enrichment_state() -> Dict[str, Any]:
+    return {
+        "running": False,
+        "status": "idle",
+        "stage": "",
+        "processed": 0,
+        "total": 0,
+        "enriched_artists": 0,
+        "enriched_tracks": 0,
+        "message": "Ready to enrich missing artists & tracks via MusicBrainz + ListenBrainz.",
+        "started_at": None,
+        "finished_at": None,
+        "dataset_id": None,
+    }
+
+
+_EMPTY_OVERRIDES: Dict[str, object] = {
+    "tag_to_broad": {},
+    "artist_overrides": {},
+    "ignored_tags": [],
+}
+
+
 class EnrichmentManager:
     """Open-only batch enrichment (MusicBrainz + ListenBrainz CC0) writing strictly to Runtime Cache."""
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
-        self._stop_event = threading.Event()
-        self._thread: Optional[threading.Thread] = None
-        self._state: Dict[str, Any] = {
-            "running": False,
-            "status": "idle",
-            "stage": "",
-            "processed": 0,
-            "total": 0,
-            "enriched_artists": 0,
-            "enriched_tracks": 0,
-            "message": "Ready to enrich missing artists & tracks via MusicBrainz + ListenBrainz.",
-            "started_at": None,
-            "finished_at": None,
-            "dataset_id": None,
-        }
+        self._stop_events: Dict[str, threading.Event] = {}
+        self._threads: Dict[str, threading.Thread] = {}
+        self._states: Dict[str, Dict[str, Any]] = {}
+
+    def _scope_state_unlocked(self, scope: str) -> Dict[str, Any]:
+        st = self._states.get(scope)
+        if st is None:
+            st = _default_enrichment_state()
+            self._states[scope] = st
+        return st
+
+    def _scope_stop_event_unlocked(self, scope: str) -> threading.Event:
+        ev = self._stop_events.get(scope)
+        if ev is None:
+            ev = threading.Event()
+            self._stop_events[scope] = ev
+        return ev
 
     def status(self) -> Dict[str, Any]:
+        scope = get_current_listener_scope()
         with self._lock:
-            snap = dict(self._state)
+            snap = dict(self._scope_state_unlocked(scope))
         p_genre = am_expr("primary_broad_genre")
         a_pop = am_expr("popularity")
         with db_session() as conn:
@@ -159,12 +186,17 @@ class EnrichmentManager:
         return snap
 
     def _update(self, **kwargs: Any) -> None:
+        scope = get_current_listener_scope()
         with self._lock:
-            self._state.update(kwargs)
+            self._scope_state_unlocked(scope).update(kwargs)
 
     def stop(self) -> Dict[str, Any]:
-        self._stop_event.set()
-        self._update(message="Stopping enrichment after current request...")
+        scope = get_current_listener_scope()
+        with self._lock:
+            self._scope_stop_event_unlocked(scope).set()
+            self._scope_state_unlocked(scope).update(
+                message="Stopping enrichment after current request..."
+            )
         return self.status()
 
     def start(
@@ -178,12 +210,15 @@ class EnrichmentManager:
         if not selected:
             selected = list(OPEN_PROVIDERS)
 
+        scope = get_current_listener_scope()
         with self._lock:
-            if self._state["running"]:
-                return dict(self._state)
-            self._stop_event.clear()
+            state = self._scope_state_unlocked(scope)
+            if state["running"]:
+                return dict(state)
+            stop_event = self._scope_stop_event_unlocked(scope)
+            stop_event.clear()
             now_iso = datetime.now(timezone.utc).isoformat()
-            self._state.update({
+            state.update({
                 "running": True,
                 "status": "running",
                 "stage": "initializing",
@@ -197,27 +232,35 @@ class EnrichmentManager:
                 "dataset_id": dataset_id,
             })
 
-        listener_id = get_current_listener_id()
-        is_admin = is_current_listener_admin()
-        self._thread = threading.Thread(
-            target=self._run_worker_in_scope,
-            args=(listener_id, is_admin, dataset_id, selected, max_artists, max_tracks),
-            daemon=True,
-        )
-        self._thread.start()
+            listener_id = get_current_listener_id()
+            is_admin = is_current_listener_admin()
+            worker = threading.Thread(
+                target=self._run_worker_in_scope,
+                args=(listener_id, is_admin, stop_event, dataset_id, selected, max_artists, max_tracks),
+                daemon=True,
+            )
+            self._threads[scope] = worker
+        worker.start()
         return self.status()
 
     def _run_worker_in_scope(
         self,
         listener_id: Optional[str],
         is_admin: bool,
+        stop_event: threading.Event,
         dataset_id: int,
         providers: List[str],
         max_artists: int,
         max_tracks: int,
     ) -> None:
         with listener_scope_context(listener_id, is_admin=is_admin):
-            self._run_worker(dataset_id, providers, max_artists, max_tracks)
+            self._run_worker(
+                dataset_id,
+                providers,
+                max_artists,
+                max_tracks,
+                stop_event=stop_event,
+            )
 
     def _run_worker(
         self,
@@ -225,9 +268,15 @@ class EnrichmentManager:
         providers: List[str],
         max_artists: int,
         max_tracks: int,
+        stop_event: Optional[threading.Event] = None,
     ) -> None:
+        if stop_event is None:
+            scope = get_current_listener_scope()
+            with self._lock:
+                stop_event = self._scope_stop_event_unlocked(scope)
         active_providers = {p for p in providers if p in OPEN_PROVIDERS}
-        overrides = load_overrides()
+        # Shared Runtime Cache rows store pure open taxonomy only; personal overrides layer via main.artist_genre_overrides (ADR-0003).
+        overrides = _EMPTY_OVERRIDES
         enriched_artists = 0
         enriched_tracks = 0
         errors: List[str] = []
@@ -242,7 +291,7 @@ class EnrichmentManager:
                 timeout=20.0,
             ) as client:
                 # ── STAGE 1: MusicBrainz artists missing from Open Catalog & Runtime Cache ──
-                if not self._stop_event.is_set() and "musicbrainz" in active_providers:
+                if not stop_event.is_set() and "musicbrainz" in active_providers:
                     with db_session() as conn:
                         targets = conn.execute(
                             f"""
@@ -272,7 +321,7 @@ class EnrichmentManager:
                     )
 
                     for idx, r in enumerate(targets, 1):
-                        if self._stop_event.is_set():
+                        if stop_event.is_set():
                             break
                         try:
                             resp = client.get(
@@ -359,7 +408,7 @@ class EnrichmentManager:
                             time.sleep(1.08)
 
                 # ── STAGE 2: ListenBrainz CC0 Artist Popularity (batched by MBID) ──
-                if not self._stop_event.is_set() and "listenbrainz" in active_providers:
+                if not stop_event.is_set() and "listenbrainz" in active_providers:
                     with db_session() as conn:
                         pop_targets = conn.execute(
                             f"""
@@ -422,7 +471,7 @@ class EnrichmentManager:
                         )
 
                 # ── STAGE 3: MusicBrainz + ListenBrainz Tracks (release year, duration, track popularity) ──
-                if not self._stop_event.is_set() and "musicbrainz" in active_providers and max_tracks > 0:
+                if not stop_event.is_set() and "musicbrainz" in active_providers and max_tracks > 0:
                     with db_session() as conn:
                         track_rows = conn.execute(
                             """
@@ -450,7 +499,7 @@ class EnrichmentManager:
 
                     matched_tracks: List[Dict[str, Any]] = []
                     for idx, row_meta in enumerate(track_rows, 1):
-                        if self._stop_event.is_set():
+                        if stop_event.is_set():
                             break
                         try:
                             t_name = str(row_meta["track_name"]).strip()
@@ -549,7 +598,7 @@ class EnrichmentManager:
             if enriched_artists > 0 or enriched_tracks > 0:
                 analytics_cache.bump_data_version(clear_disk=True)
 
-            final_status = "stopped" if self._stop_event.is_set() else "completed"
+            final_status = "stopped" if stop_event.is_set() else "completed"
             msg = f"Finished ({final_status}): {enriched_artists} artists & {enriched_tracks} tracks enriched."
             if errors:
                 msg += " Warnings: " + "; ".join(errors[:3])

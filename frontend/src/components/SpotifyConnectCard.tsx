@@ -74,7 +74,7 @@ export const SpotifyConnectCard: React.FC<SpotifyConnectCardProps> = ({
 
   const redirectUri = status?.redirect_uri || "http://127.0.0.1:8000/api/spotify/callback";
   const account = status?.account || null;
-  const hideDevSetupForFriend = Boolean(hostedMode && !isHostedAdmin && status?.managed_by_server);
+  const hideDevSetupForFriend = Boolean(hostedMode && !isHostedAdmin);
 
   const handleCopyRedirectUri = async () => {
     try {
@@ -422,7 +422,15 @@ export const SpotifyConnectCard: React.FC<SpotifyConnectCardProps> = ({
                 lineHeight: 1.5,
               }}
             >
-              Spotify app credentials are managed by your host. If you&apos;ve been added to the host&apos;s Spotify allowlist, click <strong>Connect Spotify Account</strong> below—no developer setup needed.
+              {status?.client_id_configured ? (
+                <>
+                  Spotify app credentials are managed by your host. If you&apos;ve been added to the host&apos;s Spotify allowlist, click <strong>Connect Spotify Account</strong> below—no developer setup needed.
+                </>
+              ) : (
+                <>
+                  Spotify app credentials are managed by your host admin and haven&apos;t been configured yet. You can still upload and explore your Static Export anytime.
+                </>
+              )}
             </div>
           ) : (
           <div
