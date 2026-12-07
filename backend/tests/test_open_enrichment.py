@@ -591,3 +591,50 @@ def test_enrichment_prefers_tagged_homonym_retries_503_and_allows_zero_max_track
         assert row["mbid"] == "mb-right"
         assert row["primary_broad_genre"] == "Indie & Alternative"
 
+
+def test_entity_info_resolves_subgenre_wikipedia_and_rejects_mismatched_cached_title(tmp_path, monkeypatch):
+    import time
+
+    _configure_three_tier_paths(tmp_path, monkeypatch)
+    db_mod.init_db()
+
+    # Simulate a previously poisoned cache row under genre::house with wrong title "Dance Gavin Dance"
+    with db_mod.db_session() as conn:
+        conn.execute(
+            """
+            INSERT INTO entity_external_info (cache_key, entity_type, entity_key, title, payload_json, fetched_at)
+            VALUES ('genre::house', 'genre', 'house', 'Dance Gavin Dance', ?, ?)
+            """,
+            (json.dumps({"summary": "Stale wrong artist bio", "sources": ["Wikipedia"]}), int(time.time())),
+        )
+
+    def fake_handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        if url.endswith("/page/summary/house"):
+            return httpx.Response(200, json={"type": "disambiguation", "title": "House"})
+        if url.endswith("/page/summary/house_music"):
+            return httpx.Response(
+                200,
+                json={
+                    "type": "standard",
+                    "title": "House music",
+                    "description": "Electronic dance music genre",
+                    "extract": "House is a music genre characterized by a repetitive four-on-the-floor beat.",
+                    "content_urls": {"desktop": {"page": "https://en.wikipedia.org/wiki/House_music"}},
+                },
+            )
+        return httpx.Response(404)
+
+    transport = httpx.MockTransport(fake_handler)
+    real_client_cls = httpx.Client
+    monkeypatch.setattr(
+        entity_info_mod.httpx,
+        "Client",
+        lambda *a, **kw: real_client_cls(*a, **{**kw, "transport": transport}),
+    )
+
+    info = entity_info_mod.get_entity_external_info("genre", "house", "house")
+    assert info["cached"] is False
+    assert "four-on-the-floor" in (info["summary"] or "")
+    assert info["links"]["wikipedia"] == "https://en.wikipedia.org/wiki/House_music"
+

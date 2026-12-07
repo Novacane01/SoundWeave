@@ -78,7 +78,11 @@ export const EntityDrawer: React.FC<EntityDrawerProps> = ({
   }, []);
 
   useEffect(() => {
-    if (!entity) return;
+    if (!entity) {
+      setDetail(null);
+      setLoading(false);
+      return;
+    }
     if (entity.liveOnly || !filters) {
       const fb = entity.liveFallback;
       setDetail({
@@ -117,6 +121,7 @@ export const EntityDrawer: React.FC<EntityDrawerProps> = ({
       return;
     }
     let active = true;
+    setDetail(null);
     setLoading(true);
     setError(null);
     api
@@ -284,10 +289,11 @@ export const EntityDrawer: React.FC<EntityDrawerProps> = ({
                     <RefreshCw size={13} aria-hidden="true" /> Retry
                   </button>
                 </div>
-              ) : loading || !detail || !metrics ? (
+              ) : loading || !detail || !metrics || detail.key !== entity.key || detail.entity_type !== entity.type ? (
                 <div className="loading-state">Loading listening details…</div>
               ) : activeTab === "info" ? (
                 <EntityInfoTab
+                  key={`${entity.type}:${entity.key}`}
                   entityType={entity.type}
                   entityKey={entity.key}
                   title={detail.title}
@@ -372,9 +378,15 @@ export const EntityDrawer: React.FC<EntityDrawerProps> = ({
                           </button>
                         ))}
                         {detail.raw_genres.slice(0, 6).map((tag) => (
-                          <span key={tag} className="pill">
+                          <button
+                            key={tag}
+                            type="button"
+                            className="pill"
+                            style={{ cursor: "pointer", background: "rgba(245, 241, 234, 0.03)" }}
+                            onClick={() => onInspect({ type: "genre", key: tag })}
+                          >
                             {tag}
-                          </span>
+                          </button>
                         ))}
                       </div>
                     </div>

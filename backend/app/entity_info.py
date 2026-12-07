@@ -126,9 +126,19 @@ def _fetch_wikipedia_summary(
         if direct:
             return direct, True
 
+    # 1b. For genres/subgenres, try explicit music disambiguation titles before broad search
+    # (e.g. "house" -> "House music", "trap" -> "Trap music", "grime" -> "Grime (music genre)")
+    if entity_type == "genre":
+        for variant in (f"{title_clean} music", f"{title_clean} (music)", f"{title_clean} (music genre)"):
+            cand, ok = _get_page(variant)
+            if not ok:
+                return None, False
+            if cand:
+                return cand, True
+
     # 2. Targeted MediaWiki search fallback
     if entity_type == "genre":
-        query = f'"{title_clean}" music genre'
+        query = f'"{title_clean}" (subgenre OR "music genre")'
     elif entity_type == "track":
         query = f'"{title_clean}" "{subtitle}" song' if subtitle else f'"{title_clean}" song'
     elif entity_type == "album":
@@ -341,21 +351,24 @@ def get_entity_external_info(
     cache_key = f"{etype}::{norm_key}"
     now_ts = _now_epoch()
 
-    # 1. Check SQLite cache
+    # 1. Check SQLite cache (verify cached title matches requested title so mismatched keys self-heal)
     if not refresh:
         with db_session() as conn:
             row = conn.execute(
-                "SELECT payload_json, fetched_at FROM entity_external_info WHERE cache_key = ?",
+                "SELECT title, payload_json, fetched_at FROM entity_external_info WHERE cache_key = ?",
                 (cache_key,),
             ).fetchone()
             if row:
                 try:
-                    cached_payload = json.loads(row["payload_json"])
-                    age = now_ts - int(row["fetched_at"])
-                    ttl = ENTITY_INFO_TTL_SECONDS if cached_payload.get("summary") or cached_payload.get("origin") else EMPTY_RESULT_TTL_SECONDS
-                    if age <= ttl:
-                        cached_payload["cached"] = True
-                        return cached_payload
+                    cached_title = (row["title"] or "").strip().lower()
+                    req_title = (title or "").strip().lower()
+                    if not req_title or cached_title == req_title:
+                        cached_payload = json.loads(row["payload_json"])
+                        age = now_ts - int(row["fetched_at"])
+                        ttl = ENTITY_INFO_TTL_SECONDS if cached_payload.get("summary") or cached_payload.get("origin") else EMPTY_RESULT_TTL_SECONDS
+                        if age <= ttl:
+                            cached_payload["cached"] = True
+                            return cached_payload
                 except Exception:
                     pass
 

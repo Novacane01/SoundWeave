@@ -54,12 +54,21 @@ export const EntityInfoTab: React.FC<EntityInfoTabProps> = ({
   const [extInfo, setExtInfo] = useState<EntityExternalInfo | null>(null);
   const [loadingExt, setLoadingExt] = useState(false);
   const [refreshNonce, setRefreshNonce] = useState(0);
+  const prevTargetRef = React.useRef<string>("");
 
   useEffect(() => {
     if (!entityKey || !title) {
       setExtInfo(null);
       return;
     }
+    const targetId = `${entityType}::${entityKey}::${title}`;
+    const isTargetChange = prevTargetRef.current !== targetId;
+    prevTargetRef.current = targetId;
+    if (isTargetChange) {
+      setExtInfo(null);
+    }
+    const shouldRefresh = !isTargetChange && refreshNonce > 0;
+
     let active = true;
     setLoadingExt(true);
     api
@@ -68,7 +77,7 @@ export const EntityInfoTab: React.FC<EntityInfoTabProps> = ({
         key: entityKey,
         title,
         subtitle,
-        refresh: refreshNonce > 0,
+        refresh: shouldRefresh,
       })
       .then((res) => {
         if (active) setExtInfo(res);

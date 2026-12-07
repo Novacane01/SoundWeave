@@ -3777,6 +3777,7 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
 
                 {inspectorTab === "info" && (
                   <EntityInfoTab
+                    key={`${nodeType}:${focusedNode.id}`}
                     entityType={nodeType}
                     entityKey={focusedNode.id}
                     title={focusedNode.label}
