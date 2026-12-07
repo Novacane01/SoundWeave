@@ -57,7 +57,7 @@ export const EntityDrawer: React.FC<EntityDrawerProps> = ({
       setError(null);
       return;
     }
-    setActiveTab(entity.liveOnly ? "info" : "timeline");
+    setActiveTab(entity.liveOnly || !filters ? "info" : "timeline");
     setSliceState(
       entity.initialTimelineSlice
         ? cloneSliceState(entity.initialTimelineSlice)
@@ -245,7 +245,7 @@ export const EntityDrawer: React.FC<EntityDrawerProps> = ({
                 </div>
               )}
 
-              {!entity.liveOnly && (
+              {!entity.liveOnly && Boolean(filters) && (
               <div
                 className="seg-control"
                 role="tablist"
@@ -296,7 +296,7 @@ export const EntityDrawer: React.FC<EntityDrawerProps> = ({
                   hours={detail.hours}
                   neighborLabels={detail.neighbors.map((nb) => nb.name)}
                   detail={detail}
-                  showLiveSpotify={Boolean(entity.liveOnly)}
+                  showLiveSpotify={Boolean(entity.liveOnly || !filters)}
                   layout="vertical"
                   accent={accent}
                   onClickGenre={(g) => onInspect({ type: "genre", key: g })}

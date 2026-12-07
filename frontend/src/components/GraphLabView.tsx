@@ -90,8 +90,8 @@ import { Tooltip } from "./Tooltip";
 import { useHoverAudioPreview } from "./useHoverAudioPreview";
 
 interface GraphLabViewProps {
-  filters: GlobalFilters;
-  activeDataset: Dataset;
+  filters: GlobalFilters | null;
+  activeDataset?: Dataset;
   spotifyStatus: SpotifyConnectionStatus | null;
   scopeMode: ScopeMode;
   onChangeScopeMode: (mode: ScopeMode) => void;
@@ -519,6 +519,8 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
       };
     }
 
+    if (!effectiveStaticFilters) return;
+
     const overrideStart = playbackYear ? `${playbackYear}-01-01` : undefined;
     const overrideEnd = playbackYear ? `${playbackYear}-12-31` : undefined;
     const resolvedMinPlays = playbackYear ? Math.max(2, Math.floor(minPlays / 2)) : minPlays;
@@ -670,7 +672,7 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
     hoveredNode,
     focusedNode,
     nodeType,
-    datasetId: activeDataset.id,
+    datasetId: activeDataset?.id,
     isActive,
     keepAlive: audioPillExpanded || audioPillHovered,
   });
@@ -685,7 +687,11 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
 
   // Load entity detail telemetry lazily when Timeline or Info tab is active
   useEffect(() => {
-    if (!focusedNodeId || (inspectorTab !== "timeline" && inspectorTab !== "info")) {
+    if (!focusedNodeId || !effectiveStaticFilters || (inspectorTab !== "timeline" && inspectorTab !== "info")) {
+      if (!effectiveStaticFilters) {
+        setEntityDetail(null);
+        setDetailLoading(false);
+      }
       return;
     }
     let active = true;
@@ -720,9 +726,18 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
     isSliceLoading: inspectorSliceLoading,
     metrics: inspectorMetrics,
   } = useEntityTimelineSlice({
-    entityType: focusedNodeId ? nodeType : null,
-    entityKey: focusedNodeId,
-    filters: effectiveStaticFilters,
+    entityType: focusedNodeId && effectiveStaticFilters ? nodeType : null,
+    entityKey: focusedNodeId && effectiveStaticFilters ? focusedNodeId : null,
+    filters: effectiveStaticFilters ?? {
+      datasetId: 0,
+      startDate: "",
+      endDate: "",
+      minSeconds: 30,
+      includeSkipped: false,
+      shuffleMode: "all",
+      mediaTypes: ["music"],
+      broadGenre: "",
+    },
     detail: entityDetail,
     sliceState: timelineSliceState,
     cacheEpoch,
@@ -3629,9 +3644,12 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
                           className="btn"
                           style={{ padding: "3px 8px", fontSize: 11 }}
                           onClick={() => {
-                            const scopeDiffersFromGlobal =
-                              effectiveStaticFilters.startDate !== filters.startDate ||
-                              effectiveStaticFilters.endDate !== filters.endDate;
+                            const scopeDiffersFromGlobal = Boolean(
+                              effectiveStaticFilters &&
+                                filters &&
+                                (effectiveStaticFilters.startDate !== filters.startDate ||
+                                  effectiveStaticFilters.endDate !== filters.endDate)
+                            );
                             const handoffSlice =
                               scopeDiffersFromGlobal &&
                               timelineSliceState.zoomRange === null &&

@@ -46,7 +46,7 @@ import type { SelectedEntity } from "./EntityDrawer";
 import { UniquenessCard } from "./UniquenessCard";
 
 interface LiveSpotifyOverviewProps {
-  datasetId: number;
+  datasetId?: number;
   timeRange: SpotifyTimeRange;
   onChangeTimeRange: (tr: SpotifyTimeRange) => void;
   cacheEpoch: number;

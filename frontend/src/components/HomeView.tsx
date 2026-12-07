@@ -19,9 +19,10 @@ import type {
   SpotifyConnectionStatus,
 } from "../types";
 import type { SelectedEntity } from "./EntityDrawer";
+import { Tooltip } from "./Tooltip";
 
 interface HomeViewProps {
-  activeDataset: Dataset;
+  activeDataset?: Dataset;
   spotifyStatus: SpotifyConnectionStatus | null;
   listeningSource: ListeningSourceMode;
   onChangeListeningSource: (mode: ListeningSourceMode) => void;
@@ -84,13 +85,14 @@ export const HomeView: React.FC<HomeViewProps> = ({
   const hasDataRef = useRef<boolean>(false);
 
   const isConnected = Boolean(spotifyStatus?.connected);
+  const hasDataset = Boolean(activeDataset);
   const selectedSource: "live" | "export" =
-    listeningSource === "export" ? "export" : isConnected ? "live" : "export";
+    !hasDataset ? "live" : listeningSource === "export" ? "export" : isConnected ? "live" : "export";
   const isBusy = loading || refreshing;
 
   const currentKey = JSON.stringify({
-    datasetId: activeDataset.id,
-    listeningSource,
+    datasetId: activeDataset?.id ?? null,
+    listeningSource: selectedSource,
     isConnected,
     cacheEpoch,
   });
@@ -105,8 +107,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
       setError(null);
       try {
         const res = await api.getHomeRecent({
-          datasetId: activeDataset.id,
-          source: listeningSource,
+          datasetId: activeDataset?.id,
+          source: hasDataset ? listeningSource : "live",
           refresh: forceRefresh,
         });
         setData(res);
@@ -140,7 +142,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
         setRefreshing(false);
       }
     },
-    [activeDataset.id, listeningSource, currentKey]
+    [activeDataset?.id, hasDataset, listeningSource, currentKey]
   );
 
   useEffect(() => {
@@ -219,7 +221,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
               </span>
             ) : (
               <span className="pill">
-                Static Export · {data?.dataset_name || activeDataset.name}
+                Static Export · {data?.dataset_name || activeDataset?.name || "Static Export"}
               </span>
             )}
           </div>
@@ -246,15 +248,26 @@ export const HomeView: React.FC<HomeViewProps> = ({
             >
               Live Recent {!isConnected && "· Connect"}
             </button>
-            <button
-              type="button"
-              aria-pressed={effectiveSource === "export"}
-              className={`seg-btn ${effectiveSource === "export" ? "active" : ""}`}
-              onClick={() => onChangeListeningSource("export")}
-              title="Show the most recent listening from your active static export"
+            <Tooltip
+              content={
+                hasDataset
+                  ? undefined
+                  : "Import a Spotify export in Datasets & Spotify to view Static Export"
+              }
             >
-              Static Export
-            </button>
+              <button
+                type="button"
+                aria-pressed={effectiveSource === "export"}
+                aria-disabled={!hasDataset}
+                className={`seg-btn ${effectiveSource === "export" ? "active" : ""}`}
+                onClick={() => {
+                  if (!hasDataset) return;
+                  onChangeListeningSource("export");
+                }}
+              >
+                Static Export
+              </button>
+            </Tooltip>
           </div>
 
           <button
@@ -280,7 +293,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
             <span>
               {selectedSource === "live"
                 ? "Syncing Live Spotify recent plays, albums, and artwork…"
-                : `Loading recent listening from ${activeDataset.name}…`}
+                : `Loading recent listening from ${activeDataset?.name || "Static Export"}…`}
             </span>
           </div>
         </div>

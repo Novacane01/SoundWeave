@@ -1,12 +1,14 @@
 import React, { useMemo } from "react";
 import { CalendarClock, Database, Link2, Radio } from "lucide-react";
 import type { Dataset, GlobalFilters, ScopeMode, SpotifyConnectionStatus } from "../types";
+import { Tooltip } from "./Tooltip";
 
 export interface ResolvedScope {
   isSpotifyConnected: boolean;
+  hasDataset: boolean;
   showLiveSpotify: boolean;
   showEmptyLast12mFallback: boolean;
-  effectiveStaticFilters: GlobalFilters;
+  effectiveStaticFilters: GlobalFilters | null;
   todayIso: string;
   twelveMonthsAgoIso: string;
   datasetMaxDate: string;
@@ -21,25 +23,26 @@ function isoDateOffsetMonths(baseDate: Date, deltaMonths: number): string {
 }
 
 export function useResolvedScope(
-  filters: GlobalFilters,
-  activeDataset: Dataset,
+  filters: GlobalFilters | null,
+  activeDataset: Dataset | undefined,
   spotifyStatus: SpotifyConnectionStatus | null,
   scopeMode: ScopeMode,
   useDatasetLatest12m: boolean
 ): ResolvedScope {
   const isSpotifyConnected = Boolean(spotifyStatus?.connected);
+  const hasDataset = Boolean(activeDataset && filters);
 
   const bounds = useMemo(() => {
     const now = new Date();
     const today = now.toISOString().slice(0, 10);
     const twelveAgo = isoDateOffsetMonths(now, -12);
-    const maxDate = activeDataset.max_ts ? activeDataset.max_ts.slice(0, 10) : "";
+    const maxDate = activeDataset?.max_ts ? activeDataset.max_ts.slice(0, 10) : "";
     let latestStart = "";
     if (maxDate) {
       const parsedMax = new Date(`${maxDate}T00:00:00Z`);
       if (!Number.isNaN(parsedMax.getTime())) {
         latestStart = isoDateOffsetMonths(parsedMax, -12);
-        const minDate = activeDataset.min_ts ? activeDataset.min_ts.slice(0, 10) : "";
+        const minDate = activeDataset?.min_ts ? activeDataset.min_ts.slice(0, 10) : "";
         if (minDate && latestStart < minDate) {
           latestStart = minDate;
         }
@@ -52,13 +55,18 @@ export function useResolvedScope(
       datasetLatestStartIso: latestStart,
       staticHasLast12m: Boolean(maxDate && maxDate >= twelveAgo),
     };
-  }, [activeDataset.min_ts, activeDataset.max_ts]);
+  }, [activeDataset?.min_ts, activeDataset?.max_ts]);
 
-  const showLiveSpotify = scopeMode === "last12m" && isSpotifyConnected;
+  const showLiveSpotify = isSpotifyConnected && (scopeMode === "last12m" || !hasDataset);
   const showEmptyLast12mFallback =
-    scopeMode === "last12m" && !isSpotifyConnected && !bounds.staticHasLast12m && !useDatasetLatest12m;
+    scopeMode === "last12m" &&
+    !isSpotifyConnected &&
+    hasDataset &&
+    !bounds.staticHasLast12m &&
+    !useDatasetLatest12m;
 
-  const effectiveStaticFilters = useMemo<GlobalFilters>(() => {
+  const effectiveStaticFilters = useMemo<GlobalFilters | null>(() => {
+    if (!filters) return null;
     if (scopeMode === "last12m" && !isSpotifyConnected) {
       if (useDatasetLatest12m && bounds.datasetMaxDate) {
         return {
@@ -87,6 +95,7 @@ export function useResolvedScope(
 
   return {
     isSpotifyConnected,
+    hasDataset,
     showLiveSpotify,
     showEmptyLast12mFallback,
     effectiveStaticFilters,
@@ -97,8 +106,8 @@ export function useResolvedScope(
 interface ScopeToggleBarProps {
   scopeMode: ScopeMode;
   onChangeScopeMode: (mode: ScopeMode) => void;
-  activeDataset: Dataset;
-  filters: GlobalFilters;
+  activeDataset?: Dataset;
+  filters: GlobalFilters | null;
   spotifyStatus: SpotifyConnectionStatus | null;
   resolved: ResolvedScope;
   liveCaption?: string;
@@ -113,6 +122,8 @@ export const ScopeToggleBar: React.FC<ScopeToggleBarProps> = ({
   resolved,
   liveCaption = "Live Spotify data",
 }) => {
+  const effectiveScope: ScopeMode = !resolved.hasDataset && resolved.isSpotifyConnected ? "last12m" : scopeMode;
+
   return (
     <div
       style={{
@@ -123,13 +134,15 @@ export const ScopeToggleBar: React.FC<ScopeToggleBarProps> = ({
         gap: 12,
       }}
     >
-      <div className="seg-control" style={{ padding: 3 }}>
+      <div className="seg-control" role="group" aria-label="Listening Scope" style={{ padding: 3 }}>
         <button
-          className={`seg-btn ${scopeMode === "last12m" ? "active" : ""}`}
+          type="button"
+          aria-pressed={effectiveScope === "last12m"}
+          className={`seg-btn ${effectiveScope === "last12m" ? "active" : ""}`}
           onClick={() => onChangeScopeMode("last12m")}
           style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "6px 12px" }}
         >
-          <Radio size={13} color={resolved.isSpotifyConnected ? "var(--accent)" : undefined} />
+          <Radio size={13} color={resolved.isSpotifyConnected ? "var(--accent)" : undefined} aria-hidden="true" />
           Last 12 Months
           {resolved.isSpotifyConnected ? (
             <span
@@ -140,29 +153,43 @@ export const ScopeToggleBar: React.FC<ScopeToggleBarProps> = ({
                 background: "var(--accent)",
                 display: "inline-block",
               }}
-              title="Powered by connected Spotify account"
+              aria-hidden="true"
             />
           ) : (
             <span style={{ fontSize: 10.5, color: "var(--text-muted)" }}>(Export Fallback)</span>
           )}
         </button>
-        <button
-          className={`seg-btn ${scopeMode === "export" ? "active" : ""}`}
-          onClick={() => onChangeScopeMode("export")}
-          style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "6px 12px" }}
+        <Tooltip
+          content={
+            resolved.hasDataset
+              ? undefined
+              : "Import a Spotify export in Datasets & Spotify to view All-Time Export"
+          }
         >
-          <Database size={13} />
-          All-Time Export
-        </button>
+          <button
+            type="button"
+            aria-pressed={effectiveScope === "export"}
+            aria-disabled={!resolved.hasDataset}
+            className={`seg-btn ${effectiveScope === "export" ? "active" : ""}`}
+            onClick={() => {
+              if (!resolved.hasDataset) return;
+              onChangeScopeMode("export");
+            }}
+            style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "6px 12px" }}
+          >
+            <Database size={13} aria-hidden="true" />
+            All-Time Export
+          </button>
+        </Tooltip>
       </div>
 
       <div style={{ fontSize: 12, color: "var(--text-muted)", display: "flex", alignItems: "center", gap: 8 }}>
-        {scopeMode === "export" ? (
+        {effectiveScope === "export" && activeDataset ? (
           <span>
             Viewing <strong style={{ color: "var(--text-secondary)" }}>{activeDataset.name}</strong> ·{" "}
             <span className="mono">
-              {filters.startDate || activeDataset.min_ts?.slice(0, 10) || "—"} →{" "}
-              {filters.endDate || activeDataset.max_ts?.slice(0, 10) || "—"}
+              {filters?.startDate || activeDataset.min_ts?.slice(0, 10) || "—"} →{" "}
+              {filters?.endDate || activeDataset.max_ts?.slice(0, 10) || "—"}
             </span>
           </span>
         ) : resolved.isSpotifyConnected ? (
@@ -186,7 +213,7 @@ export const ScopeToggleBar: React.FC<ScopeToggleBarProps> = ({
 };
 
 interface EmptyLast12mCardProps {
-  activeDataset: Dataset;
+  activeDataset?: Dataset;
   resolved: ResolvedScope;
   featureName: string;
   onGoToConnect: () => void;
@@ -233,7 +260,7 @@ export const EmptyLast12mCard: React.FC<EmptyLast12mCardProps> = ({
           No listening data in the last 12 months
         </h3>
         <p style={{ margin: "8px 0 0", fontSize: 13, color: "var(--text-secondary)", lineHeight: 1.55 }}>
-          Your active static export (<strong>{activeDataset.name}</strong>) ends on{" "}
+          Your active static export (<strong>{activeDataset?.name || "Static Export"}</strong>) ends on{" "}
           <code className="mono" style={{ color: "var(--text-primary)" }}>
             {resolved.datasetMaxDate || "unknown date"}
           </code>

@@ -133,7 +133,7 @@ export default function App() {
   }, []);
 
   const loadDatasets = useCallback(
-    async (preferId?: number) => {
+    async (preferId?: number, spotifyConnectedOverride?: boolean) => {
       try {
         const res = await api.getDatasets();
         setDatasets(res.datasets);
@@ -150,13 +150,21 @@ export default function App() {
         } else {
           setFilters(null);
           setSelectedEntity(null);
-          setActiveTab((prev) => (prev === "help" ? prev : "datasets"));
+          setScopeMode("last12m");
+          setListeningSource("auto");
+          const isConnected =
+            spotifyConnectedOverride !== undefined
+              ? spotifyConnectedOverride
+              : Boolean(spotifyStatus?.connected);
+          if (!isConnected) {
+            setActiveTab((prev) => (prev === "help" ? prev : "datasets"));
+          }
         }
       } catch (err: unknown) {
         setBootError(err instanceof Error ? err.message : "Could not reach backend API.");
       }
     },
-    [filters, initFiltersForDataset]
+    [filters, initFiltersForDataset, spotifyStatus?.connected]
   );
 
   const refreshEnrichment = useCallback(() => {
@@ -167,10 +175,21 @@ export default function App() {
     api.getSpotifyStatus(false).then(setSpotifyStatus).catch(() => {});
   }, []);
 
+  const bootApp = useCallback(async () => {
+    let connected = false;
+    try {
+      const sp = await api.getSpotifyStatus(false);
+      setSpotifyStatus(sp);
+      connected = Boolean(sp?.connected);
+    } catch {
+      // ignore; datasets boot still proceeds
+    }
+    await loadDatasets(undefined, connected);
+  }, [loadDatasets]);
+
   useEffect(() => {
-    loadDatasets();
+    void bootApp();
     refreshEnrichment();
-    refreshSpotifyStatus();
     api
       .getTaxonomy()
       .then((res) => setBroadGenres(res.broad_genres))
@@ -342,7 +361,7 @@ export default function App() {
       <div className="loading-state" style={{ height: "100dvh", flexDirection: "column", gap: 12 }}>
         <div style={{ fontSize: "1rem", fontWeight: 600 }}>Unable to reach the SoundWeave backend</div>
         <div style={{ color: "var(--ink-muted)", fontSize: "var(--text-sm)" }}>{bootError}</div>
-        <button type="button" className="btn btn-primary" onClick={() => loadDatasets()}>
+        <button type="button" className="btn btn-primary" onClick={() => void bootApp()}>
           Retry Connection
         </button>
       </div>
@@ -358,6 +377,8 @@ export default function App() {
   }
 
   const hasDataset = Boolean(filters && activeDataset);
+  const isSpotifyConnected = Boolean(spotifyStatus?.connected);
+  const canUseAnalyticsTabs = hasDataset || isSpotifyConnected;
 
   return (
     <TooltipProvider>
@@ -470,17 +491,19 @@ export default function App() {
           <main
             id="main-content"
             className={`main-scroll${
-              hasDataset && (activeTab === "time_machine" || activeTab === "graph") ? " main-scroll-fit" : ""
+              canUseAnalyticsTabs && (activeTab === "time_machine" || activeTab === "graph")
+                ? " main-scroll-fit"
+                : ""
             }`}
           >
-            {!hasDataset && activeTab !== "datasets" && activeTab !== "help" && (
+            {!canUseAnalyticsTabs && activeTab !== "datasets" && activeTab !== "help" && (
               <div className="page-container">
                 <div className="card" style={{ padding: 28, textAlign: "center", maxWidth: 520, margin: "48px auto" }}>
                   <h2 className="card-title" style={{ justifyContent: "center", marginBottom: 8 }}>
-                    No Dataset Loaded
+                    No Dataset or Spotify Account Connected
                   </h2>
                   <p style={{ fontSize: "var(--text-sm)", color: "var(--ink-secondary)", marginBottom: 18 }}>
-                    Import a Spotify Extended Streaming History export in Datasets &amp; Spotify to explore your listening analytics, Time Machine eras, and relationship graphs.
+                    Connect your Spotify account for live listening analytics, or import a Spotify Extended Streaming History export in Datasets &amp; Spotify for all-time history and Time Machine eras.
                   </p>
                   <button type="button" className="btn btn-primary" onClick={() => handleSelectTab("datasets")}>
                     Open Datasets &amp; Spotify
@@ -489,7 +512,7 @@ export default function App() {
               </div>
             )}
 
-            {hasDataset && activeDataset && mountedTabs.has("home") && (
+            {canUseAnalyticsTabs && mountedTabs.has("home") && (
               <div className="page-container" style={{ display: activeTab === "home" ? "block" : "none" }}>
                 <HomeView
                   activeDataset={activeDataset}
@@ -505,7 +528,7 @@ export default function App() {
               </div>
             )}
 
-            {hasDataset && activeDataset && mountedTabs.has("recommendations") && (
+            {canUseAnalyticsTabs && mountedTabs.has("recommendations") && (
               <div className="page-container" style={{ display: activeTab === "recommendations" ? "block" : "none" }}>
                 <RecommendationsView
                   activeDataset={activeDataset}
@@ -520,7 +543,7 @@ export default function App() {
               </div>
             )}
 
-            {hasDataset && activeDataset && mountedTabs.has("time_machine") && (
+            {canUseAnalyticsTabs && mountedTabs.has("time_machine") && (
               <div
                 style={{
                   display: activeTab === "time_machine" ? "flex" : "none",
@@ -539,7 +562,7 @@ export default function App() {
               </div>
             )}
 
-            {hasDataset && filters && activeDataset && mountedTabs.has("overview") && (
+            {canUseAnalyticsTabs && mountedTabs.has("overview") && (
               <div className="page-container" style={{ display: activeTab === "overview" ? "block" : "none" }}>
                 <OverviewView
                   filters={filters}
@@ -555,12 +578,14 @@ export default function App() {
                   cacheEpoch={cacheEpoch}
                   onInspect={setSelectedEntity}
                   onGoToEnrichment={() => handleSelectTab("datasets")}
-                  onQuickFilterGenre={(g) => setFilters({ ...filters, broadGenre: g })}
+                  onQuickFilterGenre={(g) =>
+                    setFilters((prev) => (prev ? { ...prev, broadGenre: g } : prev))
+                  }
                 />
               </div>
             )}
 
-            {hasDataset && filters && activeDataset && mountedTabs.has("genres") && (
+            {canUseAnalyticsTabs && mountedTabs.has("genres") && (
               <div className="page-container" style={{ display: activeTab === "genres" ? "block" : "none" }}>
                 <GenreTimelineView
                   filters={filters}
@@ -578,7 +603,7 @@ export default function App() {
               </div>
             )}
 
-            {hasDataset && filters && activeDataset && mountedTabs.has("graph") && (
+            {canUseAnalyticsTabs && mountedTabs.has("graph") && (
               <div
                 style={{
                   display: activeTab === "graph" ? "flex" : "none",
@@ -603,7 +628,7 @@ export default function App() {
               </div>
             )}
 
-            {hasDataset && filters && activeDataset && mountedTabs.has("habits") && (
+            {canUseAnalyticsTabs && mountedTabs.has("habits") && (
               <div className="page-container" style={{ display: activeTab === "habits" ? "block" : "none" }}>
                 <HabitsView
                   filters={filters}
@@ -647,7 +672,7 @@ export default function App() {
           </main>
         </div>
 
-        {(filters || selectedEntity?.liveOnly) && (
+        {(filters || selectedEntity) && (
           <EntityDrawer
             entity={selectedEntity}
             filters={filters}

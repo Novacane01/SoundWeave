@@ -34,7 +34,7 @@ import type { SelectedEntity } from "./EntityDrawer";
 import { InfoTip, Tooltip } from "./Tooltip";
 
 interface RecommendationsViewProps {
-  activeDataset: Dataset;
+  activeDataset?: Dataset;
   spotifyStatus: SpotifyConnectionStatus | null;
   listeningSource: ListeningSourceMode;
   onChangeListeningSource: (mode: ListeningSourceMode) => void;
@@ -97,8 +97,9 @@ export const RecommendationsView: React.FC<RecommendationsViewProps> = ({
   const [audioProgress, setAudioProgress] = useState<number>(0);
 
   const isConnected = Boolean(spotifyStatus?.connected);
+  const hasDataset = Boolean(activeDataset);
   const selectedSource: "live" | "export" =
-    listeningSource === "export" ? "export" : isConnected ? "live" : "export";
+    !hasDataset ? "live" : listeningSource === "export" ? "export" : isConnected ? "live" : "export";
   const isBusy = loading || refreshing;
 
   const stopAudio = useCallback(() => {
@@ -166,8 +167,8 @@ export const RecommendationsView: React.FC<RecommendationsViewProps> = ({
   const hasDataRef = useRef<boolean>(false);
 
   const currentKey = JSON.stringify({
-    datasetId: activeDataset.id,
-    listeningSource,
+    datasetId: activeDataset?.id ?? null,
+    listeningSource: selectedSource,
     isConnected,
     allowDeepCuts,
     wildcardGenre,
@@ -191,8 +192,8 @@ export const RecommendationsView: React.FC<RecommendationsViewProps> = ({
       setError(null);
       try {
         const res = await api.getRecommendations({
-          datasetId: activeDataset.id,
-          source: listeningSource,
+          datasetId: activeDataset?.id,
+          source: hasDataset ? listeningSource : "live",
           allowKnownDeepCuts: allowDeepCuts,
           wildcardGenre: wc || undefined,
           throwbackGenre: tb || undefined,
@@ -210,8 +211,8 @@ export const RecommendationsView: React.FC<RecommendationsViewProps> = ({
           }
         }
         const resolvedKey = JSON.stringify({
-          datasetId: activeDataset.id,
-          listeningSource,
+          datasetId: activeDataset?.id ?? null,
+          listeningSource: selectedSource,
           isConnected,
           allowDeepCuts,
           wildcardGenre: wc,
@@ -233,7 +234,7 @@ export const RecommendationsView: React.FC<RecommendationsViewProps> = ({
         setBusyLabel("");
       }
     },
-    [activeDataset.id, listeningSource, isConnected, allowDeepCuts, wildcardGenre, throwbackGenre, seedOffset, cacheEpoch]
+    [activeDataset?.id, hasDataset, listeningSource, selectedSource, isConnected, allowDeepCuts, wildcardGenre, throwbackGenre, seedOffset, cacheEpoch]
   );
 
   const loadSavedCrate = useCallback(async () => {
@@ -936,8 +937,10 @@ export const RecommendationsView: React.FC<RecommendationsViewProps> = ({
               ))}
             </div>
 
-            <div className="seg-control">
+            <div className="seg-control" role="group" aria-label="Listening Scope">
               <button
+                type="button"
+                aria-pressed={effectiveSource === "live"}
                 className={`seg-btn ${effectiveSource === "live" ? "active" : ""}`}
                 onClick={() => {
                   if (!isConnected) {
@@ -949,12 +952,26 @@ export const RecommendationsView: React.FC<RecommendationsViewProps> = ({
               >
                 Live Recent {!isConnected && "· Connect"}
               </button>
-              <button
-                className={`seg-btn ${effectiveSource === "export" ? "active" : ""}`}
-                onClick={() => onChangeListeningSource("export")}
+              <Tooltip
+                content={
+                  hasDataset
+                    ? undefined
+                    : "Import a Spotify export in Datasets & Spotify to use Static Export"
+                }
               >
-                Static Export
-              </button>
+                <button
+                  type="button"
+                  aria-pressed={effectiveSource === "export"}
+                  aria-disabled={!hasDataset}
+                  className={`seg-btn ${effectiveSource === "export" ? "active" : ""}`}
+                  onClick={() => {
+                    if (!hasDataset) return;
+                    onChangeListeningSource("export");
+                  }}
+                >
+                  Static Export
+                </button>
+              </Tooltip>
             </div>
           </div>
 
@@ -1021,7 +1038,7 @@ export const RecommendationsView: React.FC<RecommendationsViewProps> = ({
                 {busyLabel ||
                   (selectedSource === "live"
                     ? "Fetching fresh recommendations & 30s previews from your Live Recent listening..."
-                    : `Building recommendations & 30s previews from Static Export (${activeDataset.name})...`)}
+                    : `Building recommendations & 30s previews from Static Export (${activeDataset?.name || "Static Export"})…`)}
               </span>
             </div>
           </div>

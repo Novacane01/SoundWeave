@@ -29,8 +29,8 @@ import {
 import { InfoTip, Tooltip as HoverTooltip } from "./Tooltip";
 
 interface GenreTimelineViewProps {
-  filters: GlobalFilters;
-  activeDataset: Dataset;
+  filters: GlobalFilters | null;
+  activeDataset?: Dataset;
   spotifyStatus: SpotifyConnectionStatus | null;
   scopeMode: ScopeMode;
   onChangeScopeMode: (mode: ScopeMode) => void;
@@ -110,7 +110,7 @@ export const GenreTimelineView: React.FC<GenreTimelineViewProps> = ({
 
   // Fetch static genre timeline
   useEffect(() => {
-    if (!isActive || showLiveSpotify || showEmptyLast12mFallback) return;
+    if (!isActive || showLiveSpotify || showEmptyLast12mFallback || !effectiveStaticFilters) return;
     const valueMode = chartStyle === "share" ? "share" : "hours";
     const resolvedParent = level === "subgenre" && parentGenre ? parentGenre : undefined;
     const reqKey = JSON.stringify({

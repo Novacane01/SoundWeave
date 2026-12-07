@@ -37,8 +37,8 @@ import {
 import { InfoTip } from "./Tooltip";
 
 interface HabitsViewProps {
-  filters: GlobalFilters;
-  activeDataset: Dataset;
+  filters: GlobalFilters | null;
+  activeDataset?: Dataset;
   spotifyStatus: SpotifyConnectionStatus | null;
   scopeMode: ScopeMode;
   onChangeScopeMode: (mode: ScopeMode) => void;
@@ -84,7 +84,7 @@ export const HabitsView: React.FC<HabitsViewProps> = ({
   const { showLiveSpotify, showEmptyLast12mFallback, effectiveStaticFilters } = resolved;
 
   useEffect(() => {
-    if (!isActive || showLiveSpotify || showEmptyLast12mFallback) return;
+    if (!isActive || showLiveSpotify || showEmptyLast12mFallback || !effectiveStaticFilters) return;
     const reqKey = JSON.stringify({ effectiveStaticFilters, cacheEpoch, retryNonce });
     if (lastKeyRef.current === reqKey) return;
 
@@ -137,7 +137,7 @@ export const HabitsView: React.FC<HabitsViewProps> = ({
       <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
         {modeSwitcherBar}
         <LiveSpotifyHabits
-          datasetId={filters.datasetId}
+          datasetId={filters?.datasetId}
           cacheEpoch={cacheEpoch}
           onInspect={onInspect}
         />

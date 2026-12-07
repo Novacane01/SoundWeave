@@ -52,6 +52,7 @@ export const DatasetsView: React.FC<DatasetsViewProps> = ({
   onRefreshEnrichment,
 }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const ejectBtnRefs = useRef<Map<number, HTMLButtonElement | null>>(new Map());
   const [dragging, setDragging] = useState(false);
   const [uploadName, setUploadName] = useState("");
   const [uploading, setUploading] = useState(false);
@@ -380,9 +381,11 @@ export const DatasetsView: React.FC<DatasetsViewProps> = ({
                     background: active ? "var(--accent-soft)" : "rgba(245, 241, 234, 0.028)",
                     border: active ? "1px solid var(--accent-border)" : "1px solid var(--border-subtle)",
                     display: "flex",
+                    flexWrap: "wrap",
                     alignItems: "center",
                     justifyContent: "space-between",
-                    gap: 10,
+                    columnGap: 10,
+                    rowGap: 8,
                   }}
                 >
                   <button
@@ -390,8 +393,9 @@ export const DatasetsView: React.FC<DatasetsViewProps> = ({
                     onClick={() => onSelectDataset(ds.id)}
                     aria-pressed={active}
                     style={{
-                      flex: 1,
+                      flex: "1 1 200px",
                       minWidth: 0,
+                      overflow: "hidden",
                       border: "none",
                       background: "transparent",
                       padding: 0,
@@ -401,9 +405,25 @@ export const DatasetsView: React.FC<DatasetsViewProps> = ({
                       cursor: "pointer",
                     }}
                   >
-                    <div style={{ fontWeight: 600, fontSize: 13.5, display: "flex", alignItems: "center", gap: 8 }}>
-                      {ds.name}
-                      {active && <span className="pill pill-emerald">Active</span>}
+                    <div
+                      style={{
+                        fontWeight: 600,
+                        fontSize: 13.5,
+                        display: "flex",
+                        flexWrap: "wrap",
+                        alignItems: "center",
+                        gap: 8,
+                        minWidth: 0,
+                      }}
+                    >
+                      <span style={{ minWidth: 0, overflowWrap: "anywhere" }}>
+                        {ds.name}
+                      </span>
+                      {active && (
+                        <span className="pill pill-emerald" style={{ flexShrink: 0 }}>
+                          Active
+                        </span>
+                      )}
                     </div>
                     <div style={{ fontSize: 11.5, color: "var(--ink-muted)", marginTop: 3 }}>
                       <span className="mono">{ds.total_rows.toLocaleString()}</span> total rows ·{" "}
@@ -413,34 +433,65 @@ export const DatasetsView: React.FC<DatasetsViewProps> = ({
                       </span>
                     </div>
                   </button>
-                  <div style={{ display: "flex", alignItems: "center", gap: 6, flexShrink: 0 }}>
+                  <div
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      gap: 6,
+                      flexShrink: 0,
+                      marginInlineStart: "auto",
+                    }}
+                  >
                     {isConfirming ? (
                       <>
                         <button
+                          type="button"
                           className="btn btn-danger"
-                          style={{ padding: "4px 9px", fontSize: 11.5 }}
+                          style={{ padding: "4px 9px", fontSize: 11.5, whiteSpace: "nowrap" }}
                           disabled={isDeleting}
                           onClick={() => handleDeleteDataset(ds.id)}
                         >
-                          {isDeleting ? "Ejecting..." : "Confirm Eject"}
+                          {isDeleting ? "Ejecting…" : "Confirm Eject"}
                         </button>
                         <button
+                          type="button"
+                          autoFocus
                           className="btn"
-                          style={{ padding: "4px 8px", fontSize: 11.5 }}
+                          style={{ padding: "4px 8px", fontSize: 11.5, whiteSpace: "nowrap" }}
                           disabled={isDeleting}
-                          onClick={() => setConfirmDeleteId(null)}
+                          onClick={() => {
+                            setConfirmDeleteId(null);
+                            requestAnimationFrame(() => {
+                              ejectBtnRefs.current.get(ds.id)?.focus();
+                            });
+                          }}
                         >
                           Cancel
                         </button>
                       </>
                     ) : (
                       <button
+                        ref={(el) => {
+                          if (el) {
+                            ejectBtnRefs.current.set(ds.id, el);
+                          } else {
+                            ejectBtnRefs.current.delete(ds.id);
+                          }
+                        }}
+                        type="button"
                         className="btn btn-danger"
-                        style={{ padding: "5px 9px", fontSize: 11.5, display: "inline-flex", alignItems: "center", gap: 5 }}
+                        style={{
+                          padding: "5px 9px",
+                          fontSize: 11.5,
+                          display: "inline-flex",
+                          alignItems: "center",
+                          gap: 5,
+                          whiteSpace: "nowrap",
+                        }}
                         onClick={() => setConfirmDeleteId(ds.id)}
                         title="Eject / remove dataset from Personal Store"
                       >
-                        <Trash2 size={13} /> Eject
+                        <Trash2 size={13} aria-hidden="true" /> Eject
                       </button>
                     )}
                   </div>

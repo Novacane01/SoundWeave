@@ -53,8 +53,8 @@ import { InfoTip, Tooltip as HoverTooltip } from "./Tooltip";
 import { UniquenessCard } from "./UniquenessCard";
 
 interface OverviewViewProps {
-  filters: GlobalFilters;
-  activeDataset: Dataset;
+  filters: GlobalFilters | null;
+  activeDataset?: Dataset;
   spotifyStatus: SpotifyConnectionStatus | null;
   scopeMode: ScopeMode;
   onChangeScopeMode: (mode: ScopeMode) => void;
@@ -113,7 +113,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
   const { showLiveSpotify, showEmptyLast12mFallback, effectiveStaticFilters } = resolved;
 
   useEffect(() => {
-    if (!isActive || showLiveSpotify || showEmptyLast12mFallback) return;
+    if (!isActive || showLiveSpotify || showEmptyLast12mFallback || !effectiveStaticFilters) return;
     const reqKey = JSON.stringify({ effectiveStaticFilters, cacheEpoch, retryNonce });
     if (lastOverviewKeyRef.current === reqKey) return;
 
@@ -146,7 +146,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
   }, [entity, metric]);
 
   useEffect(() => {
-    if (!isActive || showLiveSpotify || showEmptyLast12mFallback) return;
+    if (!isActive || showLiveSpotify || showEmptyLast12mFallback || !effectiveStaticFilters) return;
     const reqKey = JSON.stringify({
       effectiveStaticFilters,
       entity,
@@ -214,7 +214,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
       <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
         {modeSwitcherBar}
         <LiveSpotifyOverview
-          datasetId={filters.datasetId}
+          datasetId={filters?.datasetId}
           timeRange={liveTimeRange}
           onChangeTimeRange={onChangeLiveTimeRange}
           cacheEpoch={cacheEpoch}

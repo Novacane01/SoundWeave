@@ -1174,12 +1174,18 @@ button.kpi-card:active {
     transform var(--dur-press) var(--ease-out);
 }
 
-.seg-btn:not(:disabled):active {
+.seg-btn:not(:disabled):not([aria-disabled="true"]):active {
   transform: scale(0.96);
 }
 
+.seg-btn:disabled,
+.seg-btn[aria-disabled="true"] {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
 @media (hover: hover) and (pointer: fine) {
-  .seg-btn:hover:not(.active) {
+  .seg-btn:hover:not(.active):not(:disabled):not([aria-disabled="true"]) {
     color: var(--ink-primary);
   }
 }

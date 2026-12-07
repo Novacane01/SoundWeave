@@ -36,7 +36,7 @@ import type { SelectedEntity } from "./EntityDrawer";
 import { InfoTip } from "./Tooltip";
 
 interface LiveSpotifyHabitsProps {
-  datasetId: number;
+  datasetId?: number;
   cacheEpoch: number;
   onInspect: (entity: SelectedEntity) => void;
 }

@@ -122,8 +122,10 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   const inputRef = useRef<HTMLInputElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
 
-  const isLiveScope = scopeMode === "last12m" && Boolean(spotifyStatus?.connected);
   const hasDataset = Boolean(activeDatasetId);
+  const isSpotifyConnected = Boolean(spotifyStatus?.connected);
+  const isLiveScope = isSpotifyConnected && (scopeMode === "last12m" || !hasDataset);
+  const canUseAnalyticsTabs = hasDataset || isSpotifyConnected;
 
   // Reset transient state on close and focus immediately on open (zero animation)
   useEffect(() => {
@@ -199,7 +201,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     const out: PaletteViewDef[] = [];
     for (const g of NAV_GROUPS) {
       for (const item of g.items) {
-        if (!hasDataset && item.id !== "datasets" && item.id !== "help") continue;
+        if (!canUseAnalyticsTabs && item.id !== "datasets" && item.id !== "help") continue;
         out.push({
           id: item.id,
           label: item.label,
@@ -210,7 +212,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       }
     }
     return out;
-  }, [activeTab, hasDataset]);
+  }, [activeTab, canUseAnalyticsTabs]);
 
   const actionDefs = useMemo<PaletteActionDef[]>(() => {
     const actions: PaletteActionDef[] = [];
@@ -509,7 +511,13 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
             })}
             <span className="cmd-scope-hint">
               <Sparkles size={11} aria-hidden="true" />
-              {isLiveScope ? "Live + Export" : "All-Time Export"}
+              {isLiveScope
+                ? hasDataset
+                  ? "Live + Export"
+                  : "Live Spotify"
+                : hasDataset
+                ? "All-Time Export"
+                : "No Data"}
             </span>
           </div>
 
