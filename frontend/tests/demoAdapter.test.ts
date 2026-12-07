@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import { createDemoTransport, type DemoSnapshot } from "../src/demoAdapter.ts";
@@ -284,4 +285,399 @@ test("demo transport blocks mutating actions with clear read-only Demo Mode erro
   await assert.rejects(() => demo.deleteDataset(1), /Demo Mode is read-only/i);
   await assert.rejects(() => demo.startSpotifyAuth("https://example.pages.dev"), /Demo Mode is read-only/i);
   await assert.rejects(() => demo.saveSettings(), /Demo Mode is read-only/i);
+});
+
+test("live Spotify graph switches nodeType and edgeMode and applies topN and minEdgeWeight filters", async () => {
+  const snap = makeMinimalSnapshot();
+  snap.spotify_live.graphs = {
+    "artist:genre": {
+      connected: true,
+      node_type: "artist",
+      edge_mode: "genre",
+      nodes: [
+        { id: "radiohead", label: "Radiohead", sublabel: "Indie", plays: 120, hours: 8, primary_genre: "Indie & Alternative", genres: ["art rock"], community: 0, degree: 1, first_year: 2020, last_year: 2026, peak_month: "2026-01", image_url: null },
+      ],
+      edges: [],
+      communities: [{ id: 0, name: "Indie", size: 1, top_node: "Radiohead" }],
+      available_years: [],
+      stats: { node_count: 1, edge_count: 0, community_count: 1, needs_genre_enrichment: false },
+    },
+    "track:era": {
+      connected: true,
+      node_type: "track",
+      edge_mode: "era",
+      nodes: [
+        { id: "a:::t1", label: "Track 1", sublabel: "Artist A", plays: 90, hours: 6, primary_genre: "Electronic", genres: ["house"], community: 0, degree: 2, first_year: 2025, last_year: 2026, peak_month: "2026-02", image_url: null },
+        { id: "a:::t2", label: "Track 2", sublabel: "Artist A", plays: 60, hours: 4, primary_genre: "Electronic", genres: ["house"], community: 0, degree: 2, first_year: 2025, last_year: 2026, peak_month: "2026-02", image_url: null },
+        { id: "b:::t3", label: "Track 3", sublabel: "Artist B", plays: 30, hours: 2, primary_genre: "Jazz", genres: ["modal jazz"], community: 1, degree: 1, first_year: 2025, last_year: 2026, peak_month: "2026-03", image_url: null },
+      ],
+      edges: [
+        { source: "a:::t1", target: "a:::t2", weight: 0.72, raw_count: 72, context: "Peaked together" },
+        { source: "a:::t1", target: "b:::t3", weight: 0.15, raw_count: 15, context: "Mild overlap" },
+      ],
+      communities: [
+        { id: 0, name: "Electronic", size: 2, top_node: "Track 1" },
+        { id: 1, name: "Jazz", size: 1, top_node: "Track 3" },
+      ],
+      available_years: [],
+      stats: { node_count: 3, edge_count: 2, community_count: 2, needs_genre_enrichment: false },
+    },
+  };
+  const demo = createDemoTransport(snap, makeMemoryStorage());
+
+  const trackEra = await demo.getSpotifyLiveGraph({
+    nodeType: "track",
+    edgeMode: "era",
+    topN: 2,
+    minEdgeWeight: 0.3,
+    sessionGapMinutes: 30,
+  });
+  assert.equal(trackEra.node_type, "track");
+  assert.equal(trackEra.edge_mode, "era");
+  assert.equal(trackEra.nodes.length, 2);
+  assert.equal(trackEra.edges.length, 1);
+  assert.equal(trackEra.stats.node_count, 2);
+  assert.equal(trackEra.stats.edge_count, 1);
+  assert.equal(trackEra.stats.community_count, 1);
+});
+
+test("live Spotify genres switches level, valueMode, parentGenre drilldown, and topN", async () => {
+  const snap = makeMinimalSnapshot();
+  snap.taxonomy.artists = [
+    { artist_key: "daft punk", artist_name: "Daft Punk", primary_broad_genre: "Electronic", broad_genres: ["Electronic"], raw_genres: ["french house", "synthpop"], source: "open_catalog", plays: 300 },
+    { artist_key: "radiohead", artist_name: "Radiohead", primary_broad_genre: "Indie & Alternative", broad_genres: ["Indie & Alternative"], raw_genres: ["art rock"], source: "open_catalog", plays: 320 },
+  ];
+  snap.spotify_live.genres_by_key = {
+    "broad:share": {
+      connected: true,
+      level: "broad",
+      parent_genre: null,
+      value_mode: "share",
+      series: ["Electronic", "Indie & Alternative"],
+      timeline: [{ period: "Last 12 Months", Electronic: 50, "Indie & Alternative": 50 }],
+      summary: [
+        { genre: "Electronic", value: 100, share: 50, share_12m: 45, share_6m: 50, share_4w: 55, delta_4w_vs_12m: 10, artists: 1 },
+        { genre: "Indie & Alternative", value: 100, share: 50, share_12m: 55, share_6m: 50, share_4w: 45, delta_4w_vs_12m: -10, artists: 1 },
+      ],
+      genre_of_the_moment: { genre: "Electronic", value: 100, share: 50, share_12m: 45, share_6m: 50, share_4w: 55, delta_4w_vs_12m: 10, artists: 1 },
+      coverage: { classified_slots: 2, total_slots: 2, ratio: 1 },
+    },
+    "subgenre:score": {
+      connected: true,
+      level: "subgenre",
+      parent_genre: null,
+      value_mode: "score",
+      series: ["french house", "art rock", "synthpop"],
+      timeline: [
+        { period: "Last 12 Months", "french house": 20, "art rock": 30, synthpop: 10 },
+        { period: "Last 6 Months", "french house": 25, "art rock": 28, synthpop: 12 },
+        { period: "Last 4 Weeks", "french house": 32, "art rock": 22, synthpop: 16 },
+      ],
+      summary: [
+        { genre: "french house", value: 77, share: 40, share_12m: 33, share_6m: 38, share_4w: 46, delta_4w_vs_12m: 13, artists: 1 },
+        { genre: "art rock", value: 80, share: 42, share_12m: 50, share_6m: 43, share_4w: 31, delta_4w_vs_12m: -19, artists: 1 },
+        { genre: "synthpop", value: 38, share: 18, share_12m: 17, share_6m: 19, share_4w: 23, delta_4w_vs_12m: 6, artists: 1 },
+      ],
+      genre_of_the_moment: { genre: "french house", value: 77, share: 40, share_12m: 33, share_6m: 38, share_4w: 46, delta_4w_vs_12m: 13, artists: 1 },
+      coverage: { classified_slots: 2, total_slots: 2, ratio: 1 },
+    },
+  };
+  const demo = createDemoTransport(snap, makeMemoryStorage());
+
+  const drilled = await demo.getSpotifyLiveGenres({
+    level: "subgenre",
+    parentGenre: "Electronic",
+    topN: 2,
+    valueMode: "score",
+    includeUnclassified: false,
+  });
+  assert.equal(drilled.level, "subgenre");
+  assert.equal(drilled.parent_genre, "Electronic");
+  assert.equal(drilled.value_mode, "score");
+  assert.deepEqual(drilled.series, ["french house", "synthpop"]);
+  assert.equal(drilled.summary?.length, 2);
+  assert.equal(drilled.genre_of_the_moment?.genre, "french house");
+});
+
+test("un-cached Entity Drawer items get deterministic, distinct seeded timelines, children, and neighbors", async () => {
+  const snap = makeMinimalSnapshot();
+  const demo = createDemoTransport(snap, makeMemoryStorage());
+
+  const g1 = await demo.getEntityDetail(BASE_FILTERS, "genre", "shoegaze");
+  const g1Again = await demo.getEntityDetail(BASE_FILTERS, "genre", "shoegaze");
+  const g2 = await demo.getEntityDetail(BASE_FILTERS, "genre", "post-punk");
+  const track = await demo.getEntityDetail(BASE_FILTERS, "track", "daft punk:::veridis quo");
+
+  assert.ok(g1.timeline.length >= 12, "seeded genre timeline should have at least 12 buckets");
+  assert.ok(g1.plays > 0 && g1.hours > 0);
+  assert.ok(g1.peak_month && g1.peak_label && g1.peak_month_plays > 0);
+  assert.ok(g1.top_children.length > 0, "seeded genre should include top artists");
+  assert.ok(g1.neighbors.length > 0, "seeded entity should include neighbors");
+  assert.deepEqual(g1.timeline, g1Again.timeline, "seeded timeline must be deterministic");
+  assert.notDeepEqual(
+    g1.timeline.map((b) => b.plays),
+    g2.timeline.map((b) => b.plays),
+    "different un-cached entities should get distinct timelines"
+  );
+
+  assert.equal(track.title, "Veridis Quo");
+  assert.equal(track.subtitle, "Daft Punk");
+  assert.ok(track.timeline.length >= 12);
+  assert.ok(track.plays > 0);
+});
+
+test("Timeline Slice returns empty top_children when slice has zero plays", async () => {
+  const snap = makeMinimalSnapshot();
+  snap.entities["artist:radiohead"].top_children = [
+    { key: "radiohead:::reckoner", name: "Reckoner", plays: 90, hours: 6.1 },
+    { key: "radiohead:::nude", name: "Nude", plays: 60, hours: 4.0 },
+  ];
+  const demo = createDemoTransport(snap, makeMemoryStorage());
+
+  const emptySlice = await demo.getEntityTimelineSlice(BASE_FILTERS, {
+    entityType: "artist",
+    key: "radiohead",
+    sliceStart: "2019-01-01",
+    sliceEnd: "2019-12-31",
+  });
+  assert.equal(emptySlice.plays, 0);
+  assert.equal(emptySlice.hours, 0);
+  assert.deepEqual(emptySlice.top_children, []);
+});
+
+test("static graph honors intentMode, sliders, and year scrubber overrides", async () => {
+  const snap = makeMinimalSnapshot();
+  snap.graphs["artist:transition:deliberate"] = {
+    node_type: "artist",
+    edge_mode: "transition",
+    directed: true,
+    intent_mode: "deliberate",
+    nodes: [
+      { id: "radiohead", label: "Radiohead", sublabel: "Indie", plays: 320, hours: 21, primary_genre: "Indie & Alternative", genres: ["art rock"], community: 0, degree: 1, first_year: 2020, last_year: 2026, peak_month: "2024-06", image_url: null },
+      { id: "portishead", label: "Portishead", sublabel: "Electronic", plays: 80, hours: 6, primary_genre: "Electronic", genres: ["trip hop"], community: 0, degree: 1, first_year: 2020, last_year: 2022, peak_month: "2021-04", image_url: null },
+      { id: "sade", label: "Sade", sublabel: "R&B", plays: 40, hours: 3, primary_genre: "R&B & Soul", genres: ["soul"], community: 1, degree: 0, first_year: 2024, last_year: 2026, peak_month: "2025-05", image_url: null },
+    ],
+    edges: [
+      { source: "radiohead", target: "portishead", weight: 0.65, raw_count: 14, context: "14 deliberate" },
+    ],
+    communities: [
+      { id: 0, name: "Indie", size: 2, top_node: "Radiohead" },
+      { id: 1, name: "R&B", size: 1, top_node: "Sade" },
+    ],
+    available_years: [2020, 2021, 2022, 2023, 2024, 2025, 2026],
+    stats: { node_count: 3, edge_count: 1, community_count: 2, needs_genre_enrichment: false },
+  };
+  snap.graphs["artist:transition:non_shuffle"] = {
+    ...snap.graphs["artist:transition:deliberate"],
+    intent_mode: "non_shuffle",
+    edges: [
+      { source: "radiohead", target: "portishead", weight: 0.85, raw_count: 22, context: "22 non-shuffle" },
+    ],
+  };
+
+  const demo = createDemoTransport(snap, makeMemoryStorage());
+
+  const nonShuffle = await demo.getGraph(BASE_FILTERS, {
+    nodeType: "artist",
+    edgeMode: "transition",
+    intentMode: "non_shuffle",
+    topN: 75,
+    minPlays: 50,
+    minEdgeWeight: 0.1,
+    sessionGapMinutes: 30,
+  });
+  assert.equal(nonShuffle.intent_mode, "non_shuffle");
+  assert.equal(nonShuffle.edges[0].raw_count, 22);
+  assert.equal(nonShuffle.nodes.length, 2, "minPlays=50 should exclude Sade (40 plays)");
+
+  const year2021 = await demo.getGraph(BASE_FILTERS, {
+    nodeType: "artist",
+    edgeMode: "transition",
+    intentMode: "deliberate",
+    topN: 75,
+    minPlays: 2,
+    minEdgeWeight: 0.1,
+    sessionGapMinutes: 30,
+    overrideStartDate: "2021-01-01",
+    overrideEndDate: "2021-12-31",
+  });
+  assert.deepEqual(
+    year2021.nodes.map((n) => n.id).sort(),
+    ["portishead", "radiohead"],
+    "2021 year scrubber should exclude Sade (first_year 2024)"
+  );
+});
+
+test("rankings honors minPlays and limit", async () => {
+  const snap = makeMinimalSnapshot();
+  snap.rankings["artists:plays"] = {
+    entity: "artists",
+    metric: "plays",
+    span_penalty: 0.5,
+    total_candidates: 3,
+    items: [
+      { rank: 1, key: "radiohead", name: "Radiohead", subtitle: "Indie", plays: 320, hours: 21, score: 320, span_days: 2000, active_months: 60, unique_tracks: 9, skip_rate: 0.08, shuffle_rate: 0.2, first_played: "2020-01-01", last_played: "2026-06-01", primary_genre: "Indie & Alternative", raw_genres: [], image_url: null, release_year: null },
+      { rank: 2, key: "daft punk", name: "Daft Punk", subtitle: "Electronic", plays: 150, hours: 10, score: 150, span_days: 1500, active_months: 40, unique_tracks: 7, skip_rate: 0.09, shuffle_rate: 0.2, first_played: "2021-01-01", last_played: "2025-06-01", primary_genre: "Electronic", raw_genres: [], image_url: null, release_year: null },
+      { rank: 3, key: "sade", name: "Sade", subtitle: "R&B", plays: 25, hours: 2, score: 25, span_days: 800, active_months: 20, unique_tracks: 3, skip_rate: 0.05, shuffle_rate: 0.2, first_played: "2023-01-01", last_played: "2026-06-01", primary_genre: "R&B & Soul", raw_genres: [], image_url: null, release_year: null },
+    ],
+  };
+  const demo = createDemoTransport(snap, makeMemoryStorage());
+
+  const res = await demo.getRankings(BASE_FILTERS, {
+    entity: "artists",
+    metric: "plays",
+    spanPenalty: 0.5,
+    minPlays: 100,
+    limit: 1,
+  });
+  assert.equal(res.items.length, 1);
+  assert.equal(res.items[0].key, "radiohead");
+  assert.equal(res.total_candidates, 2);
+});
+
+test("recommendations honors allowKnownDeepCuts, wildcardGenre, throwbackGenre, and seedOffset", async () => {
+  const snap = makeMinimalSnapshot();
+  const baseVibe = snap.recommendations.export.shelves.vibe.items[0];
+  snap.recommendations.export.shelves.vibe.items = [
+    baseVibe,
+    { ...baseVibe, item_key: "track:thundercat:them changes", title: "Them Changes", subtitle: "Thundercat" },
+    { ...baseVibe, item_key: "track:radiohead:nude", title: "Nude", subtitle: "Radiohead", novelty: "deep_cut", novelty_label: "Deep cut" },
+  ];
+  snap.recommendations.export.shelves.wildcard.items = [
+    { ...baseVibe, item_key: "track:fela:zombie", title: "Zombie", genre: "Latin & World", shelf: "wildcard" },
+    { ...baseVibe, item_key: "track:bbking:thrill", title: "The Thrill Is Gone", genre: "Blues & Reggae", shelf: "wildcard" },
+  ];
+  snap.recommendations.export.shelves.throwback.items = [
+    { ...baseVibe, item_key: "track:tv:marquee", title: "Marquee Moon", genre: "Punk & Post-Punk", shelf: "throwback" },
+    { ...baseVibe, item_key: "track:strokes:someday", title: "Someday", genre: "Rock", shelf: "throwback" },
+  ];
+  const demo = createDemoTransport(snap, makeMemoryStorage());
+
+  const defaultRecs = await demo.getRecommendations({ source: "export", allowKnownDeepCuts: false, seedOffset: 0 });
+  assert.equal(
+    defaultRecs.shelves.vibe.items.some((i) => i.novelty === "deep_cut"),
+    false,
+    "deep cuts should be filtered out when allowKnownDeepCuts is false"
+  );
+
+  const customRecs = await demo.getRecommendations({
+    source: "export",
+    allowKnownDeepCuts: true,
+    wildcardGenre: "Blues & Reggae",
+    throwbackGenre: "Rock",
+    seedOffset: 1,
+  });
+  assert.equal(customRecs.allow_known_deep_cuts, true);
+  assert.equal(customRecs.seed_offset, 1);
+  assert.equal(customRecs.shelves.vibe.items.some((i) => i.novelty === "deep_cut"), true);
+  assert.notEqual(
+    customRecs.shelves.vibe.items[0].item_key,
+    defaultRecs.shelves.vibe.items[0].item_key,
+    "seedOffset should rotate shelf ordering"
+  );
+  assert.equal(customRecs.shelves.wildcard.active_genre, "Blues & Reggae");
+  assert.deepEqual(
+    customRecs.shelves.wildcard.items.map((i) => i.genre),
+    ["Blues & Reggae"]
+  );
+  assert.equal(customRecs.shelves.throwback.active_genre, "Rock");
+  assert.deepEqual(
+    customRecs.shelves.throwback.items.map((i) => i.genre),
+    ["Rock"]
+  );
+});
+
+test("committed snapshot.json satisfies all Demo Mode views and interactions end-to-end", async () => {
+  const snapshotPath = new URL("../public/demo/snapshot.json", import.meta.url);
+  const realSnapshot = JSON.parse(readFileSync(snapshotPath, "utf-8")) as DemoSnapshot;
+  const demo = createDemoTransport(realSnapshot, makeMemoryStorage());
+
+  // 1. Live Spotify Habits has every card populated
+  const liveHabits = await demo.getSpotifyLiveHabits();
+  assert.equal(liveHabits.connected, true);
+  assert.ok((liveHabits.recent_plays_archived ?? 0) > 0);
+  assert.ok((liveHabits.heatmap?.length ?? 0) > 0);
+  assert.ok((liveHabits.sessions?.total_sessions ?? 0) > 0);
+  assert.ok((liveHabits.sessions?.histogram?.length ?? 0) >= 4);
+  assert.equal(liveHabits.window_turnover?.length, 3);
+  assert.ok((liveHabits.rising_obsessions?.length ?? 0) >= 5);
+  assert.ok((liveHabits.cooling_staples?.length ?? 0) >= 4);
+  assert.ok((liveHabits.track_length?.avg_seconds ?? 0) > 100);
+  assert.ok((liveHabits.track_length?.distribution?.length ?? 0) === 5);
+  assert.ok((liveHabits.saved_library?.total_fetched ?? 0) > 0);
+  assert.ok((liveHabits.saved_library?.recent_tracks?.length ?? 0) >= 6);
+
+  // 2. Live Spotify Overview has percentage genres, decades.tracks, popularity_buckets, recently_played
+  for (const range of ["short_term", "medium_term", "long_term"] as const) {
+    const ov = await demo.getSpotifyLiveOverview(range);
+    assert.ok((ov.broad_genres?.[0]?.share ?? 0) > 1);
+    assert.ok((ov.decades?.length ?? 0) > 0);
+    assert.ok(ov.decades!.every((d) => d.tracks > 0));
+    assert.ok((ov.popularity_buckets?.length ?? 0) === 5);
+    assert.ok((ov.recently_played?.length ?? 0) > 0);
+  }
+
+  // 3. Live Relationship Graph switches across all 6 nodeType x edgeMode combinations and every node inspects cleanly
+  const seenNodeSets = new Map<string, string>();
+  for (const nodeType of ["artist", "track", "genre"] as const) {
+    for (const edgeMode of ["genre", "era"] as const) {
+      const g = await demo.getSpotifyLiveGraph({
+        nodeType,
+        edgeMode,
+        topN: 75,
+        minEdgeWeight: 0.14,
+        sessionGapMinutes: 30,
+      });
+      assert.equal(g.node_type, nodeType);
+      assert.equal(g.edge_mode, edgeMode);
+      assert.ok(g.nodes.length > 0, `live graph ${nodeType}:${edgeMode} should have nodes`);
+      assert.ok(g.edges.length > 0, `live graph ${nodeType}:${edgeMode} should have edges`);
+      seenNodeSets.set(`${nodeType}:${edgeMode}`, g.nodes.map((n) => n.id).sort().join(","));
+
+      // Inspect first and last node in each graph to guarantee Entity Drawer always has a timeline
+      for (const sampleNode of [g.nodes[0], g.nodes[g.nodes.length - 1]]) {
+        const detail = await demo.getEntityDetail(BASE_FILTERS, nodeType, sampleNode.id);
+        assert.ok(
+          detail.timeline.length > 0,
+          `Entity Drawer timeline missing for ${nodeType}:${sampleNode.id}`
+        );
+      }
+    }
+  }
+  assert.notEqual(seenNodeSets.get("artist:genre"), seenNodeSets.get("track:genre"));
+  assert.notEqual(seenNodeSets.get("artist:genre"), seenNodeSets.get("genre:genre"));
+
+  // 4. Live Genres switches broad -> subgenre drilldown
+  const liveBroad = await demo.getSpotifyLiveGenres({
+    level: "broad",
+    topN: 10,
+    valueMode: "share",
+    includeUnclassified: false,
+  });
+  assert.ok((liveBroad.series?.length ?? 0) > 0);
+  assert.ok(liveBroad.genre_of_the_moment);
+  const firstBroad = liveBroad.series![0];
+  const liveDrilled = await demo.getSpotifyLiveGenres({
+    level: "subgenre",
+    parentGenre: firstBroad,
+    topN: 10,
+    valueMode: "score",
+    includeUnclassified: false,
+  });
+  assert.equal(liveDrilled.level, "subgenre");
+  assert.equal(liveDrilled.parent_genre, firstBroad);
+  assert.ok((liveDrilled.series?.length ?? 0) > 0);
+
+  // 5. Time Machine resolves all 18 combos
+  for (const entity of ["track", "artist", "genre"] as const) {
+    for (const granularity of ["year", "quarter", "month"] as const) {
+      for (const metric of ["hours", "plays"] as const) {
+        const tm = await demo.getTimeMachine(1, { entity, granularity, metric });
+        assert.equal(tm.entity, entity);
+        assert.equal(tm.granularity, granularity);
+        assert.equal(tm.metric, metric);
+        assert.ok(tm.periods.length > 0);
+      }
+    }
+  }
 });

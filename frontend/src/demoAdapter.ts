@@ -67,7 +67,9 @@ export interface DemoSnapshot {
   spotify_live: {
     overview: Record<SpotifyTimeRange, SpotifyLiveOverview>;
     genres: SpotifyLiveGenreTimelineResponse;
+    genres_by_key?: Record<string, SpotifyLiveGenreTimelineResponse>;
     graph: SpotifyLiveGraphResponse;
+    graphs?: Record<string, SpotifyLiveGraphResponse>;
     habits: SpotifyLiveHabitsResponse;
   };
   entities: Record<string, EntityDetail>;
@@ -112,39 +114,356 @@ function writeFeedback(storage: StorageLike | null, state: StoredFeedbackState):
   }
 }
 
-function fallbackEntityDetail(
+const MONTH_SHORT = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+function hashSeed(input: string): number {
+  let h = 2166136261 >>> 0;
+  for (let i = 0; i < input.length; i++) {
+    h ^= input.charCodeAt(i);
+    h = Math.imul(h, 16777619) >>> 0;
+  }
+  return h >>> 0;
+}
+
+function createSeededRng(seedStr: string): () => number {
+  let a = hashSeed(seedStr) || 1;
+  return () => {
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function titleCaseLabel(raw: string): string {
+  return raw
+    .trim()
+    .split(/\s+/)
+    .map((w) => (w ? w[0].toUpperCase() + w.slice(1) : ""))
+    .join(" ");
+}
+
+function daysInMonth(year: number, month1Based: number): number {
+  return new Date(Date.UTC(year, month1Based, 0)).getUTCDate();
+}
+
+function buildSeededEntityDetail(
   snapshot: DemoSnapshot,
   entityType: "artist" | "track" | "album" | "genre",
   key: string
 ): EntityDetail {
-  const match = snapshot.search_index.find(
-    (item) => item.type === entityType && item.key.toLowerCase() === key.toLowerCase()
+  const keyLower = key.toLowerCase();
+  const rng = createSeededRng(`${entityType}:${keyLower}`);
+
+  const searchMatch = snapshot.search_index.find(
+    (item) => item.type === entityType && item.key.toLowerCase() === keyLower
   );
+
+  // Also check graph nodes so Focus View clicks on un-cached tracks/genres get exact labels & art
+  let graphNodeMatch: {
+    label: string;
+    sublabel: string;
+    plays: number;
+    hours: number;
+    primary_genre: string;
+    genres: string[];
+    image_url: string | null;
+  } | null = null;
+  const allGraphs = [
+    ...Object.values(snapshot.graphs || {}),
+    ...Object.values(snapshot.spotify_live?.graphs || {}),
+  ];
+  for (const g of allGraphs) {
+    if (!g || g.node_type !== entityType) continue;
+    const found = (g.nodes || []).find((n) => n.id.toLowerCase() === keyLower);
+    if (found) {
+      graphNodeMatch = found;
+      break;
+    }
+  }
+
+  let parsedTitle = searchMatch?.name || graphNodeMatch?.label || "";
+  let parsedSubtitle = searchMatch?.subtitle || graphNodeMatch?.sublabel || "";
+  if (!parsedTitle) {
+    if (key.includes(":::")) {
+      const [partA, partB] = key.split(":::", 2);
+      parsedTitle = titleCaseLabel(partB || partA);
+      parsedSubtitle = parsedSubtitle || titleCaseLabel(partA);
+    } else {
+      parsedTitle = titleCaseLabel(key);
+    }
+  }
+  if (!parsedSubtitle) {
+    parsedSubtitle = entityType === "genre" ? "Subgenre" : titleCaseLabel(entityType);
+  }
+
+  // Build monthly timeline spanning dataset years (2020-01 .. 2026-06) with 1-2 seeded era peaks
+  const minYm = (snapshot.dataset?.min_ts || "2020-01-01").slice(0, 7);
+  const maxYm = (snapshot.dataset?.max_ts || "2026-06-30").slice(0, 7);
+  const [startY, startM] = minYm.split("-").map((x) => Number(x) || 2020);
+  const [endY, endM] = maxYm.split("-").map((x) => Number(x) || 2026);
+  const months: { y: number; m: number }[] = [];
+  for (let y = startY; y <= endY; y++) {
+    const m0 = y === startY ? Math.max(1, startM) : 1;
+    const m1 = y === endY ? Math.min(12, endM) : 12;
+    for (let m = m0; m <= m1; m++) {
+      months.push({ y, m });
+    }
+  }
+
+  const targetPlays = Math.max(
+    18,
+    Math.round(searchMatch?.plays || graphNodeMatch?.plays || 45 + rng() * 190)
+  );
+  const avgMinPerPlay = 3.2 + rng() * 1.4;
+  const peakIdx1 = Math.floor(rng() * Math.max(1, months.length));
+  const peakIdx2 = Math.floor(rng() * Math.max(1, months.length));
+  const spread1 = 3.5 + rng() * 8;
+  const spread2 = 2.5 + rng() * 6;
+  const activeStartIdx = Math.floor(rng() * Math.max(1, Math.floor(months.length * 0.35)));
+
+  const weights = months.map((_, i) => {
+    if (i < activeStartIdx && rng() > 0.25) return 0;
+    const d1 = (i - peakIdx1) / spread1;
+    const d2 = (i - peakIdx2) / spread2;
+    const wave = Math.exp(-0.5 * d1 * d1) + 0.55 * Math.exp(-0.5 * d2 * d2);
+    const noise = 0.2 + rng() * 0.6;
+    return wave * noise;
+  });
+  const totalWeight = weights.reduce((a, b) => a + b, 0) || 1;
+
+  const timeline = months.map(({ y, m }, idx) => {
+    const ym = `${y}-${String(m).padStart(2, "0")}`;
+    const shortYear = String(y).slice(2);
+    const lastDay = daysInMonth(y, m);
+    const plays = Math.round((weights[idx] / totalWeight) * targetPlays);
+    const hours = Math.round(((plays * avgMinPerPlay) / 60) * 100) / 100;
+    return {
+      bucket_key: ym,
+      year_month: ym,
+      label: `${MONTH_SHORT[m - 1]} ${y}`,
+      short_label: `${MONTH_SHORT[m - 1]} ${shortYear}`,
+      start_date: `${ym}-01`,
+      end_date: `${ym}-${String(lastDay).padStart(2, "0")}`,
+      plays,
+      hours,
+    };
+  });
+
+  // Ensure at least the peak bucket has plays > 0
+  if (timeline.length > 0 && timeline.every((b) => b.plays === 0)) {
+    const pick = timeline[Math.min(peakIdx1, timeline.length - 1)];
+    pick.plays = targetPlays;
+    pick.hours = Math.round(((targetPlays * avgMinPerPlay) / 60) * 100) / 100;
+  }
+
+  const totalPlays = timeline.reduce((a, b) => a + b.plays, 0);
+  const totalHours = Math.round(timeline.reduce((a, b) => a + b.hours, 0) * 100) / 100;
+  let peakBucket = timeline[0] || null;
+  let firstBucket = timeline[0] || null;
+  let lastBucket = timeline[timeline.length - 1] || null;
+  for (const b of timeline) {
+    if (b.plays > 0) {
+      if (!firstBucket || firstBucket.plays === 0) firstBucket = b;
+      lastBucket = b;
+    }
+    if (!peakBucket || b.plays > peakBucket.plays) peakBucket = b;
+  }
+
+  const primaryGenre =
+    entityType === "genre"
+      ? parsedTitle
+      : graphNodeMatch?.primary_genre ||
+        (entityType === "artist" ? parsedSubtitle : "Indie & Alternative");
+
+  const childrenType: "artist" | "track" = entityType === "genre" ? "artist" : "track";
+  const candidateChildren = snapshot.search_index.filter((it) => {
+    if (it.type !== childrenType) return false;
+    if (entityType === "artist" || entityType === "album") {
+      return it.subtitle.toLowerCase() === parsedSubtitle.toLowerCase() || it.subtitle.toLowerCase() === parsedTitle.toLowerCase();
+    }
+    if (entityType === "genre") {
+      return it.subtitle.toLowerCase() === keyLower;
+    }
+    return false;
+  });
+  const poolChildren =
+    candidateChildren.length > 0
+      ? candidateChildren
+      : snapshot.search_index.filter((it) => it.type === childrenType);
+
+  const pickedChildren: { key: string; name: string; plays: number; hours: number }[] = [];
+  if (entityType !== "track" && poolChildren.length > 0) {
+    const startOffset = Math.floor(rng() * poolChildren.length);
+    const count = Math.min(5, poolChildren.length);
+    for (let i = 0; i < count; i++) {
+      const it = poolChildren[(startOffset + i) % poolChildren.length];
+      const frac = Math.max(0.08, 0.34 - i * 0.06);
+      const cp = Math.max(1, Math.round(totalPlays * frac));
+      pickedChildren.push({
+        key: it.key,
+        name: it.name,
+        plays: cp,
+        hours: Math.round(((cp * avgMinPerPlay) / 60) * 100) / 100,
+      });
+    }
+  }
+
+  const neighborPool = snapshot.search_index.filter(
+    (it) => it.type === (entityType === "album" ? "artist" : entityType) && it.key.toLowerCase() !== keyLower
+  );
+  const fallbackNeighborPool =
+    neighborPool.length > 0 ? neighborPool : snapshot.search_index.filter((it) => it.key.toLowerCase() !== keyLower);
+  const neighbors: { key: string; name: string; subtitle: string; weight: number }[] = [];
+  if (fallbackNeighborPool.length > 0) {
+    const startOffset = Math.floor(rng() * fallbackNeighborPool.length);
+    const count = Math.min(5, fallbackNeighborPool.length);
+    for (let i = 0; i < count; i++) {
+      const it = fallbackNeighborPool[(startOffset + i) % fallbackNeighborPool.length];
+      neighbors.push({
+        key: it.key,
+        name: it.name,
+        subtitle: it.subtitle,
+        weight: Math.round((0.82 - i * 0.11 - rng() * 0.05) * 100) / 100,
+      });
+    }
+  }
+
+  const fallbackImage =
+    searchMatch?.image_url ??
+    graphNodeMatch?.image_url ??
+    (entityType === "genre"
+      ? null
+      : `/api/artwork/image?type=${encodeURIComponent(entityType)}&name=${encodeURIComponent(parsedTitle)}${
+          entityType !== "artist" && parsedSubtitle ? `&artist=${encodeURIComponent(parsedSubtitle)}` : ""
+        }`);
+
   return {
     entity_type: entityType,
     key,
-    title: match?.name || key,
-    subtitle: match?.subtitle || entityType,
-    image_url: match?.image_url ?? null,
+    title: parsedTitle,
+    subtitle: parsedSubtitle,
+    image_url: fallbackImage,
     release_year: null,
-    popularity: 65,
-    primary_genre: entityType === "genre" ? key : match?.subtitle || "Indie & Alternative",
-    broad_genres: [entityType === "genre" ? key : match?.subtitle || "Indie & Alternative"],
-    raw_genres: [],
-    plays: match?.plays ?? 0,
-    hours: match?.hours ?? 0,
-    first_played: snapshot.dataset.min_ts,
-    last_played: snapshot.dataset.max_ts,
-    peak_month: null,
-    peak_label: null,
-    peak_month_plays: 0,
-    skip_rate: 0.1,
-    shuffle_rate: 0.25,
+    popularity: Math.round(45 + rng() * 40),
+    primary_genre: primaryGenre,
+    broad_genres: [primaryGenre],
+    raw_genres: graphNodeMatch?.genres || (entityType === "genre" ? [key] : []),
+    plays: totalPlays,
+    hours: totalHours,
+    first_played: firstBucket?.start_date ?? snapshot.dataset.min_ts,
+    last_played: lastBucket?.end_date ?? snapshot.dataset.max_ts,
+    peak_month: peakBucket?.year_month ?? null,
+    peak_label: peakBucket?.label ?? null,
+    peak_month_plays: peakBucket?.plays ?? 0,
+    skip_rate: Math.round((0.05 + rng() * 0.14) * 100) / 100,
+    shuffle_rate: Math.round((0.15 + rng() * 0.25) * 100) / 100,
     timeline_granularity: "month",
-    timeline: [],
-    children_type: entityType === "genre" ? "artist" : "track",
-    top_children: [],
-    neighbors: [],
+    timeline,
+    children_type: childrenType,
+    top_children: pickedChildren,
+    neighbors,
+  };
+}
+
+function getSubgenresForBroad(snapshot: DemoSnapshot, parent: string): Set<string> {
+  const allowedTags = new Set<string>();
+  for (const [tag, broad] of Object.entries(snapshot.taxonomy?.overrides?.tag_to_broad || {})) {
+    if (broad === parent) allowedTags.add(tag.toLowerCase());
+  }
+  const tagCounts = new Map<string, Map<string, number>>();
+  for (const a of snapshot.taxonomy?.artists || []) {
+    const primary = a.primary_broad_genre;
+    if (!primary) continue;
+    for (const raw of a.raw_genres || []) {
+      const key = raw.toLowerCase();
+      const counts = tagCounts.get(key) || new Map<string, number>();
+      counts.set(primary, (counts.get(primary) || 0) + Math.max(1, a.plays || 1));
+      tagCounts.set(key, counts);
+    }
+  }
+  for (const [tagKey, counts] of tagCounts.entries()) {
+    let bestBroad = "";
+    let bestWeight = -1;
+    for (const [bg, w] of counts.entries()) {
+      if (w > bestWeight) {
+        bestWeight = w;
+        bestBroad = bg;
+      }
+    }
+    if (bestBroad === parent) allowedTags.add(tagKey);
+  }
+  return allowedTags;
+}
+
+function filterGraphResponse<T extends GraphResponse>(
+  base: T,
+  opts: {
+    topN?: number;
+    minPlays?: number;
+    minEdgeWeight?: number;
+    maxEdgesPerNode?: number;
+  }
+): T {
+  const minPlays = opts.minPlays ?? 0;
+  const topN = opts.topN && opts.topN > 0 ? opts.topN : base.nodes.length;
+  const minEdgeWeight = opts.minEdgeWeight ?? 0;
+  const maxEdgesPerNode = opts.maxEdgesPerNode && opts.maxEdgesPerNode > 0 ? opts.maxEdgesPerNode : 12;
+
+  const eligibleNodes = [...base.nodes]
+    .filter((n) => n.plays >= minPlays)
+    .sort((a, b) => b.plays - a.plays)
+    .slice(0, topN);
+  const nodeIdSet = new Set(eligibleNodes.map((n) => n.id));
+
+  const sortedEdges = [...base.edges]
+    .filter((e) => nodeIdSet.has(e.source) && nodeIdSet.has(e.target) && e.weight >= minEdgeWeight)
+    .sort((a, b) => b.weight - a.weight);
+
+  const perNodeCount = new Map<string, number>();
+  const keptEdges = [];
+  for (const e of sortedEdges) {
+    const sc = perNodeCount.get(e.source) || 0;
+    const tc = perNodeCount.get(e.target) || 0;
+    if (sc >= maxEdgesPerNode || tc >= maxEdgesPerNode) continue;
+    keptEdges.push(e);
+    perNodeCount.set(e.source, sc + 1);
+    perNodeCount.set(e.target, tc + 1);
+  }
+
+  const degreeMap = new Map<string, number>();
+  for (const e of keptEdges) {
+    degreeMap.set(e.source, (degreeMap.get(e.source) || 0) + 1);
+    degreeMap.set(e.target, (degreeMap.get(e.target) || 0) + 1);
+  }
+
+  const nextNodes = eligibleNodes.map((n) => ({
+    ...n,
+    degree: degreeMap.get(n.id) || 0,
+  }));
+
+  const communityCounts = new Map<number, number>();
+  for (const n of nextNodes) {
+    communityCounts.set(n.community, (communityCounts.get(n.community) || 0) + 1);
+  }
+  const nextCommunities = (base.communities || [])
+    .filter((c) => (communityCounts.get(c.id) || 0) > 0)
+    .map((c) => ({
+      ...c,
+      size: communityCounts.get(c.id) || 0,
+    }));
+
+  return {
+    ...base,
+    nodes: nextNodes,
+    edges: keptEdges,
+    communities: nextCommunities,
+    stats: {
+      ...base.stats,
+      node_count: nextNodes.length,
+      edge_count: keptEdges.length,
+      community_count: nextCommunities.length,
+    },
   };
 }
 
@@ -209,11 +528,21 @@ export function createDemoTransport(
         limit?: number;
       }
     ): Promise<RankingsResponse> => {
-      const exact = snapshot.rankings[`${opts.entity}:${opts.metric}`];
-      if (exact) return exact;
-      const byEntity = snapshot.rankings[`${opts.entity}:plays`] || snapshot.rankings[`${opts.entity}:hours`];
-      if (byEntity) return byEntity;
-      return Object.values(snapshot.rankings)[0];
+      const base =
+        snapshot.rankings[`${opts.entity}:${opts.metric}`] ||
+        snapshot.rankings[`${opts.entity}:plays`] ||
+        snapshot.rankings[`${opts.entity}:hours`] ||
+        Object.values(snapshot.rankings)[0];
+      if (!base) return base;
+      const minPlays = opts.minPlays ?? 0;
+      const eligible = (base.items || []).filter((it) => it.plays >= minPlays);
+      const limit = opts.limit && opts.limit > 0 ? opts.limit : eligible.length;
+      const items = eligible.slice(0, limit).map((it, idx) => ({ ...it, rank: idx + 1 }));
+      return {
+        ...base,
+        total_candidates: eligible.length,
+        items,
+      };
     },
 
     getGenreTimeline: async (
@@ -235,37 +564,11 @@ export function createDemoTransport(
 
       if (opts.level === "subgenre" && opts.parentGenre && base) {
         const parent = opts.parentGenre;
-        const allowedTags = new Set<string>();
-        for (const [tag, broad] of Object.entries(snapshot.taxonomy?.overrides?.tag_to_broad || {})) {
-          if (broad === parent) allowedTags.add(tag.toLowerCase());
-        }
-        // Build tag -> primary broad genre association from snapshot taxonomy artists
-        const tagCounts = new Map<string, Map<string, number>>();
-        for (const a of snapshot.taxonomy?.artists || []) {
-          const primary = a.primary_broad_genre;
-          if (!primary) continue;
-          for (const raw of a.raw_genres || []) {
-            const key = raw.toLowerCase();
-            const counts = tagCounts.get(key) || new Map<string, number>();
-            counts.set(primary, (counts.get(primary) || 0) + Math.max(1, a.plays || 1));
-            tagCounts.set(key, counts);
-          }
-        }
-        for (const [tagKey, counts] of tagCounts.entries()) {
-          let bestBroad = "";
-          let bestWeight = -1;
-          for (const [bg, w] of counts.entries()) {
-            if (w > bestWeight) {
-              bestWeight = w;
-              bestBroad = bg;
-            }
-          }
-          if (bestBroad === parent) allowedTags.add(tagKey);
-        }
+        const allowedTags = getSubgenresForBroad(snapshot, parent);
 
-        const matchingSeries = base.series.filter(
-          (s) => s !== "Other" && s !== "Unclassified" && allowedTags.has(s.toLowerCase())
-        );
+        const matchingSeries = base.series
+          .filter((s) => s !== "Other" && s !== "Unclassified" && allowedTags.has(s.toLowerCase()))
+          .slice(0, opts.topN || 10);
         const matchingSet = new Set(matchingSeries);
         const filteredSummaryRaw = base.summary.filter((item) => matchingSet.has(item.genre));
         const sumTotal = filteredSummaryRaw.reduce((acc, item) => acc + (Number(item.value) || 0), 0);
@@ -329,15 +632,63 @@ export function createDemoTransport(
         nodeType: "artist" | "track" | "genre";
         edgeMode: GraphEdgeMode;
         intentMode?: GraphIntentMode;
+        topN?: number;
+        minPlays?: number;
+        minEdgeWeight?: number;
+        sessionGapMinutes?: number;
+        maxEdgesPerNode?: number;
+        overrideStartDate?: string;
+        overrideEndDate?: string;
       }
     ): Promise<GraphResponse> => {
       const normEdge = opts.edgeMode === "session" ? "transition" : opts.edgeMode;
-      return (
+      const intent = opts.intentMode ?? "deliberate";
+      const base =
+        snapshot.graphs[`${opts.nodeType}:${normEdge}:${intent}`] ||
         snapshot.graphs[`${opts.nodeType}:${normEdge}:deliberate`] ||
         snapshot.graphs[`${opts.nodeType}:era:deliberate`] ||
         snapshot.graphs["artist:genre:deliberate"] ||
-        Object.values(snapshot.graphs)[0]
-      );
+        Object.values(snapshot.graphs)[0];
+
+      if (!base) return base;
+
+      let working: GraphResponse = base;
+      if (opts.overrideStartDate || opts.overrideEndDate) {
+        const startDate = opts.overrideStartDate || (snapshot.dataset.min_ts || "2020-01-01").slice(0, 10);
+        const endDate = opts.overrideEndDate || (snapshot.dataset.max_ts || "2026-06-30").slice(0, 10);
+        const startYear = Number(startDate.slice(0, 4)) || 2000;
+        const endYear = Number(endDate.slice(0, 4)) || 2099;
+
+        const yearNodes = [];
+        for (const n of base.nodes) {
+          if (n.last_year < startYear || n.first_year > endYear) continue;
+          const detail =
+            snapshot.entities[`${base.node_type}:${n.id}`] ||
+            snapshot.entities[`${base.node_type}:${n.id.toLowerCase()}`];
+          if (detail && detail.timeline && detail.timeline.length > 0) {
+            const sliced = detail.timeline.filter(
+              (b) => b.end_date >= startDate && b.start_date <= endDate
+            );
+            const slicePlays = sliced.reduce((acc, b) => acc + b.plays, 0);
+            const sliceHours = Math.round(sliced.reduce((acc, b) => acc + b.hours, 0) * 100) / 100;
+            if (slicePlays <= 0) continue;
+            yearNodes.push({ ...n, plays: slicePlays, hours: sliceHours });
+          } else {
+            const spanYears = Math.max(1, n.last_year - n.first_year + 1);
+            const approxPlays = Math.max(1, Math.round(n.plays / spanYears));
+            const approxHours = Math.round((n.hours / spanYears) * 100) / 100;
+            yearNodes.push({ ...n, plays: approxPlays, hours: approxHours });
+          }
+        }
+        working = { ...base, nodes: yearNodes };
+      }
+
+      return filterGraphResponse(working, {
+        topN: opts.topN,
+        minPlays: opts.minPlays,
+        minEdgeWeight: opts.minEdgeWeight,
+        maxEdgesPerNode: opts.maxEdgesPerNode,
+      });
     },
 
     searchEntities: async (
@@ -391,7 +742,7 @@ export function createDemoTransport(
       return (
         snapshot.entities[`${entityType}:${key}`] ||
         snapshot.entities[`${entityType}:${key.toLowerCase()}`] ||
-        fallbackEntityDetail(snapshot, entityType, key)
+        buildSeededEntityDetail(snapshot, entityType, key)
       );
     },
 
@@ -408,7 +759,7 @@ export function createDemoTransport(
       const detail =
         snapshot.entities[`${opts.entityType}:${opts.key}`] ||
         snapshot.entities[`${opts.entityType}:${opts.key.toLowerCase()}`] ||
-        fallbackEntityDetail(snapshot, opts.entityType, opts.key);
+        buildSeededEntityDetail(snapshot, opts.entityType, opts.key);
 
       const sliced = (detail.timeline || []).filter(
         (b) => b.end_date >= opts.sliceStart && b.start_date <= opts.sliceEnd
@@ -434,11 +785,16 @@ export function createDemoTransport(
         peak_label: peak?.label ?? null,
         peak_plays: peak?.plays ?? 0,
         children_type: detail.children_type,
-        top_children: (detail.top_children || []).map((c) => ({
-          ...c,
-          plays: Math.max(1, Math.round(c.plays * share)),
-          hours: Math.round(c.hours * share * 100) / 100,
-        })),
+        top_children:
+          plays <= 0 || share <= 0
+            ? []
+            : (detail.top_children || [])
+                .map((c) => ({
+                  ...c,
+                  plays: Math.round(c.plays * share),
+                  hours: Math.round(c.hours * share * 100) / 100,
+                }))
+                .filter((c) => c.plays > 0),
         timeline: opts.includeTimeline === false ? [] : sliced,
       };
     },
@@ -554,11 +910,131 @@ export function createDemoTransport(
     getSpotifyLiveOverview: async (timeRange: SpotifyTimeRange): Promise<SpotifyLiveOverview> =>
       snapshot.spotify_live.overview[timeRange] || snapshot.spotify_live.overview.long_term,
 
-    getSpotifyLiveGenres: async (): Promise<SpotifyLiveGenreTimelineResponse> =>
-      snapshot.spotify_live.genres,
+    getSpotifyLiveGenres: async (opts?: {
+      level?: "broad" | "subgenre";
+      parentGenre?: string;
+      topN?: number;
+      valueMode?: "share" | "score";
+      includeUnclassified?: boolean;
+      refresh?: boolean;
+    }): Promise<SpotifyLiveGenreTimelineResponse> => {
+      const level = opts?.level ?? "broad";
+      const valueMode = opts?.valueMode ?? "share";
+      const topN = opts?.topN && opts.topN > 0 ? opts.topN : 10;
+      const byKey = snapshot.spotify_live.genres_by_key;
+      const base =
+        byKey?.[`${level}:${valueMode}`] ||
+        byKey?.[`${level}:share`] ||
+        byKey?.[`broad:${valueMode}`] ||
+        snapshot.spotify_live.genres;
 
-    getSpotifyLiveGraph: async (): Promise<SpotifyLiveGraphResponse> =>
-      snapshot.spotify_live.graph,
+      if (!base || !base.series) return base;
+
+      let candidateSeries = base.series.filter((s) => s !== "Other" && (opts?.includeUnclassified || s !== "Unclassified"));
+      if (level === "subgenre" && opts?.parentGenre) {
+        const allowedTags = getSubgenresForBroad(snapshot, opts.parentGenre);
+        const drilled = candidateSeries.filter((s) => allowedTags.has(s.toLowerCase()));
+        if (drilled.length > 0) {
+          candidateSeries = drilled;
+        }
+      }
+      const keptSeries = candidateSeries.slice(0, topN);
+      const keptSet = new Set(keptSeries);
+
+      const summaryMap = new Map((base.summary || []).map((item) => [item.genre, item]));
+      const rawTimeline = base.timeline || [];
+      const nextTimeline = rawTimeline.map((row) => {
+        const nextRow: Record<string, string | number> = { period: String(row.period) };
+        let rowSum = 0;
+        for (const g of keptSeries) {
+          rowSum += Number(row[g] || 0);
+        }
+        for (const g of keptSeries) {
+          const val = Number(row[g] || 0);
+          nextRow[g] =
+            valueMode === "share"
+              ? rowSum > 0
+                ? Math.round((val / rowSum) * 1000) / 10
+                : 0
+              : Math.round(val * 10) / 10;
+        }
+        return nextRow;
+      });
+
+      const periodShares = new Map<string, { s12: number; s6: number; s4: number }>();
+      for (const g of keptSeries) {
+        const at = (label: string) => {
+          const row = rawTimeline.find((r) => String(r.period) === label);
+          if (!row) return summaryMap.get(g)?.share ?? 0;
+          const rowSum = keptSeries.reduce((acc, k) => acc + Number(row[k] || 0), 0);
+          if (rowSum <= 0) return 0;
+          return Math.round((Number(row[g] || 0) / rowSum) * 1000) / 10;
+        };
+        periodShares.set(g, {
+          s12: at("Last 12 Months"),
+          s6: at("Last 6 Months"),
+          s4: at("Last 4 Weeks"),
+        });
+      }
+
+      const keptSummaryRaw = (base.summary || []).filter((it) => keptSet.has(it.genre));
+      const sumVal = keptSummaryRaw.reduce((acc, it) => acc + (Number(it.value) || 0), 0) || 1;
+      const nextSummary = keptSummaryRaw.map((it) => {
+        const ps = periodShares.get(it.genre);
+        const s12 = ps ? ps.s12 : it.share_12m;
+        const s6 = ps ? ps.s6 : it.share_6m;
+        const s4 = ps ? ps.s4 : it.share_4w;
+        return {
+          ...it,
+          share: Math.round(((Number(it.value) || 0) / sumVal) * 1000) / 10,
+          share_12m: s12,
+          share_6m: s6,
+          share_4w: s4,
+          delta_4w_vs_12m: Math.round((s4 - s12) * 10) / 10,
+        };
+      });
+
+      const momentGenre =
+        [...nextSummary].sort(
+          (a, b) => b.delta_4w_vs_12m - a.delta_4w_vs_12m || b.share_4w - a.share_4w
+        )[0] ?? null;
+
+      return {
+        ...base,
+        level,
+        parent_genre: level === "subgenre" && opts?.parentGenre ? opts.parentGenre : null,
+        value_mode: valueMode,
+        series: keptSeries,
+        timeline: nextTimeline,
+        summary: nextSummary,
+        genre_of_the_moment: momentGenre,
+      };
+    },
+
+    getSpotifyLiveGraph: async (opts?: {
+      nodeType?: "artist" | "track" | "genre";
+      edgeMode?: "session" | "era" | "genre";
+      topN?: number;
+      minEdgeWeight?: number;
+      sessionGapMinutes?: number;
+      maxEdgesPerNode?: number;
+      refresh?: boolean;
+    }): Promise<SpotifyLiveGraphResponse> => {
+      const nodeType = opts?.nodeType ?? "artist";
+      const edgeMode = opts?.edgeMode === "session" ? "genre" : opts?.edgeMode ?? "genre";
+      const liveGraphs = snapshot.spotify_live.graphs;
+      const base =
+        liveGraphs?.[`${nodeType}:${edgeMode}`] ||
+        liveGraphs?.[`${nodeType}:era`] ||
+        liveGraphs?.[`${nodeType}:genre`] ||
+        snapshot.spotify_live.graph;
+      if (!opts || !base?.nodes) return base;
+      return filterGraphResponse(base, {
+        topN: opts.topN,
+        minEdgeWeight: opts.minEdgeWeight,
+        maxEdgesPerNode: opts.maxEdgesPerNode,
+      });
+    },
 
     getSpotifyLiveHabits: async (): Promise<SpotifyLiveHabitsResponse> =>
       snapshot.spotify_live.habits,
@@ -567,28 +1043,80 @@ export function createDemoTransport(
       opts.source === "export" ? snapshot.home.export : snapshot.home.live,
 
     getRecommendations: async (opts: {
+      datasetId?: number;
       source?: ListeningSourceMode;
+      allowKnownDeepCuts?: boolean;
+      wildcardGenre?: string;
+      throwbackGenre?: string;
+      seedOffset?: number;
+      refresh?: boolean;
     }): Promise<RecommendationsResponse> => {
       const base = opts.source === "export" ? snapshot.recommendations.export : snapshot.recommendations.live;
       const fb = readFeedback(storage);
       const dismissedSet = new Set(fb.dismissed);
+      const allowDeepCuts = Boolean(opts.allowKnownDeepCuts);
+      const seedOffset = Math.max(0, Math.floor(opts.seedOffset ?? 0));
 
-      const filterShelfItems = (items: RecommendationItem[]) =>
-        items
-          .filter((it) => !dismissedSet.has(it.item_key))
-          .map((it) => ({
-            ...it,
-            is_saved: Boolean(fb.saved[it.item_key]),
-          }));
+      const rotateBySeed = (items: RecommendationItem[], stepMultiplier: number): RecommendationItem[] => {
+        if (items.length <= 1 || seedOffset === 0) return items;
+        const shift = (seedOffset * stepMultiplier) % items.length;
+        return shift === 0 ? items : [...items.slice(shift), ...items.slice(0, shift)];
+      };
+
+      const filterShelfItems = (
+        items: RecommendationItem[],
+        optsShelf: { genreFilter?: string; allowDeep?: boolean; step: number }
+      ) => {
+        let filtered = items.filter((it) => !dismissedSet.has(it.item_key));
+        if (optsShelf.allowDeep === false) {
+          filtered = filtered.filter((it) => it.novelty !== "deep_cut");
+        }
+        if (optsShelf.genreFilter) {
+          const wanted = optsShelf.genreFilter.toLowerCase();
+          const byGenre = filtered.filter((it) => (it.genre || "").toLowerCase() === wanted);
+          if (byGenre.length > 0) {
+            filtered = byGenre;
+          }
+        }
+        return rotateBySeed(filtered, optsShelf.step).map((it) => ({
+          ...it,
+          is_saved: Boolean(fb.saved[it.item_key]),
+        }));
+      };
+
+      const activeWildcardGenre = opts.wildcardGenre || base.shelves.wildcard.active_genre;
+      const activeThrowbackGenre = opts.throwbackGenre || base.shelves.throwback.active_genre;
 
       return {
         ...base,
+        seed_offset: seedOffset,
+        allow_known_deep_cuts: allowDeepCuts,
         saved_count: Object.keys(fb.saved).length,
         dismissed_count: fb.dismissed.length,
         shelves: {
-          vibe: { ...base.shelves.vibe, items: filterShelfItems(base.shelves.vibe.items) },
-          wildcard: { ...base.shelves.wildcard, items: filterShelfItems(base.shelves.wildcard.items) },
-          throwback: { ...base.shelves.throwback, items: filterShelfItems(base.shelves.throwback.items) },
+          vibe: {
+            ...base.shelves.vibe,
+            items: filterShelfItems(base.shelves.vibe.items, {
+              allowDeep: allowDeepCuts,
+              step: 2,
+            }),
+          },
+          wildcard: {
+            ...base.shelves.wildcard,
+            active_genre: activeWildcardGenre,
+            items: filterShelfItems(base.shelves.wildcard.items, {
+              genreFilter: opts.wildcardGenre,
+              step: 1,
+            }),
+          },
+          throwback: {
+            ...base.shelves.throwback,
+            active_genre: activeThrowbackGenre,
+            items: filterShelfItems(base.shelves.throwback.items, {
+              genreFilter: opts.throwbackGenre,
+              step: 1,
+            }),
+          },
         },
       };
     },
