@@ -342,11 +342,27 @@ export const EntityInfoTab: React.FC<EntityInfoTabProps> = ({
             {resolvedPrimaryGenre}
           </button>
         )}
-        {resolvedGenres.map((g) => (
-          <span key={g} className="pill" style={{ fontSize: 10.5 }}>
-            {g}
-          </span>
-        ))}
+        {resolvedGenres.map((g) =>
+          onClickGenre ? (
+            <button
+              key={g}
+              type="button"
+              className="pill"
+              onClick={() => onClickGenre(g)}
+              style={{
+                fontSize: 10.5,
+                cursor: "pointer",
+                background: "rgba(245, 241, 234, 0.03)",
+              }}
+            >
+              {g}
+            </button>
+          ) : (
+            <span key={g} className="pill" style={{ fontSize: 10.5 }}>
+              {g}
+            </span>
+          )
+        )}
       </div>
 
       <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 6, marginTop: "auto" }}>
