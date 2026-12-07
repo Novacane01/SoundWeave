@@ -33,10 +33,18 @@ def test_sanitize_frontend_origin_allows_loopback_and_configured_https(monkeypat
 
 
 def test_get_redirect_uri_derives_from_public_origin_when_unset(monkeypatch):
-    monkeypatch.delenv("SPOTIFY_REDIRECT_URI", raising=False)
-    monkeypatch.setenv("SOUNDWEAVE_PUBLIC_ORIGIN", "https://soundweave.tailnet.ts.net")
+    monkeypatch.setenv("SPOTIFY_REDIRECT_URI", "")
+    monkeypatch.setenv("SOUNDWEAVE_PUBLIC_ORIGIN", '"https://soundweave.tailnet.ts.net/"')
     monkeypatch.setattr(spotify_auth, "get_raw_settings", lambda: {})
     assert spotify_auth.get_redirect_uri() == "https://soundweave.tailnet.ts.net/api/spotify/callback"
+
+    # Bare hostname without scheme defaults to https://
+    monkeypatch.setenv("SOUNDWEAVE_PUBLIC_ORIGIN", "soundweave.tailnet.ts.net")
+    assert spotify_auth.get_redirect_uri() == "https://soundweave.tailnet.ts.net/api/spotify/callback"
+
+    # When both are blank, falls back to loopback redirect URI (never empty string)
+    monkeypatch.setenv("SOUNDWEAVE_PUBLIC_ORIGIN", "")
+    assert spotify_auth.get_redirect_uri() == "http://127.0.0.1:8000/api/spotify/callback"
 
 
 def test_spa_static_serving_and_api_404_isolation(tmp_path: Path, monkeypatch):

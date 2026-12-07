@@ -34,9 +34,11 @@ USERS_CONFIG_PATH = DATA_DIR / "users.json"
 
 def normalize_origin(raw: Optional[str], *, allow_non_loopback_http: bool = False) -> Optional[str]:
     """Normalize an HTTP(S) origin string (`scheme://host[:port]`) or return None if invalid."""
-    text = (raw or "").strip().rstrip("/")
+    text = (raw or "").strip().strip('"').strip("'").strip().rstrip("/")
     if not text:
         return None
+    if "://" not in text and "." in text and not text.startswith("/"):
+        text = f"https://{text}"
     try:
         parsed = urlparse(text)
     except Exception:

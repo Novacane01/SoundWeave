@@ -19,9 +19,9 @@ SPOTIFY_TOKEN_URL = "https://accounts.spotify.com/api/token"
 SPOTIFY_API_BASE = "https://api.spotify.com/v1"
 
 # Spotify requires explicit loopback IP literals (127.0.0.1 / [::1]) rather than "localhost".
-DEFAULT_REDIRECT_URI = os.environ.get(
-    "SPOTIFY_REDIRECT_URI",
-    "http://127.0.0.1:8000/api/spotify/callback",
+DEFAULT_REDIRECT_URI = (
+    (os.environ.get("SPOTIFY_REDIRECT_URI") or "").strip()
+    or "http://127.0.0.1:8000/api/spotify/callback"
 )
 DEFAULT_FRONTEND_ORIGIN = "http://localhost:5173"
 STATE_TTL_SECONDS = 900  # 15 minutes
