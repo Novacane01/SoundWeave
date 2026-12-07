@@ -766,4 +766,39 @@ test("committed snapshot.json satisfies all Demo Mode views and interactions end
       }
     }
   }
+
+  // 6. Two switchable demo datasets (Demo Listener 1 & Demo Listener 2) lazily load and return distinct data
+  const dsList = await demo.getDatasets();
+  assert.equal(dsList.datasets.length, 2, "Demo Mode should expose 2 switchable demo datasets");
+  assert.equal(dsList.datasets[0].id, 1);
+  assert.equal(dsList.datasets[1].id, 2);
+
+  const snapshot2Path = new URL("../public/demo/snapshot-2.json", import.meta.url);
+  const realSnapshot2 = JSON.parse(readFileSync(snapshot2Path, "utf-8")) as DemoSnapshot;
+  let loadCalls = 0;
+  const multiDemo = createDemoTransport(realSnapshot, makeMemoryStorage(), async (id, url) => {
+    loadCalls += 1;
+    assert.equal(id, 2);
+    assert.equal(url, "/demo/snapshot-2.json");
+    return realSnapshot2;
+  });
+
+  const ov1 = await multiDemo.getOverview({ ...BASE_FILTERS, datasetId: 1 });
+  assert.equal(loadCalls, 0, "dataset 1 should not trigger lazy load of dataset 2");
+  const ov2 = await multiDemo.getOverview({ ...BASE_FILTERS, datasetId: 2 });
+  assert.equal(loadCalls, 1, "switching to dataset 2 should lazily load snapshot-2.json once");
+  await multiDemo.getHabits({ ...BASE_FILTERS, datasetId: 2 });
+  assert.equal(loadCalls, 1, "subsequent dataset 2 calls should reuse cached snapshot");
+  assert.notEqual(
+    ov1.kpis.total_streams,
+    ov2.kpis.total_streams,
+    "Demo Listener 1 and Demo Listener 2 should have distinct overview KPIs"
+  );
+  const r1 = await multiDemo.getRankings({ ...BASE_FILTERS, datasetId: 1 }, { entity: "artists", metric: "plays", spanPenalty: 0.5, minPlays: 1, limit: 5 });
+  const r2 = await multiDemo.getRankings({ ...BASE_FILTERS, datasetId: 2 }, { entity: "artists", metric: "plays", spanPenalty: 0.5, minPlays: 1, limit: 5 });
+  assert.notDeepEqual(
+    r1.items.map((i) => i.key),
+    r2.items.map((i) => i.key),
+    "Demo Listener 1 and Demo Listener 2 should have distinct top artists"
+  );
 });

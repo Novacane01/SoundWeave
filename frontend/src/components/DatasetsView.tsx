@@ -115,7 +115,7 @@ export const DatasetsView: React.FC<DatasetsViewProps> = ({
         kind: "error",
         text: `Import failed: ${msg}. Check that the archive contains Spotify Extended Streaming History JSON files and try again.`,
       });
-      toast.error("Dataset import failed", { description: msg, duration: Infinity });
+      toast.error("Dataset import failed", { description: msg, duration: 7000 });
     } finally {
       setUploading(false);
     }
@@ -132,7 +132,7 @@ export const DatasetsView: React.FC<DatasetsViewProps> = ({
     } catch (err: unknown) {
       toast.error("Unable to eject dataset", {
         description: err instanceof Error ? err.message : "Try again.",
-        duration: Infinity,
+        duration: 7000,
       });
     } finally {
       setDeletingId(null);
@@ -162,7 +162,7 @@ export const DatasetsView: React.FC<DatasetsViewProps> = ({
     } catch (err: unknown) {
       toast.error("Unable to save credentials", {
         description: err instanceof Error ? err.message : "Try again.",
-        duration: Infinity,
+        duration: 7000,
       });
     }
   };
@@ -185,7 +185,7 @@ export const DatasetsView: React.FC<DatasetsViewProps> = ({
     } catch (err: unknown) {
       toast.error("Unable to start enrichment", {
         description: err instanceof Error ? err.message : "Try again.",
-        duration: Infinity,
+        duration: 7000,
       });
     }
   };
@@ -197,7 +197,7 @@ export const DatasetsView: React.FC<DatasetsViewProps> = ({
     } catch (err: unknown) {
       toast.error("Unable to stop enrichment", {
         description: err instanceof Error ? err.message : "Try again.",
-        duration: Infinity,
+        duration: 7000,
       });
     }
   };
@@ -223,7 +223,7 @@ export const DatasetsView: React.FC<DatasetsViewProps> = ({
     } catch (err: unknown) {
       toast.error("Unable to save genre override", {
         description: err instanceof Error ? err.message : "Try again.",
-        duration: Infinity,
+        duration: 7000,
       });
     }
   };
@@ -249,7 +249,7 @@ export const DatasetsView: React.FC<DatasetsViewProps> = ({
     } catch (err: unknown) {
       toast.error("Unable to add tag rule", {
         description: err instanceof Error ? err.message : "Try again.",
-        duration: Infinity,
+        duration: 7000,
       });
     }
   };

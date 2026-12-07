@@ -17,7 +17,7 @@ import sys
 import tempfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import urlencode
 
 ROOT_DIR = Path(__file__).resolve().parents[1]
@@ -34,6 +34,10 @@ from app import ingest as ingest_mod  # noqa: E402
 from app import taxonomy as taxonomy_mod  # noqa: E402
 
 OUTPUT_PATH = ROOT_DIR / "frontend" / "public" / "demo" / "snapshot.json"
+OUTPUT_PATH_2 = ROOT_DIR / "frontend" / "public" / "demo" / "snapshot-2.json"
+
+DATASET_1_NAME = "Demo Listener 1 · Indie & Electronic (2020–2026)"
+DATASET_2_NAME = "Demo Listener 2 · Soul, Jazz & Hip-Hop (2021–2026)"
 
 # Curated synthetic roster: (artist, primary_era_years, genre_hint, [(album, year, [(track, dur_sec), ...])])
 CURATED_ROSTER: List[Tuple[str, Tuple[int, int], List[Tuple[str, int, List[Tuple[str, int]]]]]] = [
@@ -265,6 +269,150 @@ INTENTIONAL_PAIRS: List[Tuple[str, str]] = [
     ("Miles Davis", "Nina Simone"),
 ]
 
+# Second synthetic persona focused on Soul, Jazz, Hip-Hop & Funk (2021–2026)
+CURATED_ROSTER_2: List[Tuple[str, Tuple[int, int], List[Tuple[str, int, List[Tuple[str, int]]]]]] = [
+    (
+        "Kendrick Lamar",
+        (2021, 2026),
+        [
+            ("To Pimp a Butterfly", 2015, [("Wesley's Theory", 287), ("Alright", 219), ("King Kunta", 234), ("These Walls", 300)]),
+            ("good kid, m.A.A.d city", 2012, [("Money Trees", 386), ("Bitch, Don't Kill My Vibe", 310), ("Swimming Pools", 313)]),
+        ],
+    ),
+    (
+        "Frank Ocean",
+        (2021, 2026),
+        [
+            ("Blonde", 2016, [("Nights", 307), ("Self Control", 249), ("Pink + White", 184), ("White Ferrari", 248)]),
+            ("Channel Orange", 2012, [("Pyramids", 592), ("Thinkin Bout You", 200), ("Lost", 234)]),
+        ],
+    ),
+    (
+        "Miles Davis",
+        (2021, 2026),
+        [
+            ("Kind of Blue", 1959, [("So What", 562), ("Blue in Green", 337), ("Freddie Freeloader", 589)]),
+            ("In a Silent Way", 1969, [("Shhh / Peaceful", 1096)]),
+        ],
+    ),
+    (
+        "Stevie Wonder",
+        (2021, 2026),
+        [
+            ("Songs in the Key of Life", 1976, [("Sir Duke", 234), ("As", 428), ("Isn't She Lovely", 394)]),
+            ("Innervisions", 1973, [("Living for the City", 442), ("Higher Ground", 222)]),
+        ],
+    ),
+    (
+        "Erykah Badu",
+        (2022, 2026),
+        [
+            ("Mama's Gun", 2000, [("Didn't Cha Know", 239), ("Bag Lady", 349), ("Cleva", 225)]),
+            ("Baduizm", 1997, [("On & On", 226), ("Next Lifetime", 386)]),
+        ],
+    ),
+    (
+        "Sade",
+        (2022, 2026),
+        [
+            ("Love Deluxe", 1992, [("No Ordinary Love", 440), ("Kiss of Life", 350), ("Cherish the Day", 334)]),
+            ("Diamond Life", 1984, [("Smooth Operator", 298), ("Your Love Is King", 221)]),
+        ],
+    ),
+    (
+        "Marvin Gaye",
+        (2021, 2024),
+        [
+            ("What's Going On", 1971, [("What's Going On", 233), ("Mercy Mercy Me", 196), ("Inner City Blues", 326)]),
+        ],
+    ),
+    (
+        "OutKast",
+        (2021, 2023),
+        [
+            ("Aquemini", 1998, [("Aquemini", 319), ("Rosa Parks", 324), ("SpottieOttieDopaliscious", 426)]),
+            ("Stankonia", 2000, [("Ms. Jackson", 270), ("B.O.B.", 304)]),
+        ],
+    ),
+    (
+        "Nina Simone",
+        (2021, 2026),
+        [
+            ("Pastel Blues", 1965, [("Sinnerman", 622), ("Strange Fruit", 209)]),
+            ("I Put a Spell on You", 1965, [("Feeling Good", 174), ("I Put a Spell on You", 155)]),
+        ],
+    ),
+    (
+        "Anderson .Paak",
+        (2022, 2026),
+        [
+            ("Malibu", 2016, [("Come Down", 176), ("The Bird", 217), ("Am I Wrong", 253), ("Heart Don't Stand a Chance", 312)]),
+        ],
+    ),
+    (
+        "MF DOOM",
+        (2021, 2023),
+        [
+            ("MM..FOOD", 2004, [("Rapp Snitch Knishes", 172), ("One Beer", 258), ("Hoe Cakes", 234)]),
+            ("Madvillainy", 2004, [("Accordion", 118), ("All Caps", 130)]),
+        ],
+    ),
+    (
+        "Khruangbin",
+        (2023, 2026),
+        [
+            ("Con Todo El Mundo", 2018, [("Maria Tambien", 191), ("August 10", 265), ("Friday Morning", 400)]),
+            ("The Universe Smiles Upon You", 2015, [("White Gloves", 218), ("People Everywhere (Still Alive)", 159)]),
+        ],
+    ),
+    (
+        "Bill Withers",
+        (2021, 2023),
+        [
+            ("Just As I Am", 1971, [("Ain't No Sunshine", 125), ("Grandma's Hands", 120)]),
+            ("Still Bill", 1972, [("Use Me", 221), ("Lean on Me", 258)]),
+        ],
+    ),
+    (
+        "Flying Lotus",
+        (2022, 2026),
+        [
+            ("Cosmogramma", 2010, [("Zodiac Shit", 164), ("MmmHmm", 254)]),
+            ("You're Dead!", 2014, [("Never Catch Me", 234)]),
+        ],
+    ),
+    (
+        "D'Angelo",
+        (2023, 2026),
+        [
+            ("Voodoo", 2000, [("Untitled (How Does It Feel)", 430), ("Send It On", 356), ("Spanish Joint", 344)]),
+        ],
+    ),
+    (
+        "A Tribe Called Quest",
+        (2021, 2023),
+        [
+            ("The Low End Theory", 1991, [("Excursions", 233), ("Buggin' Out", 217), ("Check the Rhime", 216)]),
+        ],
+    ),
+]
+
+INTENTIONAL_PAIRS_2: List[Tuple[str, str]] = [
+    ("Kendrick Lamar", "OutKast"),
+    ("Kendrick Lamar", "Flying Lotus"),
+    ("Kendrick Lamar", "Anderson .Paak"),
+    ("Frank Ocean", "Sade"),
+    ("Frank Ocean", "Erykah Badu"),
+    ("Erykah Badu", "D'Angelo"),
+    ("D'Angelo", "Stevie Wonder"),
+    ("Stevie Wonder", "Marvin Gaye"),
+    ("Marvin Gaye", "Bill Withers"),
+    ("Miles Davis", "Nina Simone"),
+    ("Miles Davis", "Flying Lotus"),
+    ("MF DOOM", "A Tribe Called Quest"),
+    ("Khruangbin", "Anderson .Paak"),
+]
+
 
 def _artwork_url(entity_type: str, name: str, artist: str = "") -> str:
     params = {"type": entity_type, "name": name}
@@ -273,12 +421,17 @@ def _artwork_url(entity_type: str, name: str, artist: str = "") -> str:
     return f"/api/artwork/image?{urlencode(params)}"
 
 
-def _generate_synthetic_streams(seed: int = 202604) -> Tuple[List[Dict[str, Any]], Dict[str, int]]:
+def _generate_synthetic_streams(
+    seed: int = 202604,
+    roster: List[Tuple[str, Tuple[int, int], List[Tuple[str, int, List[Tuple[str, int]]]]]] = CURATED_ROSTER,
+    pairs: List[Tuple[str, str]] = INTENTIONAL_PAIRS,
+    start_year: int = 2020,
+) -> Tuple[List[Dict[str, Any]], Dict[str, int]]:
     rng = random.Random(seed)
     track_catalog: Dict[str, List[Dict[str, Any]]] = {}
     track_years: Dict[str, int] = {}
 
-    for artist, _era, albums in CURATED_ROSTER:
+    for artist, _era, albums in roster:
         entries = []
         for album, year, tracks in albums:
             for idx, (track_name, dur_sec) in enumerate(tracks):
@@ -298,13 +451,13 @@ def _generate_synthetic_streams(seed: int = 202604) -> Tuple[List[Dict[str, Any]
         track_catalog[artist] = entries
 
     pair_next: Dict[str, List[str]] = {}
-    for a, b in INTENTIONAL_PAIRS:
+    for a, b in pairs:
         pair_next.setdefault(a, []).append(b)
         pair_next.setdefault(b, []).append(a)
 
     platforms = ["osx", "ios", "windows", "web_player"]
     rows: List[Dict[str, Any]] = []
-    start_dt = datetime(2020, 1, 5, 9, 0, tzinfo=timezone.utc)
+    start_dt = datetime(start_year, 1, 5, 9, 0, tzinfo=timezone.utc)
     end_dt = datetime(2026, 6, 30, 23, 0, tzinfo=timezone.utc)
 
     cur_day = start_dt
@@ -312,7 +465,7 @@ def _generate_synthetic_streams(seed: int = 202604) -> Tuple[List[Dict[str, Any]
         year = cur_day.year
         # Build era-weighted artist pool for this year
         weighted_artists: List[str] = []
-        for artist, (y0, y1), _albums in CURATED_ROSTER:
+        for artist, (y0, y1), _albums in roster:
             if y0 <= year <= y1:
                 # Peak in the middle/end of the artist's era window
                 w = 6 if (year == y1 or year == (y0 + y1) // 2) else 4
@@ -1231,8 +1384,21 @@ def _rewrite_artwork_urls(obj: Any) -> Any:
     return obj
 
 
-def generate_snapshot(output_path: Path = OUTPUT_PATH) -> Path:
-    rows, track_years = _generate_synthetic_streams()
+def generate_snapshot(
+    output_path: Path = OUTPUT_PATH,
+    *,
+    dataset_id: int = 1,
+    dataset_name: str = DATASET_1_NAME,
+    roster: List[Tuple[str, Tuple[int, int], List[Tuple[str, int, List[Tuple[str, int]]]]]] = CURATED_ROSTER,
+    pairs: List[Tuple[str, str]] = INTENTIONAL_PAIRS,
+    seed: int = 202604,
+    start_year: int = 2020,
+    extra_datasets: Optional[List[Dict[str, Any]]] = None,
+    dataset_snapshots: Optional[Dict[str, str]] = None,
+) -> Path:
+    rows, track_years = _generate_synthetic_streams(
+        seed=seed, roster=roster, pairs=pairs, start_year=start_year
+    )
     raw_bytes = json.dumps(rows).encode("utf-8")
 
     with tempfile.TemporaryDirectory(prefix="soundweave_demo_gen_") as tmp_dir:
@@ -1256,12 +1422,13 @@ def generate_snapshot(output_path: Path = OUTPUT_PATH) -> Path:
 
         db_mod.init_db()
         ds = ingest_mod.ingest_from_uploads(
-            "Demo Listener (2020–2026)",
+            dataset_name,
             [("Streaming_History_Audio_Demo.json", raw_bytes)],
         )
         _seed_track_years(track_years)
 
         ds_id = int(ds["id"])
+        ds_public = {**ds, "id": dataset_id}
         base_filters = analytics_mod.FilterParams(
             dataset_id=ds_id,
             start_date=ds["min_ts"][:10],
@@ -1407,7 +1574,7 @@ def generate_snapshot(output_path: Path = OUTPUT_PATH) -> Path:
 
         track_durations_sec = {
             f"{artist.strip().lower()}:::{track_name.strip().lower()}": dur_sec
-            for artist, _era, albums in CURATED_ROSTER
+            for artist, _era, albums in roster
             for _album, _year, tracks in albums
             for track_name, dur_sec in tracks
         }
@@ -1481,11 +1648,14 @@ def generate_snapshot(output_path: Path = OUTPUT_PATH) -> Path:
                 }
             )
 
+        all_datasets = [ds_public] + list(extra_datasets or [])
         snapshot = _rewrite_artwork_urls(
             {
                 "version": 1,
                 "generated_at": "2026-07-01T12:00:00Z",
-                "dataset": ds,
+                "dataset": ds_public,
+                "datasets": all_datasets,
+                "dataset_snapshots": dataset_snapshots or {},
                 "taxonomy": {
                     "broad_genres": taxonomy_mod.BROAD_GENRES,
                     "overrides": {"tag_to_broad": {}, "artist_overrides": {}, "ignored_tags": []},
@@ -1495,20 +1665,20 @@ def generate_snapshot(output_path: Path = OUTPUT_PATH) -> Path:
                     "running": False,
                     "status": "completed",
                     "stage": "done",
-                    "processed": len(CURATED_ROSTER),
-                    "total": len(CURATED_ROSTER),
-                    "enriched_artists": len(CURATED_ROSTER),
+                    "processed": len(roster),
+                    "total": len(roster),
+                    "enriched_artists": len(roster),
                     "enriched_tracks": len(track_years),
                     "message": "Demo dataset resolved from CC0 Open Catalog.",
                     "started_at": "2026-07-01T12:00:00Z",
                     "finished_at": "2026-07-01T12:00:00Z",
-                    "dataset_id": ds_id,
+                    "dataset_id": dataset_id,
                     "data_version": 1,
                     "cache": {
-                        "total_artists": len(CURATED_ROSTER),
-                        "tagged_artists": len(CURATED_ROSTER),
-                        "artists_with_art": len(CURATED_ROSTER),
-                        "scored_artists": len(CURATED_ROSTER),
+                        "total_artists": len(roster),
+                        "tagged_artists": len(roster),
+                        "artists_with_art": len(roster),
+                        "scored_artists": len(roster),
                         "enriched_tracks": len(track_years),
                         "open_catalog_artists": 100000,
                         "runtime_cached_artists": 0,
@@ -1561,7 +1731,35 @@ def generate_snapshot(output_path: Path = OUTPUT_PATH) -> Path:
     return output_path
 
 
+def generate_all_snapshots(
+    primary_path: Path = OUTPUT_PATH,
+    secondary_path: Path = OUTPUT_PATH_2,
+) -> Tuple[Path, Path]:
+    out2 = generate_snapshot(
+        secondary_path,
+        dataset_id=2,
+        dataset_name=DATASET_2_NAME,
+        roster=CURATED_ROSTER_2,
+        pairs=INTENTIONAL_PAIRS_2,
+        seed=202699,
+        start_year=2021,
+    )
+    snap2 = json.loads(out2.read_text(encoding="utf-8"))
+    out1 = generate_snapshot(
+        primary_path,
+        dataset_id=1,
+        dataset_name=DATASET_1_NAME,
+        roster=CURATED_ROSTER,
+        pairs=INTENTIONAL_PAIRS,
+        seed=202604,
+        start_year=2020,
+        extra_datasets=[snap2["dataset"]],
+        dataset_snapshots={"2": "/demo/snapshot-2.json"},
+    )
+    return out1, out2
+
+
 if __name__ == "__main__":
-    out = generate_snapshot()
-    size_kb = out.stat().st_size / 1024
-    print(f"Wrote Demo Mode snapshot to {out} ({size_kb:.1f} KB)")
+    out1, out2 = generate_all_snapshots()
+    print(f"Wrote Demo Mode snapshot 1 to {out1} ({out1.stat().st_size / 1024:.1f} KB)")
+    print(f"Wrote Demo Mode snapshot 2 to {out2} ({out2.stat().st_size / 1024:.1f} KB)")

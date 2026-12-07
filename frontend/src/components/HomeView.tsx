@@ -135,7 +135,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
         if (hasDataRef.current) {
           toast.error("Unable to refresh recent listening", {
             description: msg,
-            duration: Infinity,
+            duration: 8000,
             action: {
               label: "Retry",
               onClick: () => {

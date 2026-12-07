@@ -46,6 +46,8 @@ export interface DemoSnapshot {
   version: number;
   generated_at: string;
   dataset: Dataset;
+  datasets?: Dataset[];
+  dataset_snapshots?: Record<string, string>;
   taxonomy: TaxonomyResponse;
   enrichment: EnrichmentStatus;
   spotify_status: SpotifyConnectionStatus;
@@ -543,10 +545,58 @@ function filterGraphResponse<T extends GraphResponse>(
   };
 }
 
+export type DemoSnapshotLoader = (datasetId: number, url: string) => Promise<DemoSnapshot | null>;
+
+async function defaultSnapshotLoader(_datasetId: number, url: string): Promise<DemoSnapshot | null> {
+  try {
+    const res = await fetch(url);
+    if (!res.ok) return null;
+    return (await res.json()) as DemoSnapshot;
+  } catch {
+    return null;
+  }
+}
+
 export function createDemoTransport(
-  snapshot: DemoSnapshot,
-  storage: StorageLike | null = typeof window !== "undefined" ? window.localStorage : null
+  primarySnapshot: DemoSnapshot,
+  storage: StorageLike | null = typeof window !== "undefined" ? window.localStorage : null,
+  loadDatasetSnapshot: DemoSnapshotLoader = defaultSnapshotLoader
 ) {
+  const snapshotCache = new Map<number, DemoSnapshot>([[primarySnapshot.dataset.id, primarySnapshot]]);
+  const inFlightLoads = new Map<number, Promise<DemoSnapshot>>();
+  let activeDatasetId = primarySnapshot.dataset.id;
+
+  const snapFor = async (datasetId?: number): Promise<DemoSnapshot> => {
+    const targetId = datasetId ?? activeDatasetId;
+    if (datasetId !== undefined) {
+      activeDatasetId = datasetId;
+    }
+    const cached = snapshotCache.get(targetId);
+    if (cached) return cached;
+
+    const existing = inFlightLoads.get(targetId);
+    if (existing) return existing;
+
+    const url = primarySnapshot.dataset_snapshots?.[String(targetId)];
+    if (!url) return primarySnapshot;
+
+    const promise = loadDatasetSnapshot(targetId, url)
+      .then((loaded) => {
+        if (loaded) {
+          snapshotCache.set(targetId, loaded);
+          return loaded;
+        }
+        return primarySnapshot;
+      })
+      .catch(() => primarySnapshot)
+      .finally(() => {
+        inFlightLoads.delete(targetId);
+      });
+
+    inFlightLoads.set(targetId, promise);
+    return promise;
+  };
+
   const rejectReadOnly = async (): Promise<never> => {
     throw new Error(READ_ONLY_MSG);
   };
@@ -563,7 +613,10 @@ export function createDemoTransport(
     logoutHosted: async () => ({ ok: true }),
 
     getDatasets: async () => ({
-      datasets: [snapshot.dataset],
+      datasets:
+        primarySnapshot.datasets && primarySnapshot.datasets.length > 0
+          ? primarySnapshot.datasets
+          : [primarySnapshot.dataset],
       data_version: 1,
     }),
 
@@ -588,6 +641,7 @@ export function createDemoTransport(
     }),
 
     getOverview: async (filters: GlobalFilters): Promise<OverviewData> => {
+      const snapshot = await snapFor(filters.datasetId);
       if (filters.startDate && filters.startDate >= "2025-07-01" && snapshot.overview_12m) {
         return snapshot.overview_12m;
       }
@@ -595,7 +649,7 @@ export function createDemoTransport(
     },
 
     getRankings: async (
-      _filters: GlobalFilters,
+      filters: GlobalFilters,
       opts: {
         entity: "tracks" | "artists" | "albums";
         metric: string;
@@ -604,6 +658,7 @@ export function createDemoTransport(
         limit?: number;
       }
     ): Promise<RankingsResponse> => {
+      const snapshot = await snapFor(filters.datasetId);
       const base =
         snapshot.rankings[`${opts.entity}:${opts.metric}`] ||
         snapshot.rankings[`${opts.entity}:plays`] ||
@@ -633,7 +688,7 @@ export function createDemoTransport(
     },
 
     getGenreTimeline: async (
-      _filters: GlobalFilters,
+      filters: GlobalFilters,
       opts: {
         granularity: "month" | "quarter" | "year";
         level: "broad" | "subgenre";
@@ -643,6 +698,7 @@ export function createDemoTransport(
         includeUnclassified: boolean;
       }
     ): Promise<GenreTimelineResponse> => {
+      const snapshot = await snapFor(filters.datasetId);
       const base =
         snapshot.genre_timelines[`${opts.granularity}:${opts.level}:${opts.valueMode}`] ||
         snapshot.genre_timelines[`${opts.granularity}:broad:${opts.valueMode}`] ||
@@ -685,16 +741,20 @@ export function createDemoTransport(
       };
     },
 
-    getHabits: async (_filters: GlobalFilters): Promise<HabitsResponse> => snapshot.habits,
+    getHabits: async (filters: GlobalFilters): Promise<HabitsResponse> => {
+      const snapshot = await snapFor(filters.datasetId);
+      return snapshot.habits;
+    },
 
     getTimeMachine: async (
-      _datasetId: number,
+      datasetId: number,
       opts: {
         entity: TimeMachineEntity;
         granularity: TimeMachineGranularity;
         metric: TimeMachineMetric;
       }
     ): Promise<TimeMachineResponse> => {
+      const snapshot = await snapFor(datasetId);
       return (
         snapshot.time_machine[`${opts.entity}:${opts.granularity}:${opts.metric}`] ||
         snapshot.time_machine[`${opts.entity}:${opts.granularity}:hours`] ||
@@ -704,7 +764,7 @@ export function createDemoTransport(
     },
 
     getGraph: async (
-      _filters: GlobalFilters,
+      filters: GlobalFilters,
       opts: {
         nodeType: "artist" | "track" | "genre";
         edgeMode: GraphEdgeMode;
@@ -718,6 +778,7 @@ export function createDemoTransport(
         overrideEndDate?: string;
       }
     ): Promise<GraphResponse> => {
+      const snapshot = await snapFor(filters.datasetId);
       const normEdge = opts.edgeMode === "session" ? "transition" : opts.edgeMode;
       const intent = opts.intentMode ?? "deliberate";
       const base =
@@ -767,13 +828,14 @@ export function createDemoTransport(
     },
 
     searchEntities: async (
-      _datasetId: number,
+      datasetId: number,
       query: string,
       opts?: {
         entityType?: "all" | "artist" | "track" | "album" | "genre";
         limit?: number;
       }
     ): Promise<EntitySearchApiResponse> => {
+      const snapshot = await snapFor(datasetId);
       const q = (query || "").trim().toLowerCase();
       const limit = opts?.limit ?? 6;
       const wanted = opts?.entityType ?? "all";
@@ -810,13 +872,16 @@ export function createDemoTransport(
     },
 
     getEntityDetail: async (
-      _filters: GlobalFilters,
+      filters: GlobalFilters,
       entityType: "artist" | "track" | "album" | "genre",
       key: string
-    ): Promise<EntityDetail> => resolveEntityDetail(snapshot, entityType, key),
+    ): Promise<EntityDetail> => {
+      const snapshot = await snapFor(filters.datasetId);
+      return resolveEntityDetail(snapshot, entityType, key);
+    },
 
     getEntityTimelineSlice: async (
-      _filters: GlobalFilters,
+      filters: GlobalFilters,
       opts: {
         entityType: "artist" | "track" | "album" | "genre";
         key: string;
@@ -825,6 +890,7 @@ export function createDemoTransport(
         includeTimeline?: boolean;
       }
     ): Promise<EntityTimelineSlice> => {
+      const snapshot = await snapFor(filters.datasetId);
       const detail = resolveEntityDetail(snapshot, opts.entityType, opts.key);
       const sliced = sliceTimelineBuckets(detail.timeline, opts.sliceStart, opts.sliceEnd);
       const plays = sliced.reduce((acc, b) => acc + b.plays, 0);
@@ -1015,13 +1081,19 @@ export function createDemoTransport(
 
     saveSettings: async (): Promise<{ settings: PublicSettings }> => rejectReadOnly(),
 
-    getEnrichmentStatus: async (): Promise<EnrichmentStatus> => snapshot.enrichment,
+    getEnrichmentStatus: async (): Promise<EnrichmentStatus> => {
+      const snapshot = await snapFor();
+      return snapshot.enrichment;
+    },
 
     startEnrichment: async (): Promise<EnrichmentStatus> => rejectReadOnly(),
 
     stopEnrichment: async (): Promise<EnrichmentStatus> => rejectReadOnly(),
 
-    getTaxonomy: async (): Promise<TaxonomyResponse> => snapshot.taxonomy,
+    getTaxonomy: async (datasetId?: number): Promise<TaxonomyResponse> => {
+      const snapshot = await snapFor(datasetId);
+      return snapshot.taxonomy;
+    },
 
     saveTaxonomy: async (): Promise<{
       overrides: TaxonomyResponse["overrides"];
@@ -1029,7 +1101,7 @@ export function createDemoTransport(
       data_version?: number;
     }> => rejectReadOnly(),
 
-    getSpotifyStatus: async (): Promise<SpotifyConnectionStatus> => snapshot.spotify_status,
+    getSpotifyStatus: async (): Promise<SpotifyConnectionStatus> => primarySnapshot.spotify_status,
 
     startSpotifyAuth: async (_origin: string): Promise<SpotifyAuthStartResponse> => rejectReadOnly(),
 
@@ -1037,8 +1109,13 @@ export function createDemoTransport(
 
     disconnectSpotify: async (): Promise<SpotifyConnectionStatus> => rejectReadOnly(),
 
-    getSpotifyLiveOverview: async (timeRange: SpotifyTimeRange): Promise<SpotifyLiveOverview> =>
-      snapshot.spotify_live.overview[timeRange] || snapshot.spotify_live.overview.long_term,
+    getSpotifyLiveOverview: async (
+      timeRange: SpotifyTimeRange,
+      datasetId?: number
+    ): Promise<SpotifyLiveOverview> => {
+      const snapshot = await snapFor(datasetId);
+      return snapshot.spotify_live.overview[timeRange] || snapshot.spotify_live.overview.long_term;
+    },
 
     getSpotifyLiveGenres: async (opts?: {
       level?: "broad" | "subgenre";
@@ -1048,6 +1125,7 @@ export function createDemoTransport(
       includeUnclassified?: boolean;
       refresh?: boolean;
     }): Promise<SpotifyLiveGenreTimelineResponse> => {
+      const snapshot = await snapFor();
       const level = opts?.level ?? "broad";
       const valueMode = opts?.valueMode ?? "share";
       const topN = opts?.topN && opts.topN > 0 ? opts.topN : 10;
@@ -1118,6 +1196,7 @@ export function createDemoTransport(
       maxEdgesPerNode?: number;
       refresh?: boolean;
     }): Promise<SpotifyLiveGraphResponse> => {
+      const snapshot = await snapFor();
       const nodeType = opts?.nodeType ?? "artist";
       const edgeMode = opts?.edgeMode === "session" ? "genre" : opts?.edgeMode ?? "genre";
       const liveGraphs = snapshot.spotify_live.graphs;
@@ -1134,11 +1213,18 @@ export function createDemoTransport(
       });
     },
 
-    getSpotifyLiveHabits: async (): Promise<SpotifyLiveHabitsResponse> =>
-      snapshot.spotify_live.habits,
+    getSpotifyLiveHabits: async (datasetId?: number): Promise<SpotifyLiveHabitsResponse> => {
+      const snapshot = await snapFor(datasetId);
+      return snapshot.spotify_live.habits;
+    },
 
-    getHomeRecent: async (opts: { source?: ListeningSourceMode }): Promise<HomeRecentResponse> =>
-      opts.source === "export" ? snapshot.home.export : snapshot.home.live,
+    getHomeRecent: async (opts: {
+      datasetId?: number;
+      source?: ListeningSourceMode;
+    }): Promise<HomeRecentResponse> => {
+      const snapshot = await snapFor(opts.datasetId);
+      return opts.source === "export" ? snapshot.home.export : snapshot.home.live;
+    },
 
     getRecommendations: async (opts: {
       datasetId?: number;
@@ -1149,6 +1235,7 @@ export function createDemoTransport(
       seedOffset?: number;
       refresh?: boolean;
     }): Promise<RecommendationsResponse> => {
+      const snapshot = await snapFor(opts.datasetId);
       const base = opts.source === "export" ? snapshot.recommendations.export : snapshot.recommendations.live;
       const fb = readFeedback(storage);
       const dismissedSet = new Set(fb.dismissed);

@@ -440,7 +440,7 @@ export default function App() {
     return (
       <>
         <HostedLoginView onSignedIn={handleHostedSignIn} />
-        <Toaster position="bottom-right" theme="dark" toastOptions={TOASTER_OPTIONS} />
+        <Toaster position="bottom-right" theme="dark" closeButton toastOptions={TOASTER_OPTIONS} />
       </>
     );
   }
@@ -806,6 +806,7 @@ export default function App() {
       <Toaster
         theme="dark"
         position="bottom-right"
+        closeButton
         toastOptions={{
           style: {
             background: "#1c1a17",
