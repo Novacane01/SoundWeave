@@ -1656,18 +1656,6 @@ input[type="checkbox"] {
   opacity: 1;
 }
 
-.refetch-bar-inline {
-  width: 100%;
-  height: 3px;
-  pointer-events: none;
-  opacity: 0;
-  transition: opacity 150ms var(--ease-out);
-}
-
-.refetch-bar-inline[data-active="true"] {
-  opacity: 1;
-}
-
 .refetch-surface {
   position: relative;
 }

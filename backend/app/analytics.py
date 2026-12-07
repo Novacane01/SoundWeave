@@ -9,7 +9,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from .artwork import build_artwork_url
 from .db import am_expr, artist_meta_joins, db_session, resolve_artists
 from .popularity import compute_uniqueness_profile, resolve_ephemeral_deezer_popularity
-from .taxonomy import load_overrides, map_tag_to_broad
+from .taxonomy import filter_subgenres_for_broad, load_overrides
 
 
 @dataclass
@@ -665,10 +665,9 @@ def get_genre_timeline(
             if parent_genre:
                 if parent_genre not in broads and primary != parent_genre:
                     continue
-                matching_raws = [tag for tag in raws if map_tag_to_broad(tag, overrides) == parent_genre]
-                if not matching_raws:
+                top_raws = filter_subgenres_for_broad(raws, parent_genre, overrides, limit=2)
+                if not top_raws:
                     continue
-                top_raws = matching_raws[:2]
             else:
                 if not raws:
                     if include_unclassified:

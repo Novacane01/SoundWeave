@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import { api } from "../api";
 import { RefetchBar } from "./RefetchBar";
+import { Tooltip } from "./Tooltip";
 import { colorForGenre, ensureReadableOnDark } from "../colors";
 import type { SelectedEntity } from "./EntityDrawer";
 import { useTimeMachineAudio } from "./useTimeMachineAudio";
@@ -536,12 +537,11 @@ export const TimeMachineView: React.FC<TimeMachineViewProps> = ({
   );
 
   const activeCoverUrl = current ? resolveCover(current) : null;
-  const activeItemGenre =
-    current &&
-    (current.top_item || current.top_track).primary_genre &&
-    (current.top_item || current.top_track).primary_genre !== "Unclassified"
-      ? (current.top_item || current.top_track).primary_genre
-      : null;
+  const getValidBroadGenre = (g?: string | null): string | null =>
+    g && g !== "Unclassified" ? g : null;
+  const activeItemGenre = current
+    ? getValidBroadGenre((current.top_item || current.top_track).primary_genre)
+    : null;
   const fallbackGenreColor = current
     ? colorForGenre(activeItemGenre || current.top_genre || "Unclassified")
     : "#f59e0b";
@@ -944,11 +944,7 @@ export const TimeMachineView: React.FC<TimeMachineViewProps> = ({
               return null;
             }
             const opacity = isCenter ? 1 : Math.max(0.22, 0.68 - Math.abs(offset) * 0.18);
-            const itemPrimaryGenre =
-              (p.top_item || p.top_track).primary_genre &&
-              (p.top_item || p.top_track).primary_genre !== "Unclassified"
-                ? (p.top_item || p.top_track).primary_genre
-                : null;
+            const itemPrimaryGenre = getValidBroadGenre((p.top_item || p.top_track).primary_genre);
             const cardAccent = isCenter
               ? accent
               : colorForGenre(itemPrimaryGenre || p.top_genre || "Unclassified");
@@ -1059,22 +1055,25 @@ export const TimeMachineView: React.FC<TimeMachineViewProps> = ({
                   {current.label}
                 </span>
                 {activeItemGenre && entity !== "genre" && (
-                  <span
-                    title={
+                  <Tooltip
+                    content={
                       entity === "artist"
                         ? `${topTrack.name}'s primary broad genre`
                         : `${topTrack.artist_name}'s primary broad genre`
                     }
-                    style={{
-                      fontSize: 11,
-                      padding: "2px 8px",
-                      borderRadius: 4,
-                      background: `${accent}24`,
-                      color: "#faf6ef",
-                    }}
                   >
-                    {activeItemGenre}
-                  </span>
+                    <span
+                      style={{
+                        fontSize: 11,
+                        padding: "2px 8px",
+                        borderRadius: 4,
+                        background: `${accent}24`,
+                        color: "var(--ink-primary)",
+                      }}
+                    >
+                      {activeItemGenre}
+                    </span>
+                  </Tooltip>
                 )}
                 {current.streak_count >= 2 && (
                   <span
@@ -1166,29 +1165,30 @@ export const TimeMachineView: React.FC<TimeMachineViewProps> = ({
                   >
                     Top Genre
                   </div>
-                  <button
-                    type="button"
-                    title={`Overall #1 broad genre across all listening in ${current.label}`}
-                    onClick={() => {
-                      setJourneyPlaying(false);
-                      onInspect({ type: "genre", key: current.top_genre! });
-                    }}
-                    style={{
-                      background: "transparent",
-                      border: "none",
-                      padding: 0,
-                      margin: 0,
-                      fontSize: 15,
-                      fontWeight: 600,
-                      color: "#faf6ef",
-                      cursor: "pointer",
-                      textDecoration: "underline",
-                      textDecorationColor: "rgba(250,246,239,0.32)",
-                      textUnderlineOffset: 3,
-                    }}
-                  >
-                    {current.top_genre}
-                  </button>
+                  <Tooltip content={`Overall #1 broad genre across all listening in ${current.label}`}>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setJourneyPlaying(false);
+                        onInspect({ type: "genre", key: current.top_genre! });
+                      }}
+                      style={{
+                        background: "transparent",
+                        border: "none",
+                        padding: 0,
+                        margin: 0,
+                        fontSize: 15,
+                        fontWeight: 600,
+                        color: "var(--ink-primary)",
+                        cursor: "pointer",
+                        textDecoration: "underline",
+                        textDecorationColor: "rgba(250,246,239,0.32)",
+                        textUnderlineOffset: 3,
+                      }}
+                    >
+                      {current.top_genre}
+                    </button>
+                  </Tooltip>
                 </div>
               )}
             </div>

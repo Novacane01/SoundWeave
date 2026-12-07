@@ -703,7 +703,12 @@ class EnrichmentManager:
                                             origin = COALESCE(excluded.origin, rt_artist_metadata.origin),
                                             active_years = COALESCE(excluded.active_years, rt_artist_metadata.active_years),
                                             disambiguation = COALESCE(excluded.disambiguation, rt_artist_metadata.disambiguation),
-                                            source = excluded.source,
+                                            source = CASE
+                                                WHEN rt_artist_metadata.source LIKE '%listenbrainz%'
+                                                 AND excluded.source NOT LIKE '%listenbrainz%'
+                                                THEN excluded.source || '+listenbrainz'
+                                                ELSE excluded.source
+                                            END,
                                             enriched_at = excluded.enriched_at
                                         """,
                                         (
@@ -928,14 +933,6 @@ class EnrichmentManager:
                             )
                         enriched_tracks = len(track_batch)
 
-            if enriched_artists > 0:
-                try:
-                    reapply_taxonomy_to_db()
-                except Exception:
-                    pass
-            if enriched_artists > 0 or enriched_tracks > 0:
-                analytics_cache.bump_data_version(clear_disk=True)
-
             final_status = "stopped" if stop_event.is_set() else "completed"
             msg = f"Finished ({final_status}): {enriched_artists} artists & {enriched_tracks} tracks enriched."
             if errors:
@@ -950,6 +947,13 @@ class EnrichmentManager:
                 finished_at=datetime.now(timezone.utc).isoformat(),
             )
         except Exception as exc:
+            self._update(
+                running=False,
+                status="error",
+                message=f"Enrichment failed: {exc}",
+                finished_at=datetime.now(timezone.utc).isoformat(),
+            )
+        finally:
             if enriched_artists > 0:
                 try:
                     reapply_taxonomy_to_db()
@@ -957,12 +961,6 @@ class EnrichmentManager:
                     pass
             if enriched_artists > 0 or enriched_tracks > 0:
                 analytics_cache.bump_data_version(clear_disk=True)
-            self._update(
-                running=False,
-                status="error",
-                message=f"Enrichment failed: {exc}",
-                finished_at=datetime.now(timezone.utc).isoformat(),
-            )
 
 
 enrichment_manager = EnrichmentManager()

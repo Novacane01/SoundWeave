@@ -263,6 +263,16 @@ def map_tag_to_broad(tag: str, overrides: Optional[Dict[str, object]] = None) ->
     return None
 
 
+def filter_subgenres_for_broad(
+    raw_tags: List[str],
+    parent_genre: str,
+    overrides: Optional[Dict[str, object]] = None,
+    limit: int = 2,
+) -> List[str]:
+    """Return up to `limit` subgenre tags that map directly to `parent_genre`."""
+    return [tag for tag in raw_tags if map_tag_to_broad(tag, overrides) == parent_genre][:limit]
+
+
 def classify_artist_genres(
     artist_key: str,
     raw_tags: List[str],

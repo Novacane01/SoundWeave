@@ -340,8 +340,8 @@ export const GenreTimelineView: React.FC<GenreTimelineViewProps> = ({
                 : level === "broad"
                 ? "Click any broad genre chip below to drill down into its subgenres over time"
                 : parentGenre
-                ? `Showing granular subgenres belonging to ${parentGenre}`
-                : "Showing top granular subgenre tags across your listening history"}
+                ? `Showing subgenres belonging to ${parentGenre}`
+                : "Showing top subgenres across your listening history"}
             </p>
           </div>
 

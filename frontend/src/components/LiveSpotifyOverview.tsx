@@ -699,7 +699,7 @@ export const LiveSpotifyOverview: React.FC<LiveSpotifyOverviewProps> = ({
                     <td className="mono" style={{ color: "var(--text-muted)" }}>
                       {a.rank}
                     </td>
-                    <td>{renderTrendBadge(a, timeRange)}</td>
+                    <td>{renderTrendBadge(a, data?.time_range || timeRange)}</td>
                     <td>
                       {a.in_static_dataset && a.entity_key ? (
                         <button
@@ -825,7 +825,7 @@ export const LiveSpotifyOverview: React.FC<LiveSpotifyOverviewProps> = ({
                     <td className="mono" style={{ color: "var(--text-muted)" }}>
                       {t.rank}
                     </td>
-                    <td>{renderTrendBadge(t, timeRange)}</td>
+                    <td>{renderTrendBadge(t, data?.time_range || timeRange)}</td>
                     <td>
                       {t.in_static_dataset && t.entity_key ? (
                         <button

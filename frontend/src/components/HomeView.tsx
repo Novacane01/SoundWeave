@@ -99,8 +99,11 @@ export const HomeView: React.FC<HomeViewProps> = ({
     cacheEpoch,
   });
 
+  const reqIdRef = useRef(0);
+
   const loadHome = useCallback(
     async (forceRefresh = false) => {
+      const reqId = ++reqIdRef.current;
       if (forceRefresh) {
         setRefreshing(true);
       } else {
@@ -113,6 +116,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
           source: hasDataset ? listeningSource : "live",
           refresh: forceRefresh,
         });
+        if (reqId !== reqIdRef.current) return;
         setData(res);
         hasDataRef.current = true;
         const now = Date.now();
@@ -125,6 +129,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
         }
         lastFetchedRef.current = { key: currentKey, fetchedAtMs };
       } catch (err: unknown) {
+        if (reqId !== reqIdRef.current) return;
         const msg = err instanceof Error ? err.message : "Could not load recent listening.";
         setError(msg);
         if (hasDataRef.current) {
@@ -140,8 +145,10 @@ export const HomeView: React.FC<HomeViewProps> = ({
           });
         }
       } finally {
-        setLoading(false);
-        setRefreshing(false);
+        if (reqId === reqIdRef.current) {
+          setLoading(false);
+          setRefreshing(false);
+        }
       }
     },
     [activeDataset?.id, hasDataset, listeningSource, currentKey]

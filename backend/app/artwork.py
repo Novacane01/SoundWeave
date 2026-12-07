@@ -82,6 +82,14 @@ def _is_deezer_placeholder(url: Optional[str]) -> bool:
     return any(marker in low for marker in _DEEZER_PLACEHOLDER_MARKERS)
 
 
+def _pick_deezer_image(obj: Dict[str, Any], fields: Tuple[str, ...]) -> Optional[str]:
+    for field in fields:
+        val = obj.get(field)
+        if val and not _is_deezer_placeholder(str(val)):
+            return str(val)
+    return None
+
+
 def _open_artwork_source(url: Optional[str]) -> Optional[str]:
     """Return open-licensed source tag only for Wikimedia / Cover Art Archive URLs (ADR-0003)."""
     if not url:
@@ -250,22 +258,16 @@ def _resolve_artist_art(client: httpx.Client, name: str) -> Tuple[Optional[str],
     target_low = name.strip().lower()
     target_norm = _norm(name)
 
-    def _valid_pic(it: Dict[str, Any]) -> Optional[str]:
-        for field in ("picture_medium", "picture_big", "picture"):
-            val = it.get(field)
-            if val and not _is_deezer_placeholder(str(val)):
-                return str(val)
-        return None
-
+    artist_pic_fields = ("picture_medium", "picture_big", "picture")
     chosen = None
     exact = [it for it in items if (it.get("name") or "").strip().lower() == target_low]
     if exact:
-        with_pic = [it for it in exact if _valid_pic(it)]
+        with_pic = [it for it in exact if _pick_deezer_image(it, artist_pic_fields)]
         chosen = max(with_pic or exact, key=lambda x: int(x.get("nb_fan") or 0))
     else:
         alnum = [it for it in items if target_norm and _norm(it.get("name") or "") == target_norm]
         if alnum:
-            with_pic = [it for it in alnum if _valid_pic(it)]
+            with_pic = [it for it in alnum if _pick_deezer_image(it, artist_pic_fields)]
             chosen = max(with_pic or alnum, key=lambda x: int(x.get("nb_fan") or 0))
         elif items:
             # Only accept a non-exact first hit if its normalized name is closely related
@@ -274,7 +276,7 @@ def _resolve_artist_art(client: httpx.Client, name: str) -> Tuple[Optional[str],
                 chosen = items[0]
 
     if chosen:
-        pic = _valid_pic(chosen)
+        pic = _pick_deezer_image(chosen, artist_pic_fields)
         if pic:
             return pic, True
 
@@ -296,10 +298,9 @@ def _resolve_album_art(client: httpx.Client, album: str, artist: str) -> Tuple[O
         deezer_ok = deezer_ok and ok2
         items = (data or {}).get("data") or []
     for it in items:
-        for field in ("cover_medium", "cover_big", "cover"):
-            cover = it.get(field)
-            if cover and not _is_deezer_placeholder(str(cover)):
-                return str(cover), True
+        cover = _pick_deezer_image(it, ("cover_medium", "cover_big", "cover"))
+        if cover:
+            return cover, True
 
     # Fallback: Cover Art Archive via MusicBrainz release-group search (verify cover exists)
     try:
@@ -328,10 +329,9 @@ def _resolve_track_art(client: httpx.Client, track: str, artist: str) -> Tuple[O
         items = (data or {}).get("data") or []
         for tr in items:
             alb = tr.get("album") or {}
-            for field in ("cover_medium", "cover_big", "cover"):
-                cover = alb.get(field)
-                if cover and not _is_deezer_placeholder(str(cover)):
-                    return str(cover), True
+            cover = _pick_deezer_image(alb, ("cover_medium", "cover_big", "cover"))
+            if cover:
+                return cover, True
     if artist:
         pic, ok = _resolve_artist_art(client, artist)
         if pic:

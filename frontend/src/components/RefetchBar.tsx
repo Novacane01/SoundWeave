@@ -3,22 +3,19 @@ import React from "react";
 interface RefetchBarProps {
   active: boolean;
   label?: string;
-  overlay?: boolean;
 }
 
 /**
- * Zero-shift 3px sweeping Studio Emerald progress indicator for background refetches.
- * When `overlay` is true (default), anchors flush to the top edge of its positioned parent
- * so toggling `active` never shifts layout.
+ * Zero-shift 3px sweeping Studio Emerald progress indicator anchored flush to
+ * the top edge of a `.refetch-surface` container during background refetches.
  */
 export const RefetchBar: React.FC<RefetchBarProps> = ({
   active,
   label = "Updating data",
-  overlay = true,
 }) => {
   return (
     <div
-      className={overlay ? "refetch-bar-overlay" : "refetch-bar-inline"}
+      className="refetch-bar-overlay"
       data-active={active ? "true" : "false"}
       role={active ? "status" : undefined}
       aria-live={active ? "polite" : undefined}

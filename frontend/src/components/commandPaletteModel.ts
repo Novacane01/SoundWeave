@@ -40,6 +40,8 @@ export interface LiveOverviewSnapshotLike {
     id?: string;
     name: string;
     primary_genre?: string;
+    broad_genres?: string[];
+    raw_genres?: string[];
     image_url?: string | null;
     spotify_url?: string | null;
     entity_key?: string | null;
@@ -196,6 +198,8 @@ export function filterLiveEntities(
         imageUrl: a.image_url ?? null,
         spotifyUrl: a.spotify_url ?? null,
         primaryGenre: a.primary_genre,
+        broadGenres: a.broad_genres,
+        rawGenres: a.raw_genres,
       },
     });
   }

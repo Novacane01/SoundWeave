@@ -2114,6 +2114,7 @@ export const GraphLabView: React.FC<GraphLabViewProps> = ({
         <RefetchBar active={loading && Boolean(graphData)} label="Updating relationship graph" />
         <canvas
           ref={canvasRef}
+          className={loading && Boolean(graphData) ? "content-updating" : undefined}
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}

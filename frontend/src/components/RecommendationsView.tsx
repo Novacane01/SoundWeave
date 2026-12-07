@@ -714,7 +714,8 @@ export const RecommendationsView: React.FC<RecommendationsViewProps> = ({
     const displayedGenre = genreSwitcher?.activeGenre || shelf.active_genre;
 
     return (
-      <div className="card" style={{ borderColor: `${accentColor}26` }}>
+      <div className="card refetch-surface" style={{ borderColor: `${accentColor}26`, overflow: "hidden" }}>
+        <RefetchBar active={shelfIsBusy} label={`Updating ${shelf.title}`} />
         <div className="card-header">
           <div>
             <h3 className="card-title">
@@ -754,7 +755,6 @@ export const RecommendationsView: React.FC<RecommendationsViewProps> = ({
                 className="select"
                 aria-label={`Select genre for ${shelf.title}`}
                 value={displayedGenre || ""}
-                disabled={isBusy}
                 onChange={(e) => genreSwitcher.onSelectGenre(e.target.value)}
                 style={{ fontSize: 12, padding: "5px 8px" }}
               >
@@ -767,7 +767,6 @@ export const RecommendationsView: React.FC<RecommendationsViewProps> = ({
               <button
                 className="btn"
                 style={{ fontSize: 12, padding: "5px 10px" }}
-                disabled={isBusy}
                 onClick={() =>
                   cycleGenre(
                     displayedGenre,
@@ -783,13 +782,7 @@ export const RecommendationsView: React.FC<RecommendationsViewProps> = ({
           )}
         </div>
 
-        {shelfIsBusy && (
-          <div className="loading-bar-track" style={{ marginBottom: 12 }}>
-            <div className="loading-bar-fill" />
-          </div>
-        )}
-
-        <div className={shelfIsBusy ? "content-updating" : undefined}>
+        <div className={shelfIsBusy ? "content-updating" : undefined} aria-busy={shelfIsBusy}>
           {visibleItems.length > 0 ? (
             <div className="rec-shelf-grid">
               {visibleItems.map((it) => renderCard(it))}
