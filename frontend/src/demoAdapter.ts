@@ -916,10 +916,77 @@ export function createDemoTransport(
       try {
         const res = await fetch(`/api/graph/preview?${params.toString()}`);
         if (res.ok && res.headers.get("content-type")?.includes("application/json")) {
-          return (await res.json()) as GraphAudioPreview;
+          const payload = (await res.json()) as GraphAudioPreview;
+          if (payload.preview_url) return payload;
         }
       } catch {
-        // Offline / local preview fallback
+        // Fall through to browser-side ephemeral iTunes preview lookup
+      }
+
+      // Ephemeral iTunes Search API fallback (works on local `vite preview` and when Deezer rate-limits)
+      try {
+        const genreSamples: Record<string, string> = {
+          "indie & alternative": "Radiohead",
+          electronic: "Daft Punk",
+          "hip-hop & rap": "Kendrick Lamar",
+          jazz: "Miles Davis",
+          "r&b & soul": "Frank Ocean",
+          "punk & post-punk": "Talking Heads",
+          rock: "Fleetwood Mac",
+          "folk & country": "Bon Iver",
+          "funk & disco": "Khruangbin",
+          pop: "Gorillaz",
+          "experimental & avant-garde": "Bjork",
+        };
+        const rawQuery =
+          opts.entityType === "genre"
+            ? genreSamples[opts.title.trim().toLowerCase()] || opts.title
+            : opts.entityType === "track" && opts.subtitle
+            ? `${opts.subtitle} ${opts.title}`
+            : opts.title;
+        const cleanedQuery = rawQuery
+          .replace(/[/:()[\]"]/g, " ")
+          .replace(/\s+/g, " ")
+          .trim();
+        const itunesRes = await fetch(
+          `https://itunes.apple.com/search?term=${encodeURIComponent(cleanedQuery)}&media=music&entity=song&limit=6`
+        );
+        if (itunesRes.ok) {
+          const itunesData = (await itunesRes.json()) as {
+            results?: {
+              previewUrl?: string;
+              trackName?: string;
+              artistName?: string;
+              collectionName?: string;
+              artworkUrl100?: string;
+              trackTimeMillis?: number;
+              trackExplicitness?: string;
+            }[];
+          };
+          const chosen = (itunesData.results || []).find((r) => Boolean(r.previewUrl));
+          if (chosen?.previewUrl) {
+            const art = chosen.artworkUrl100
+              ? chosen.artworkUrl100.replace(/\/\d+x\d+bb\.(jpg|png|webp)$/i, "/600x600bb.jpg")
+              : null;
+            return {
+              entity_type: opts.entityType,
+              entity_key: opts.key,
+              preview_url: chosen.previewUrl,
+              track_title: chosen.trackName || opts.title,
+              artist_name: chosen.artistName || (opts.entityType === "artist" ? opts.title : opts.subtitle || null),
+              album_name: chosen.collectionName || null,
+              album_image_url: art,
+              duration_sec: chosen.trackTimeMillis ? Math.round(chosen.trackTimeMillis / 1000) : 30,
+              explicit: chosen.trackExplicitness === "explicit",
+              spotify_url: null,
+              deezer_url: null,
+              source: "itunes",
+              cached: false,
+            };
+          }
+        }
+      } catch {
+        // Offline fallback below
       }
       return {
         entity_type: opts.entityType,
@@ -1101,6 +1168,20 @@ export function createDemoTransport(
         let filtered = items.filter((it) => !dismissedSet.has(it.item_key));
         if (optsShelf.allowDeep === false) {
           filtered = filtered.filter((it) => it.novelty !== "deep_cut");
+        } else if (optsShelf.allowDeep === true) {
+          // Interleave deep cuts into the top visible slots so toggling the checkbox is immediately obvious
+          const deepCuts = filtered.filter((it) => it.novelty === "deep_cut");
+          const fresh = filtered.filter((it) => it.novelty !== "deep_cut");
+          if (deepCuts.length > 0) {
+            const merged: RecommendationItem[] = [];
+            let fi = 0;
+            let di = 0;
+            while (fi < fresh.length || di < deepCuts.length) {
+              if (fi < fresh.length) merged.push(fresh[fi++]);
+              if (di < deepCuts.length) merged.push(deepCuts[di++]);
+            }
+            filtered = merged;
+          }
         }
         if (optsShelf.genreFilter) {
           const wanted = optsShelf.genreFilter.toLowerCase();

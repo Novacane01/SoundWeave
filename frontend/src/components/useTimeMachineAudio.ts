@@ -360,7 +360,10 @@ export function useTimeMachineAudio(opts: {
       setAudioState((prev) => ({
         ...prev,
         trackKey: currentTrack.track_key,
-        status: prev.status === "unavailable" ? "unavailable" : "paused",
+        status:
+          prev.status === "unavailable" && prev.trackKey === currentTrack.track_key
+            ? "unavailable"
+            : "paused",
       }));
       return;
     }

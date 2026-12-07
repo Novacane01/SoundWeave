@@ -18,7 +18,8 @@ import {
   X,
 } from "lucide-react";
 import { toast } from "sonner";
-import { api, invalidateListeningCache, LISTENING_CACHE_TTL_MS } from "../api";
+import { api, invalidateListeningCache, isDemoMode, LISTENING_CACHE_TTL_MS } from "../api";
+import { ArtworkImg } from "./ArtworkImg";
 import { RefetchBar } from "./RefetchBar";
 import { colorForGenre, ensureReadableOnDark } from "../colors";
 import { ConfirmDialog } from "./ConfirmDialog";
@@ -94,7 +95,9 @@ export const RecommendationsView: React.FC<RecommendationsViewProps> = ({
 
   // Shared 30s audio preview player
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const resolvedPreviewRef = useRef<Map<string, string | null>>(new Map());
   const [playingItem, setPlayingItem] = useState<RecommendationItem | null>(null);
+  const [loadingPreviewKey, setLoadingPreviewKey] = useState<string | null>(null);
   const [audioProgress, setAudioProgress] = useState<number>(0);
 
   const isConnected = Boolean(spotifyStatus?.connected);
@@ -129,18 +132,42 @@ export const RecommendationsView: React.FC<RecommendationsViewProps> = ({
   }, []);
 
   const togglePreview = useCallback(
-    (item: RecommendationItem) => {
-      if (!item.preview_url) return;
+    async (item: RecommendationItem) => {
       if (playingItem?.item_key === item.item_key) {
         stopAudio();
         return;
       }
+
+      let previewUrl = item.preview_url || resolvedPreviewRef.current.get(item.item_key) || null;
+      if (!previewUrl && isDemoMode) {
+        setLoadingPreviewKey(item.item_key);
+        try {
+          const res = await api.getGraphAudioPreview({
+            entityType: item.entity_type === "album" ? "track" : item.entity_type,
+            key: item.item_key,
+            title: item.title,
+            subtitle: item.subtitle,
+          });
+          previewUrl = res.preview_url;
+          resolvedPreviewRef.current.set(item.item_key, previewUrl);
+        } catch {
+          previewUrl = null;
+        } finally {
+          setLoadingPreviewKey((cur) => (cur === item.item_key ? null : cur));
+        }
+      }
+
+      if (!previewUrl) {
+        toast.info("No 30s audio preview available for this pick.");
+        return;
+      }
+
       if (!audioRef.current) {
         audioRef.current = new Audio();
       }
       const audio = audioRef.current;
       audio.pause();
-      audio.src = item.preview_url;
+      audio.src = previewUrl;
       audio.volume = 0.85;
       audio.ontimeupdate = () => {
         if (audio.duration && Number.isFinite(audio.duration)) {
@@ -467,25 +494,24 @@ export const RecommendationsView: React.FC<RecommendationsViewProps> = ({
     return (
       <div key={item.item_key} className={`rec-card ${isPlaying ? "playing" : ""}`}>
         <div className="rec-art-wrap">
-          {item.image_url ? (
-            <img src={item.image_url} alt={item.title} className="rec-art-img" />
-          ) : (
-            <div
-              style={{
-                width: "100%",
-                height: "100%",
-                display: "grid",
-                placeItems: "center",
-                background: "var(--bg-elevated)",
-                fontFamily: "var(--font-display)",
-                fontSize: 30,
-                fontWeight: 700,
-                color: "var(--text-secondary)",
-              }}
-            >
-              {item.title.slice(0, 1).toUpperCase()}
-            </div>
-          )}
+          <ArtworkImg
+            src={item.image_url}
+            alt={item.title}
+            fallbackLabel={item.title}
+            className="rec-art-img"
+            placeholderClassName="rec-art-img"
+            placeholderStyle={{
+              width: "100%",
+              height: "100%",
+              display: "grid",
+              placeItems: "center",
+              background: "var(--bg-elevated)",
+              fontFamily: "var(--font-display)",
+              fontSize: 30,
+              fontWeight: 700,
+              color: "var(--text-secondary)",
+            }}
+          />
 
           {/* Subtle gradient scrim for top badges */}
           <div
@@ -526,11 +552,12 @@ export const RecommendationsView: React.FC<RecommendationsViewProps> = ({
             {renderNoveltyBadge(item)}
           </div>
 
-          {item.preview_url && (
+          {(item.preview_url || isDemoMode) && (
             <button
               type="button"
               className="rec-preview-btn"
-              onClick={() => togglePreview(item)}
+              onClick={() => void togglePreview(item)}
+              disabled={loadingPreviewKey === item.item_key}
               aria-label={
                 isPlaying
                   ? `Pause audio preview for ${item.title}`
@@ -544,7 +571,9 @@ export const RecommendationsView: React.FC<RecommendationsViewProps> = ({
                   : "Play 30s preview"
               }
             >
-              {isPlaying ? (
+              {loadingPreviewKey === item.item_key ? (
+                <RefreshCw size={15} className="spin" aria-hidden="true" />
+              ) : isPlaying ? (
                 <Pause size={16} fill="currentColor" aria-hidden="true" />
               ) : (
                 <Play size={16} fill="currentColor" style={{ marginLeft: 2 }} aria-hidden="true" />

@@ -729,6 +729,31 @@ test("committed snapshot.json satisfies all Demo Mode views and interactions end
     "initial throwback shelf items must match active_genre"
   );
 
+  // 4c. Live vs Export differ in Home/Recent and Recommendations, deep cuts surface in top 8, and Forgotten Favorites is non-empty
+  const liveRecs = await demo.getRecommendations({ source: "live" });
+  assert.notEqual(
+    initRecs.shelves.vibe.items[0].item_key,
+    liveRecs.shelves.vibe.items[0].item_key,
+    "Live and Export recommendations should differ"
+  );
+  const deepCutRecs = await demo.getRecommendations({ source: "export", allowKnownDeepCuts: true });
+  assert.ok(
+    deepCutRecs.shelves.vibe.items.slice(0, 8).some((i) => i.novelty === "deep_cut"),
+    "allowing deep cuts should surface deep_cut items in the top 8 visible slots"
+  );
+  const homeExport = await demo.getHomeRecent({ source: "export" });
+  const homeLive = await demo.getHomeRecent({ source: "live" });
+  assert.notEqual(
+    homeExport.recent_plays[0]?.played_at,
+    homeLive.recent_plays[0]?.played_at,
+    "Home Static Export and Live Recent should show different recent plays"
+  );
+  const staticHabits = await demo.getHabits(BASE_FILTERS);
+  assert.ok(
+    staticHabits.forgotten_favorites.length >= 5,
+    "Habits Forgotten Favorites should be populated in Demo Mode"
+  );
+
   // 5. Time Machine resolves all 18 combos
   for (const entity of ["track", "artist", "genre"] as const) {
     for (const granularity of ["year", "quarter", "month"] as const) {

@@ -316,6 +316,9 @@ def _generate_synthetic_streams(seed: int = 202604) -> Tuple[List[Dict[str, Any]
             if y0 <= year <= y1:
                 # Peak in the middle/end of the artist's era window
                 w = 6 if (year == y1 or year == (y0 + y1) // 2) else 4
+            elif y1 <= 2023 and year > y1:
+                # Let early-era artists go dormant so Habits -> Forgotten Favorites is richly populated
+                w = 0
             else:
                 w = 1
             weighted_artists.extend([artist] * w)
@@ -509,6 +512,10 @@ def _build_demo_recommendations(
     ]
 
     def build_rec_payload(source_label: str) -> Dict[str, Any]:
+        is_live = source_label == "live"
+        ordered_vibe = (vibe_items[3:] + vibe_items[:3]) if is_live else vibe_items
+        ordered_wildcard = (wildcard_items[6:] + wildcard_items[:6]) if is_live else wildcard_items
+        ordered_throwback = (throwback_items[10:] + throwback_items[:10]) if is_live else throwback_items
         return {
             "effective_source": source_label,
             "connected": True,
@@ -526,25 +533,37 @@ def _build_demo_recommendations(
                 "vibe": {
                     "id": "vibe",
                     "title": "On Your Vibe",
-                    "subtitle": "Tailored to your recent Indie, Electronic, Jazz & Soul rotation",
-                    "seed_artists": top_artists,
-                    "items": vibe_items,
+                    "subtitle": (
+                        "Tuned to your Live Spotify 4-week Jazz, Soul & Electronic pulse"
+                        if is_live
+                        else "Tailored to your all-time Static Export Indie, Electronic & Hip-Hop core"
+                    ),
+                    "seed_artists": (top_artists[2:] + top_artists[:2]) if is_live else top_artists,
+                    "items": ordered_vibe,
                 },
                 "wildcard": {
                     "id": "wildcard",
                     "title": "Outside Your Vibe",
-                    "subtitle": "Contrasting Latin, Afrobeat & Solo Piano wildcards",
-                    "active_genre": "Latin & World",
-                    "items": wildcard_items,
+                    "subtitle": (
+                        "Modern classical & ambient piano wildcards contrasting your recent pulse"
+                        if is_live
+                        else "Contrasting Latin, Afrobeat & global acoustics far outside your export"
+                    ),
+                    "active_genre": "Classical & Instrumental" if is_live else "Latin & World",
+                    "items": ordered_wildcard,
                 },
                 "throwback": {
                     "id": "throwback",
                     "title": "Past Genre Throwback",
-                    "subtitle": "Rediscoveries from your dormant 2020–2022 Trip-Hop & Post-Punk era",
-                    "active_genre": "Punk & Post-Punk",
-                    "peak_year": 2021,
-                    "past_plays": 640,
-                    "items": throwback_items,
+                    "subtitle": (
+                        "Rediscoveries from your dormant 2020–2022 Rock & Indie era"
+                        if is_live
+                        else "Rediscoveries from your dormant 2020–2022 Post-Punk & Trip-Hop era"
+                    ),
+                    "active_genre": "Rock" if is_live else "Punk & Post-Punk",
+                    "peak_year": 2020 if is_live else 2021,
+                    "past_plays": 580 if is_live else 640,
+                    "items": ordered_throwback,
                 },
             },
             "warnings": [],
@@ -1341,9 +1360,9 @@ def generate_snapshot(output_path: Path = OUTPUT_PATH) -> Path:
         habits = analytics_mod.get_habits(base_filters)
         habits_12m = analytics_mod.get_habits(filters_12m)
 
-        home_export = home_mod.get_home_recent(dataset_id=ds_id, source="export", refresh=True)
+        home_latest = home_mod.get_home_recent(dataset_id=ds_id, source="export", refresh=True)
         home_live = {
-            **home_export,
+            **home_latest,
             "effective_source": "live",
             "connected": True,
             "account": {
@@ -1401,9 +1420,15 @@ def generate_snapshot(output_path: Path = OUTPUT_PATH) -> Path:
             rankings_albums_12m,
             live_graphs_raw,
             habits_12m,
-            home_export,
+            home_latest,
             track_durations_sec,
         )
+
+        # Build a distinct historical Static Export Home snapshot (pre-July-2025 archive)
+        # so toggling Live Recent <-> Static Export in Home/Recent shows clearly different sessions.
+        with db_mod.db_session() as conn:
+            conn.execute("DELETE FROM streams WHERE dataset_id = ? AND ts >= '2025-07-01'", (ds_id,))
+        home_export = home_mod.get_home_recent(dataset_id=ds_id, source="export", refresh=True)
 
         # Build lightweight search index matching SearchEntityResult shape
         search_index: List[Dict[str, Any]] = []

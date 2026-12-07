@@ -174,3 +174,16 @@ def test_generated_demo_snapshot_matches_live_and_static_contracts(tmp_path):
     # 10. Albums plays_per_track ranking exists
     assert "albums:plays_per_track" in snap["rankings"]
     assert len(snap["rankings"]["albums:plays_per_track"]["items"]) > 0
+
+    # 11. Habits -> Forgotten Favorites is populated
+    assert len(snap["habits"]["forgotten_favorites"]) >= 5
+
+    # 12. Home/Recent and Recommendations differ between Static Export and Live Recent
+    export_recent_ts = [p["played_at"] for p in snap["home"]["export"]["recent_plays"][:5]]
+    live_recent_ts = [p["played_at"] for p in snap["home"]["live"]["recent_plays"][:5]]
+    assert export_recent_ts and live_recent_ts
+    assert export_recent_ts != live_recent_ts
+
+    recs_live = snap["recommendations"]["live"]
+    assert recs["shelves"]["wildcard"]["active_genre"] != recs_live["shelves"]["wildcard"]["active_genre"]
+    assert recs["shelves"]["vibe"]["items"][0]["item_key"] != recs_live["shelves"]["vibe"]["items"][0]["item_key"]

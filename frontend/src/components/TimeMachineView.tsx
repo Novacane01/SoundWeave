@@ -9,7 +9,8 @@ import {
   Volume2,
   VolumeX,
 } from "lucide-react";
-import { api } from "../api";
+import { api, isDemoMode } from "../api";
+import { resolveDemoFallbackArt } from "./ArtworkImg";
 import { RefetchBar } from "./RefetchBar";
 import { Tooltip } from "./Tooltip";
 import { colorForGenre, ensureReadableOnDark } from "../colors";
@@ -253,11 +254,15 @@ const SleeveCover: React.FC<{
   size: number;
   isLoading?: boolean;
 }> = ({ imageUrl, trackName, artistName, albumName, accent, size, isLoading = false }) => {
+  const [resolvedUrl, setResolvedUrl] = useState<string | null>(imageUrl);
+  const [triedDemoFallback, setTriedDemoFallback] = useState(false);
   const [imgFailed, setImgFailed] = useState(false);
   const [imgLoaded, setImgLoaded] = useState(false);
   const imgRef = useRef<HTMLImageElement | null>(null);
 
   useEffect(() => {
+    setResolvedUrl(imageUrl);
+    setTriedDemoFallback(false);
     setImgFailed(false);
     if (imageUrl && imgRef.current && imgRef.current.complete && imgRef.current.naturalWidth > 0) {
       setImgLoaded(true);
@@ -266,7 +271,7 @@ const SleeveCover: React.FC<{
     }
   }, [imageUrl]);
 
-  const showImage = Boolean(!isLoading && imageUrl && !imgFailed);
+  const showImage = Boolean(!isLoading && resolvedUrl && !imgFailed);
   const showSpinner = isLoading || (showImage && !imgLoaded);
   const initial = (trackName || artistName || "?").slice(0, 1).toUpperCase();
 
@@ -288,12 +293,24 @@ const SleeveCover: React.FC<{
     >
       {showImage ? (
         <img
-          key={imageUrl}
+          key={resolvedUrl}
           ref={imgRef}
-          src={imageUrl!}
+          src={resolvedUrl!}
           alt={`${trackName} by ${artistName}`}
           onLoad={() => setImgLoaded(true)}
           onError={() => {
+            if (isDemoMode && !triedDemoFallback && imageUrl && imageUrl.startsWith("/api/artwork/image")) {
+              setTriedDemoFallback(true);
+              void resolveDemoFallbackArt(imageUrl).then((altUrl) => {
+                if (altUrl) {
+                  setResolvedUrl(altUrl);
+                } else {
+                  setImgFailed(true);
+                  setImgLoaded(false);
+                }
+              });
+              return;
+            }
             setImgFailed(true);
             setImgLoaded(false);
           }}
